@@ -76,6 +76,9 @@ We use a **trunk-based workflow**: only **one feature branch is active at a time
 - The branch is merged into `main` the same day it's created, via a **Pull Request (PR)** reviewed by another team member.
 - Once the PR is approved and passes CI, it is merged into `main` and the branch is deleted.
 - If a change can't fit in a day, it is split into smaller merge-ready increments rather than extending the branch's lifetime.
+- `main` is protected in GitLab (no direct pushes; all changes go through a merge request).
+- At least one team member's review is required before merging, as a team convention — the GitLab tier in use doesn't support enforcing mandatory approvals technically.
+- Merge requests must have a passing pipeline before merging (enforced via GitLab's "Pipelines must succeed" merge request setting).
 
 **Basic workflow:**
 `main → create one short-lived branch (feature-Belief-BE-... / fix-Belief-BE-...) → develop & commit (Belief: ...) → Pull Request (Belief (BE): ...) same day → code review → merge into main → delete branch`
