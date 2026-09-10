@@ -10,6 +10,8 @@ stages:
   - lint
   - type-check
   - test
+  - docker
+  - deploy
 
 include:
   - template: Security/SAST.gitlab-ci.yml
@@ -45,3 +47,36 @@ unit-tests:
       coverage_report:
         coverage_format: cobertura
         path: coverage.xml
+
+# --- Placeholder jobs below: disabled with `rules: when: never` until we have
+# --- Dockerfiles and a target environment. Remove the `rules` block (and add
+# --- a real script) for each job once it's ready to run.
+
+build-app-image:
+  stage: docker
+  image: docker:27
+  rules:
+    - when: never
+  script:
+    - echo "TODO: build and push the application image once app/Dockerfile exists"
+    # - docker build -t $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA -f Dockerfile .
+    # - docker push $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA
+
+build-db-image:
+  stage: docker
+  image: docker:27
+  rules:
+    - when: never
+  script:
+    - echo "TODO: build and push the database image once db/Dockerfile exists"
+    # - docker build -t $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA -f db/Dockerfile .
+    # - docker push $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA
+
+deploy:
+  stage: deploy
+  image: python:3.14
+  rules:
+    - when: never
+  script:
+    - echo "TODO: deploy app and database images to the target environment"
+    # - kubectl apply -f infra/ (or equivalent, once infra is defined)
