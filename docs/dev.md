@@ -153,18 +153,18 @@ If the formatter changes files, review and stage those changes, then retry the c
 
 `../.gitlab-ci.yml` runs Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and pytest with coverage in `test`. GitLab displays total coverage and consumes the Cobertura artifact for coverage annotations. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
 
-### Docker and deploy stages (placeholders, not active)
+### Docker and deploy stages (placeholders, run automatically for now)
 
-The pipeline also defines `docker` and `deploy` stages with jobs (`build-app-image`, `build-db-image`, `deploy`). All three are disabled via `rules: - when: never`, so they are defined but never run. They exist to reserve the pipeline shape for future container builds and a Kubernetes deployment, not as a working implementation yet.
+The pipeline also defines `docker` and `deploy` stages with jobs (`build-app-image`, `build-db-image`, `deploy`). They currently have no `rules` restriction, so they run automatically on every pipeline — but each one only executes an `echo "TODO: ..."` line, not a real build or deploy. They exist to reserve the pipeline shape for future container builds and a Kubernetes deployment, not as a working implementation yet.
 
-Before any of these can be enabled, they still need real design work, including:
+Before any of these can do real work, they still need real design work, including:
 - an `app` Dockerfile, plus a decision on whether a custom database image is actually needed or whether an official Postgres/MySQL image is enough
 - a working Docker build mechanism in CI (e.g. a `docker:27-dind` service, or switching to Kaniko/Buildah)
 - a `kubectl`/`helm`-capable image and cluster credentials for the `deploy` job (ideally via GitLab's Kubernetes agent integration rather than a raw kubeconfig secret)
-- a GitLab `environment:` block for deployment tracking, and `rules:` restricting these jobs to `main` (with `deploy` likely staying manual)
+- a GitLab `environment:` block for deployment tracking, and `rules:` restricting these jobs appropriately (e.g. to `main`, with `deploy` likely becoming manual) once real scripts replace the echo placeholders
 - splitting the app deployment from database lifecycle management, since redeploying/rebuilding the database on every pipeline run risks disrupting or wiping data
 
-Treat the current jobs as a reserved spot in the pipeline, not a template to fill in as-is — most of the job bodies will need to be rewritten once there's a real Dockerfile and cluster to target.
+Treat the current jobs as reserved, running placeholders, not a template to fill in as-is — the job bodies **and** their (currently absent) `rules` must both be revisited once there's a real Dockerfile and cluster to target.
 
 ## Development workflow
 

@@ -48,35 +48,32 @@ unit-tests:
         coverage_format: cobertura
         path: coverage.xml
 
-# --- Placeholder jobs below: disabled with `rules: when: never` until we have
-# --- Dockerfiles and a target environment. Remove the `rules` block (and add
-# --- a real script) for each job once it's ready to run.
+# --- Placeholder jobs below: they currently just echo a TODO message and run
+# --- automatically on every pipeline so the reserved stages are visible. Once
+# --- app/Dockerfile, db/Dockerfile, and the target environment exist, replace
+# --- each echo with the real script AND add back a `rules` block that limits
+# --- the job appropriately (e.g. `main` only, or `when: manual`) instead of
+# --- letting it run unconditionally on every pipeline.
 
 build-app-image:
   stage: docker
   image: docker:27
-  rules:
-    - when: never
   script:
-    - 'echo "TODO: build and push the application image once app/Dockerfile exists"'
+    - 'echo "TODO: build and push the application image once app/Dockerfile exists. Rule must be updated once this job is actually implemented."'
     # - docker build -t $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA -f Dockerfile .
     # - docker push $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA
 
 build-db-image:
   stage: docker
   image: docker:27
-  rules:
-    - when: never
   script:
-    - 'echo "TODO: build and push the database image once db/Dockerfile exists"'
+    - 'echo "TODO: build and push the database image once db/Dockerfile exists. Rule must be updated once this job is actually implemented."'
     # - docker build -t $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA -f db/Dockerfile .
     # - docker push $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA
 
 deploy:
   stage: deploy
   image: python:3.14
-  rules:
-    - when: never
   script:
-    - 'echo "TODO: deploy app and database images to the target environment"'
+    - 'echo "TODO: deploy app and database images to the target environment. Rule must be updated once this job is actually implemented."'
     # - kubectl apply -f infra/ (or equivalent, once infra is defined)

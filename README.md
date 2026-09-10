@@ -104,7 +104,7 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 - Runs automatically on every push to `main`.
 - Active stage(s): `lint`, `type-check`, `test`
 - CI enforces Ruff linting and formatting, runs mypy, and publishes pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)).
-- `docker` and `deploy` stages are defined but **disabled placeholders** (`rules: when: never`) for future container image builds and Kubernetes deployment. See [dev.md](docs/dev.md#gitlab-cicd) for what's still needed before they can be enabled.
+- `docker` and `deploy` stages are defined as **placeholders** that run automatically on every pipeline but currently only `echo` a TODO message (no real build/deploy yet). See [dev.md](docs/dev.md#gitlab-cicd) for what's still needed before they do real work.
 
 ## Current Status
 
