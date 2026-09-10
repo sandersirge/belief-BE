@@ -78,7 +78,7 @@ The following tooling is currently present and usable in local development:
 | pytest-cov     | Pinned in `../requirements-dev.txt`                                        | `python -m pytest --cov`                                 |
 | pre-commit     | Pinned in `../requirements-dev.txt`; hooks in `../.pre-commit-config.yaml` | `python -m pre_commit run --all-files`                   |
 | mypy           | Installed in `../requirements.txt`                                         | `python -m mypy app main.py`                             |
-| GitLab CI/CD   | Configured in `../.gitlab-ci.yml`                                          | CI runs lint/format, type-check, and tests with coverage |
+| GitLab CI/CD   | Configured in `../.gitlab-ci.yml`                                          | CI runs lint/format, type-check, and separate unit/integration test jobs (coverage enforced on integration) |
 
 ## Run tests
 
@@ -151,7 +151,7 @@ If the formatter changes files, review and stage those changes, then retry the c
 
 ## GitLab CI/CD
 
-`../.gitlab-ci.yml` runs Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and pytest with coverage in `test`. GitLab displays total coverage and consumes the Cobertura artifact for coverage annotations. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+`../.gitlab-ci.yml` runs Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and two separate jobs in the `test` stage: `unit-tests` (runs `tests/unit`, fast, no coverage gate) and `integration-tests` (runs `tests/integration` with coverage measured and enforced). The 90% coverage gate lives on `integration-tests` because, in this small codebase, only the integration suite currently exercises the HTTP layer end to end; as more domain-only unit tests are added, coverage may need to be measured jointly instead. GitLab displays total coverage and consumes the Cobertura artifact from `integration-tests` for coverage annotations. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
 
 ### Docker and deploy stages (placeholders, run automatically for now)
 

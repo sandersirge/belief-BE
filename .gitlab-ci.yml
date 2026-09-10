@@ -39,7 +39,14 @@ unit-tests:
   image: python:3.14
   script:
     - pip install -r requirements-dev.txt
-    - python -m pytest --cov --cov-report=term-missing --cov-report=xml
+    - python -m pytest tests/unit
+
+integration-tests:
+  stage: test
+  image: python:3.14
+  script:
+    - pip install -r requirements-dev.txt
+    - python -m pytest tests/integration --cov --cov-report=term-missing --cov-report=xml
   coverage: '/TOTAL\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+(?:\.\d+)?%)/'
   artifacts:
     when: always
