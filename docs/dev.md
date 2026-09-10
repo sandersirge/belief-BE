@@ -168,13 +168,13 @@ Treat the current jobs as a reserved spot in the pipeline, not a template to fil
 
 ## Development workflow
 
-This repo follows a **trunk-based workflow** (see [../README.md](../README.md#branching--merge-strategy) for the policy). Steps to follow day-to-day:
+This repo follows a **trunk-based workflow** (see [../README.md](../README.md#branching--merge-strategy) for the policy, including branch naming, commit message, and merge request title conventions). Steps to follow day-to-day:
 
 1. Pull the latest changes from `main`.
-2. Create a single short-lived feature branch from `main`.
-3. Make code changes locally.
+2. Create a single short-lived feature branch from `main`, named `feature-Belief-BE-...` or `fix-Belief-BE-...`.
+3. Make code changes locally, committing with messages starting `Belief: ...`.
 4. Run formatting, pre-commit checks, pytest with coverage, and mypy before committing.
-5. Push the branch and open a merge request the same day, aiming to merge within one day of creating the branch.
+5. Push the branch and open a merge request titled `Belief (BE): ...` the same day, aiming to merge within one day of creating the branch.
 
 ## Troubleshooting
 

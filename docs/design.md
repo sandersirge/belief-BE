@@ -60,6 +60,12 @@ Tests follow the **test pyramid**:
 
 ## API endpoints
 
+> 📖 **Live interactive docs:** the markdown below is hand-written and kept in sync manually. For an always-accurate, click-through view of every endpoint (generated automatically by FastAPI from the route definitions and docstrings), run the app (see `docs/dev.md`) and open:
+> - Swagger UI: http://127.0.0.1:8000/docs
+> - ReDoc: http://127.0.0.1:8000/redoc
+>
+> These pages only exist while the app is running — there is no static/clickable equivalent inside a markdown file.
+
 ### GET /health
 
 Purpose: confirm that the service is up and responding.

@@ -58,7 +58,7 @@ build-app-image:
   rules:
     - when: never
   script:
-    - echo "TODO: build and push the application image once app/Dockerfile exists"
+    - 'echo "TODO: build and push the application image once app/Dockerfile exists"'
     # - docker build -t $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA -f Dockerfile .
     # - docker push $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA
 
@@ -68,7 +68,7 @@ build-db-image:
   rules:
     - when: never
   script:
-    - echo "TODO: build and push the database image once db/Dockerfile exists"
+    - 'echo "TODO: build and push the database image once db/Dockerfile exists"'
     # - docker build -t $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA -f db/Dockerfile .
     # - docker push $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA
 
@@ -78,5 +78,5 @@ deploy:
   rules:
     - when: never
   script:
-    - echo "TODO: deploy app and database images to the target environment"
+    - 'echo "TODO: deploy app and database images to the target environment"'
     # - kubectl apply -f infra/ (or equivalent, once infra is defined)

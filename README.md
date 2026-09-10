@@ -53,7 +53,7 @@ Optional local docs site for the Python code:
 
 ```powershell
 python -m pip install pdoc
-python -m pdoc main --http 127.0.0.1:8001
+python -m pdoc app main --http 127.0.0.1:8001
 ```
 
 ## AI Usage
@@ -66,17 +66,19 @@ We use a **trunk-based workflow**: only **one feature branch is active at a time
 
 - `main` always contains the latest stable, working version of the application.
 - One short-lived branch is created from `main` per ticket/feature at a time.
-- Branch naming follows the ticket/feature it implements:
-  - `feature/user-registration`
-  - `feature/create-post`
-  - `fix/comment-validation`
+- Branch naming follows `feature-Belief-BE-{description}` or `fix-Belief-BE-{description}`:
+  - `feature-Belief-BE-user-registration`
+  - `feature-Belief-BE-create-post`
+  - `fix-Belief-BE-comment-validation`
+- Commit messages start with `Belief: {description of changes made}`, e.g. `Belief: add health check endpoint`.
+- Merge request titles start with the repo the change belongs to, followed by the task description: `Belief (BE): {task description}` for this backend repo (`Belief (FE): {task description}` for the frontend repo, etc.).
 - A developer works on their ticket exclusively within its branch and commits there.
 - The branch is merged into `main` the same day it's created, via a **Pull Request (PR)** reviewed by another team member.
 - Once the PR is approved and passes CI, it is merged into `main` and the branch is deleted.
 - If a change can't fit in a day, it is split into smaller merge-ready increments rather than extending the branch's lifetime.
 
 **Basic workflow:**
-`main → create one short-lived branch → develop & test → Pull Request (same day) → code review → merge into main → delete branch`
+`main → create one short-lived branch (feature-Belief-BE-... / fix-Belief-BE-...) → develop & commit (Belief: ...) → Pull Request (Belief (BE): ...) same day → code review → merge into main → delete branch`
 
 Day-to-day execution steps (pull, branch, commit, push, merge) are documented in [dev.md](docs/dev.md).
 
