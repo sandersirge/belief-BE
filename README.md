@@ -18,8 +18,11 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 This is a scaffold — the goal at this stage is to have a minimal app that runs locally without errors
 
 ```powershell
-# Install dependencies
-python -m pip install -r requirements.txt
+# Install application and development dependencies
+python -m pip install -r requirements-dev.txt
+
+# Enable local Git hooks (once per clone)
+python -m pre_commit install
 
 # Run the app locally
 python -m uvicorn main:app --reload
@@ -33,7 +36,28 @@ http://127.0.0.1:8000/health
 
 should see `{"status":"ok"}`.
 
-I did use AI to help me set up all the rquirements and inital program.
+## Documentation
+
+Documentation is split by purpose:
+
+| File                   | Purpose                                                                                                                                                                          |
+|------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [README.md](README.md) | Project overview, quick start, branching workflow, tooling summary, and current status.                                                                                          |
+| [design.md](design.md) | Backend scope and architecture, frontend/backend separation, stack versions, API endpoints, important function signatures, and future extension points.                          |
+| [dev.md](dev.md)       | Step-by-step clone and environment setup, running with hot reload, browser access, tests, coverage, linting, formatting, type checks, pre-commit hooks, CI, and troubleshooting. |
+
+Start with `dev.md` when setting up a local environment, and `design.md` when learning how the backend is structured.
+
+Optional local docs site for the Python code:
+
+```powershell
+python -m pip install pdoc
+python -m pdoc main --http 127.0.0.1:8001
+```
+
+## AI Usage
+
+AI tools were used to help scaffold the initial backend and generate starter documentation. Final code and documentation are reviewed and kept under human control before being merged.
 
 ## Branching & Merge Strategy
 
@@ -57,25 +81,26 @@ We use a **feature-branch workflow** to keep development organized and reduce th
 
 ## Code Quality & Tooling
 
-> Tools we are planning to use in the BE of the project
+> Tools currently in use for the backend, unless marked optional. Local commands are in [dev.md](dev.md).
 
-| Area                         | Tool                   |
-|-------------------------------|-------------------------|
-| Unit testing                 | `pytest`                |
-| Linting                       | `Ruff`                  |
-| Formatting                   | `Ruff formatter`        |
-| Type checking                 | `mypy` or `Pyright`     |
-| Code coverage                 | `pytest-cov`            |
-| Dependency/security scanning | GitLab (built-in)       |
-| Pre-commit checks             | `pre-commit`            |
-| CI/CD                         | GitLab CI/CD            |
-| Code quality (optional)       | SonarQube / SonarCloud  |
+| Area                           | Tool                      |
+|--------------------------------|---------------------------|
+| Unit testing                   | `pytest`                  |
+| Linting                        | `Ruff`                    |
+| Formatting                     | `Ruff formatter`          |
+| Type checking                  | `mypy`                    |
+| Code coverage                  | `pytest-cov`              |
+| Dependency/security scanning   | GitLab (built-in)         |
+| Pre-commit checks              | `pre-commit`              |
+| CI/CD                          | GitLab CI/CD              |
+| Code quality (optional)        | SonarQube / SonarCloud    |
 
 ## CI/CD
 
 - Pipeline is defined in `.gitlab-ci.yml`.
 - Runs automatically on every push to `main`.
 - Current stage(s): `lint`, `type-check`, `test`
+- CI enforces Ruff linting and formatting, runs mypy, and publishes pytest-cov coverage reports.
 
 ## Development Workflow
 
@@ -87,21 +112,15 @@ We use a **feature-branch workflow** to keep development organized and reduce th
 6. Address review feedback.
 7. Merge once approved and CI passes; delete the branch.
 
-## Documentation
-
-- `README.md` — this file (setup & workflow overview)
-- *Technical design document — TBD*
-- *Development document (local run/test instructions) — TBD*
-
 ## Current Status
 
 - [x] Scaffold running locally (`/health` endpoint via FastAPI + uvicorn)
 - [x] `requirements.txt` set up
 - [x] Linting (Ruff) set up
 - [x] Type checking (mypy) set up
-- [ ] Formatting check (Ruff formatter) — not yet enforced
-- [ ] Code coverage (pytest-cov) — not yet added
+- [x] Formatting (Ruff formatter) — local hooks and CI check
+- [x] Code coverage (pytest-cov) — local reports and CI coverage artifact
 - [x] Dependency/security scanning (GitLab SAST) — enabled
-- [ ] Pre-commit checks — not yet set up
+- [x] Pre-commit checks — Ruff lint and format hooks (enable with `python -m pre_commit install`)
 - [x] CI/CD pipeline (`lint`, `type-check`, `test` stages) — set up
 - [ ] SonarQube / SonarCloud — optional, not set up
