@@ -1,11 +1,13 @@
-"""Application entry point for the BELIEF backend.
+"""Composition root for the BELIEF backend.
 
-This module contains the minimal FastAPI app used during local development and
-health checks. The project currently exposes a single endpoint used by the
-README and CI to confirm that the service is running correctly.
+This module builds the FastAPI application and wires inbound adapters (HTTP
+routers) to the framework-free domain layer. It intentionally contains no
+business logic of its own; see `app/domain` for that.
 """
 
 from fastapi import FastAPI
+
+from app.adapters.inbound.http.health_router import router as health_router
 
 app = FastAPI(
     title="BELIEF Backend",
@@ -13,12 +15,4 @@ app = FastAPI(
     description="Minimal backend service for the BELIEF project.",
 )
 
-
-@app.get("/health")
-def health() -> dict[str, str]:
-    """Return the service health state.
-
-    Returns:
-        dict[str, str]: A JSON payload with the service status.
-    """
-    return {"status": "ok"}
+app.include_router(health_router)

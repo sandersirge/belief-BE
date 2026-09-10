@@ -5,9 +5,13 @@ line-length = 88
 quote-style = "double"
 indent-style = "space"
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [tool.coverage.run]
-source = ["main"]
+source = ["app", "main"]
 branch = true
 
 [tool.coverage.report]
 show_missing = true
+fail_under = 90

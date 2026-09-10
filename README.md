@@ -5,6 +5,7 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 ## Tech Stack
 
 - **Language/Framework:** Python
+- **Architecture:** Hexagonal (ports & adapters), single monolithic service — see [design.md](docs/design.md) for details.
 - **Repo structure:** Multi-repo — this repository contains the backend only.
   - Frontend: `belief-FE`
   - Infra (Kubernetes): TBA
@@ -40,13 +41,13 @@ should see `{"status":"ok"}`.
 
 Documentation is split by purpose:
 
-| File                   | Purpose                                                                                                                                                                          |
-|------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [README.md](README.md) | Project overview, quick start, branching workflow, tooling summary, and current status.                                                                                          |
-| [design.md](design.md) | Backend scope and architecture, frontend/backend separation, stack versions, API endpoints, important function signatures, and future extension points.                          |
-| [dev.md](dev.md)       | Step-by-step clone and environment setup, running with hot reload, browser access, tests, coverage, linting, formatting, type checks, pre-commit hooks, CI, and troubleshooting. |
+| File                        | Purpose                                                                                                                                                                          |
+|-----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [README.md](README.md)      | Project overview, quick start, branching workflow, tooling summary, and current status.                                                                                          |
+| [design.md](docs/design.md) | Backend scope and architecture, frontend/backend separation, stack versions, API endpoints, important function signatures, and future extension points.                          |
+| [dev.md](docs/dev.md)       | Step-by-step clone and environment setup, running with hot reload, browser access, tests, coverage, linting, formatting, type checks, pre-commit hooks, CI, and troubleshooting. |
 
-Start with `dev.md` when setting up a local environment, and `design.md` when learning how the backend is structured.
+Start with `docs/dev.md` when setting up a local environment, and `docs/design.md` when learning how the backend is structured.
 
 Optional local docs site for the Python code:
 
@@ -61,27 +62,27 @@ AI tools were used to help scaffold the initial backend and generate starter doc
 
 ## Branching & Merge Strategy
 
-We use a **feature-branch workflow** to keep development organized and reduce the risk of unstable code reaching `main`.
+We use a **trunk-based workflow**: only **one feature branch is active at a time**, and it must **live for at most one day** before merging back into `main`. This keeps `main` always deployable and avoids long-lived branches drifting out of sync.
 
 - `main` always contains the latest stable, working version of the application.
-- Each ticket/feature is developed on its own branch, created from `main`.
+- One short-lived branch is created from `main` per ticket/feature at a time.
 - Branch naming follows the ticket/feature it implements:
   - `feature/user-registration`
   - `feature/create-post`
   - `fix/comment-validation`
 - A developer works on their ticket exclusively within its branch and commits there.
-- Once a ticket is fully implemented and tested, the developer opens a **Pull Request (PR)** targeting `main`.
-- Another team member reviews the PR. Requested changes are addressed before merging.
-- Once the PR is approved and passes CI, it is merged into `main`.
-- The feature branch is deleted after merging.
-- Branches are regularly rebased/updated from `main` on longer-running tickets to minimize conflicts.
+- The branch is merged into `main` the same day it's created, via a **Pull Request (PR)** reviewed by another team member.
+- Once the PR is approved and passes CI, it is merged into `main` and the branch is deleted.
+- If a change can't fit in a day, it is split into smaller merge-ready increments rather than extending the branch's lifetime.
 
 **Basic workflow:**
-`main → create ticket branch → develop & test → Pull Request → code review → merge into main → delete branch`
+`main → create one short-lived branch → develop & test → Pull Request (same day) → code review → merge into main → delete branch`
+
+Day-to-day execution steps (pull, branch, commit, push, merge) are documented in [dev.md](docs/dev.md).
 
 ## Code Quality & Tooling
 
-> Tools currently in use for the backend, unless marked optional. Local commands are in [dev.md](dev.md).
+> Tools currently in use for the backend, unless marked optional. Local commands are in [dev.md](docs/dev.md).
 
 | Area                           | Tool                      |
 |--------------------------------|---------------------------|
@@ -100,17 +101,7 @@ We use a **feature-branch workflow** to keep development organized and reduce th
 - Pipeline is defined in `.gitlab-ci.yml`.
 - Runs automatically on every push to `main`.
 - Current stage(s): `lint`, `type-check`, `test`
-- CI enforces Ruff linting and formatting, runs mypy, and publishes pytest-cov coverage reports.
-
-## Development Workflow
-
-1. Pull the latest `main`.
-2. Create a new branch for your ticket.
-3. Develop and test locally.
-4. Push your branch — this triggers the CI pipeline.
-5. Open a Merge Request into `main`.
-6. Address review feedback.
-7. Merge once approved and CI passes; delete the branch.
+- CI enforces Ruff linting and formatting, runs mypy, and publishes pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)).
 
 ## Current Status
 
