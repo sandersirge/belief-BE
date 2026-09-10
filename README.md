@@ -31,7 +31,9 @@ The app will be running at `http://127.0.0.1:8000`. Check it's working by visiti
 http://127.0.0.1:8000/health
 ```
 
-You should see `{"status":"ok"}`.
+should see `{"status":"ok"}`.
+
+I did use AI to help me set up all the rquirements and inital program.
 
 ## Branching & Merge Strategy
 
