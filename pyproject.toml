@@ -7,10 +7,15 @@ indent-style = "space"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "smoke: hits a real running instance over HTTP; excluded from default runs",
+]
+addopts = "-m 'not smoke'"
 
 [tool.coverage.run]
 source = ["app", "main"]
 branch = true
+omit = ["tests/smoke/*"]
 
 [tool.coverage.report]
 show_missing = true

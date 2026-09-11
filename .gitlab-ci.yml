@@ -12,6 +12,7 @@ stages:
   - test
   - docker
   - deploy
+  - smoke
 
 include:
   - template: Security/SAST.gitlab-ci.yml
@@ -39,14 +40,34 @@ unit-tests:
   image: python:3.14
   script:
     - pip install -r requirements-dev.txt
-    - python -m pytest tests/unit
+    - COVERAGE_FILE=.coverage.unit python -m coverage run -m pytest tests/unit
+  artifacts:
+    when: always
+    paths:
+      - .coverage.unit
 
 integration-tests:
   stage: test
   image: python:3.14
   script:
     - pip install -r requirements-dev.txt
-    - python -m pytest tests/integration --cov --cov-report=term-missing --cov-report=xml
+    - COVERAGE_FILE=.coverage.integration python -m coverage run -m pytest tests/integration
+  artifacts:
+    when: always
+    paths:
+      - .coverage.integration
+
+coverage-report:
+  stage: test
+  image: python:3.14
+  needs:
+    - unit-tests
+    - integration-tests
+  script:
+    - pip install -r requirements-dev.txt
+    - python -m coverage combine .coverage.unit .coverage.integration
+    - python -m coverage report --show-missing
+    - python -m coverage xml
   coverage: '/TOTAL\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+(?:\.\d+)?%)/'
   artifacts:
     when: always
@@ -55,12 +76,13 @@ integration-tests:
         coverage_format: cobertura
         path: coverage.xml
 
-# --- Placeholder jobs below: they currently just echo a TODO message and run
-# --- automatically on every pipeline so the reserved stages are visible. Once
-# --- app/Dockerfile, db/Dockerfile, and the target environment exist, replace
-# --- each echo with the real script AND add back a `rules` block that limits
-# --- the job appropriately (e.g. `main` only, or `when: manual`) instead of
-# --- letting it run unconditionally on every pipeline.
+# --- Placeholder jobs below (build-app-image, build-db-image, deploy, smoke-tests):
+# --- they currently just echo a TODO message and run automatically on every
+# --- pipeline so the reserved stages are visible. Once app/Dockerfile,
+# --- db/Dockerfile, and the target environment exist, replace each echo with
+# --- a real script AND add back a `rules` block that limits the job
+# --- appropriately (e.g. `main` only, or `when: manual`) instead of letting
+# --- it run unconditionally on every pipeline.
 
 build-app-image:
   stage: docker
@@ -81,6 +103,17 @@ build-db-image:
 deploy:
   stage: deploy
   image: python:3.14
+  environment:
+    name: production
+    url: https://TBD.example.com # TODO: replace with the real deployed URL once known
   script:
     - 'echo "TODO: deploy app and database images to the target environment. Rule must be updated once this job is actually implemented."'
     # - kubectl apply -f infra/ (or equivalent, once infra is defined)
+
+smoke-tests:
+  stage: smoke
+  image: python:3.14
+  script:
+    - pip install -r requirements-dev.txt
+    - 'echo "TODO: run smoke tests against the deployed environment once deploy is implemented. Rule must be updated once this job is actually implemented."'
+    # - BASE_URL="$CI_ENVIRONMENT_URL" python -m pytest tests/smoke -m smoke

@@ -92,6 +92,7 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 | Area                           | Tool                      |
 |--------------------------------|---------------------------|
 | Unit testing                   | `pytest`                  |
+| Smoke testing                  | `pytest` (`@pytest.mark.smoke`) |
 | Linting                        | `Ruff`                    |
 | Formatting                     | `Ruff formatter`          |
 | Type checking                  | `mypy`                    |
@@ -106,8 +107,8 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 - Pipeline is defined in `.gitlab-ci.yml`.
 - Runs automatically on every push to `main`.
 - Active stage(s): `lint`, `type-check`, `test`
-- CI enforces Ruff linting and formatting, runs mypy, and publishes pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)).
-- `docker` and `deploy` stages are defined as **placeholders** that run automatically on every pipeline but currently only `echo` a TODO message (no real build/deploy yet). See [dev.md](docs/dev.md#gitlab-cicd) for what's still needed before they do real work.
+- CI enforces Ruff linting and formatting, runs mypy, and publishes combined unit+integration pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)).
+- `docker`, `deploy`, and `smoke` stages are defined as **placeholders** that run automatically on every pipeline but currently only `echo` a TODO message (no real build/deploy/smoke run yet). See [dev.md](docs/dev.md#gitlab-cicd-docker-deploy-and-smoke-stages) for what's still needed before they do real work.
 
 ## Current Status
 
@@ -116,7 +117,8 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 - [x] Linting (Ruff) set up
 - [x] Type checking (mypy) set up
 - [x] Formatting (Ruff formatter) — local hooks and CI check
-- [x] Code coverage (pytest-cov) — local reports and CI coverage artifact
+- [x] Code coverage (pytest-cov) — local reports and CI coverage artifact, combined across unit + integration suites
+- [x] Smoke tests (`tests/smoke`) — initial `/health` check in place, excluded from default runs, CI placeholder job pending a real deploy target
 - [x] Dependency/security scanning (GitLab SAST) — enabled
 - [x] Pre-commit checks — Ruff lint and format hooks (enable with `python -m pre_commit install`)
 - [x] CI/CD pipeline (`lint`, `type-check`, `test` stages) — set up

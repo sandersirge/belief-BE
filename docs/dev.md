@@ -76,9 +76,10 @@ The following tooling is currently present and usable in local development:
 | Ruff           | Installed in `../requirements.txt`                                         | `python -m ruff check .`                                 |
 | Ruff formatter | Included in Ruff; configured in `../pyproject.toml`                        | `python -m ruff format .`                                |
 | pytest-cov     | Pinned in `../requirements-dev.txt`                                        | `python -m pytest --cov`                                 |
+| pytest (smoke) | Uses `httpx`, already in `../requirements.txt`; marker in `../pyproject.toml` | `python -m pytest tests/smoke -m smoke` (app must be running) |
 | pre-commit     | Pinned in `../requirements-dev.txt`; hooks in `../.pre-commit-config.yaml` | `python -m pre_commit run --all-files`                   |
 | mypy           | Installed in `../requirements.txt`                                         | `python -m mypy app main.py`                             |
-| GitLab CI/CD   | Configured in `../.gitlab-ci.yml`                                          | CI runs lint/format, type-check, and separate unit/integration test jobs (coverage enforced on integration) |
+| GitLab CI/CD   | Configured in `../.gitlab-ci.yml`                                          | CI runs lint/format, type-check, and unit/integration test jobs with combined coverage enforcement |
 
 ## Run tests
 
@@ -100,6 +101,21 @@ Run only integration tests (FastAPI endpoints via `TestClient`):
 python -m pytest tests/integration
 ```
 
+## Run smoke tests
+
+Smoke tests hit a real, already-running instance over HTTP — they are not run by the commands above (excluded via the `smoke` pytest marker and `addopts = "-m 'not smoke'"` in `../pyproject.toml`). Start the app first (see "Run the application" above), then in a separate terminal:
+
+```powershell
+python -m pytest tests/smoke -m smoke
+```
+
+By default this targets `http://127.0.0.1:8000`. Point it at another running instance with the `BASE_URL` environment variable:
+
+```powershell
+$env:BASE_URL = "https://staging.example.com"
+python -m pytest tests/smoke -m smoke
+```
+
 ## Run code coverage
 
 ```powershell
@@ -108,7 +124,9 @@ python -m pytest --cov --cov-report=term-missing --cov-report=html --cov-report=
 
 Open `htmlcov\index.html` in your browser for the HTML report. `../coverage.xml` is the Cobertura report used by GitLab. Reports and coverage data are ignored by Git.
 
-Coverage measures application code (`app/` and `main.py`) including branches, not tests or installed dependencies, as configured in `../pyproject.toml`. Extend `tool.coverage.run.source` when adding application modules. The project enforces a **90% minimum coverage** threshold (`fail_under = 90`); `pytest --cov` fails if coverage drops below that.
+Coverage measures application code (`app/` and `main.py`) including branches, not tests or installed dependencies, as configured in `../pyproject.toml`. Extend `tool.coverage.run.source` when adding application modules. `tests/smoke` is excluded from coverage (`omit`), since it never runs in-process. The project enforces a **90% minimum coverage** threshold (`fail_under = 90`); `pytest --cov` fails if coverage drops below that.
+
+In CI, unit and integration tests run in separate jobs (see below), so their coverage data is combined (`coverage combine`) before the 90% gate is checked — running `pytest --cov` locally on the whole suite in one process, as above, is equivalent and simpler for local use.
 
 ## Run linting
 
@@ -145,23 +163,24 @@ python -m pre_commit install
 python -m pre_commit run --all-files
 ```
 
-Once installed, Git runs Ruff linting and formatting on staged Python files before each commit. Hooks use the current Python environment and the Ruff version in `../requirements.txt`; keep the project virtual environment active when committing. Tests, coverage, and mypy run separately and in CI.
+Once installed, Git runs trailing-whitespace/end-of-file hygiene checks on all staged files, plus Ruff linting and formatting on staged Python files, before each commit. The hygiene hooks come from the `pre-commit/pre-commit-hooks` repo (downloaded on first run); Ruff hooks use the current Python environment and the Ruff version in `../requirements.txt`; keep the project virtual environment active when committing. Tests, coverage, and mypy run separately and in CI.
 
 If the formatter changes files, review and stage those changes, then retry the commit. Lint errors must be resolved before committing. After changing dependencies, rerun `python -m pip install -r requirements-dev.txt`.
 
-## GitLab CI/CD
+## GitLab CI/CD (Docker, deploy, and smoke stages)
 
-`../.gitlab-ci.yml` runs Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and two separate jobs in the `test` stage: `unit-tests` (runs `tests/unit`, fast, no coverage gate) and `integration-tests` (runs `tests/integration` with coverage measured and enforced). The 90% coverage gate lives on `integration-tests` because, in this small codebase, only the integration suite currently exercises the HTTP layer end to end; as more domain-only unit tests are added, coverage may need to be measured jointly instead. GitLab displays total coverage and consumes the Cobertura artifact from `integration-tests` for coverage annotations. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+`../.gitlab-ci.yml` runs Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and three jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), and `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
 
-### Docker and deploy stages (placeholders, run automatically for now)
+### Docker, deploy, and smoke stages (placeholders, run automatically for now)
 
-The pipeline also defines `docker` and `deploy` stages with jobs (`build-app-image`, `build-db-image`, `deploy`). They currently have no `rules` restriction, so they run automatically on every pipeline — but each one only executes an `echo "TODO: ..."` line, not a real build or deploy. They exist to reserve the pipeline shape for future container builds and a Kubernetes deployment, not as a working implementation yet.
+The pipeline also defines `docker`, `deploy`, and `smoke` stages with jobs (`build-app-image`, `build-db-image`, `deploy`, `smoke-tests`). They currently have no `rules` restriction, so they run automatically on every pipeline — but each one only executes an `echo "TODO: ..."` line, not a real build, deploy, or smoke run. They exist to reserve the pipeline shape for future container builds, a Kubernetes deployment, and post-deploy verification, not as a working implementation yet.
 
 Before any of these can do real work, they still need real design work, including:
 - an `app` Dockerfile, plus a decision on whether a custom database image is actually needed or whether an official Postgres/MySQL image is enough
 - a working Docker build mechanism in CI (e.g. a `docker:27-dind` service, or switching to Kaniko/Buildah)
 - a `kubectl`/`helm`-capable image and cluster credentials for the `deploy` job (ideally via GitLab's Kubernetes agent integration rather than a raw kubeconfig secret)
-- a GitLab `environment:` block for deployment tracking, and `rules:` restricting these jobs appropriately (e.g. to `main`, with `deploy` likely becoming manual) once real scripts replace the echo placeholders
+- a GitLab `environment:` block for deployment tracking, and `rules:` restricting these jobs appropriately (e.g. to `main`, with `deploy` likely becoming manual) once real scripts replace the echo placeholders — the `deploy` job already declares a placeholder `environment:` block (`url: https://TBD.example.com`) so `smoke-tests` has something to read `$CI_ENVIRONMENT_URL` from once a real target exists
+- replacing `smoke-tests`' echo with `BASE_URL="$CI_ENVIRONMENT_URL" python -m pytest tests/smoke -m smoke` once `deploy` actually deploys somewhere
 - splitting the app deployment from database lifecycle management, since redeploying/rebuilding the database on every pipeline run risks disrupting or wiping data
 
 Treat the current jobs as reserved, running placeholders, not a template to fill in as-is — the job bodies **and** their (currently absent) `rules` must both be revisited once there's a real Dockerfile and cluster to target.

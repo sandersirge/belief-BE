@@ -47,8 +47,9 @@ When adding a new feature (e.g. posts), mirror this shape: `app/domain/posts/ser
 Tests follow the **test pyramid**:
 - **Unit tests** (`tests/unit/`) exercise domain logic directly, with no HTTP layer and no FastAPI `TestClient`. These should make up the majority of the suite, since domain logic is where most decision-making lives.
 - **Integration tests** (`tests/integration/`) exercise the wired application through FastAPI's `TestClient`, covering routing, request/response shape, and adapter wiring.
+- **Smoke tests** (`tests/smoke/`) make real HTTP calls (via `httpx`) against an already-running instance (local or deployed, selected via `BASE_URL`), proving the process actually starts and serves traffic — something unit/integration tests can't verify since they run in-process. They are excluded from the default `pytest` run (see `docs/dev.md`) and only prove the app is *up*, not that its logic is correct; the initial suite covers `GET /health` and is expected to grow alongside the deploy pipeline as more endpoints go live.
 
-**Coverage target: 90% minimum**, enforced via `fail_under = 90` in `pyproject.toml`'s `[tool.coverage.report]`. This applies to application code (`app/` and `main.py`), not to the tests themselves. See `docs/dev.md` for the commands to run each suite and generate coverage reports.
+**Coverage target: 90% minimum**, enforced via `fail_under = 90` in `pyproject.toml`'s `[tool.coverage.report]`, measured across the combined unit + integration suites (see `docs/dev.md` for how CI combines them). This applies to application code (`app/` and `main.py`), not to the tests themselves; smoke tests are excluded from coverage measurement since they don't run in-process. See `docs/dev.md` for the commands to run each suite and generate coverage reports.
 
 ## Code and test writing standards
 
