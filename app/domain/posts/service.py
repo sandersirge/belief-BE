@@ -40,6 +40,14 @@ class PostsService:
         return list(reversed(self._posts))
 
     def _find_post(self, post_id: int) -> dict | None:
+        """Look up a post by id.
+
+        Args:
+            post_id: The id of the post to find.
+
+        Returns:
+            dict | None: The matching post, or None if no post has that id.
+        """
         for post in self._posts:
             if post["id"] == post_id:
                 return post

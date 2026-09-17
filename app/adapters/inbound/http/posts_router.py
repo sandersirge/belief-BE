@@ -1,3 +1,10 @@
+"""Inbound HTTP adapter exposing the posts endpoints.
+
+This module is the only posts-related code that knows about FastAPI; it
+translates HTTP requests into calls against the framework-free domain layer
+and maps domain "not found" results onto HTTP 404 responses.
+"""
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 

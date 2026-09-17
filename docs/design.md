@@ -1,5 +1,24 @@
 # BELIEF Backend Design
 
+## Table of contents
+
+- [Project scope](#project-scope)
+- [Service topology: monolith](#service-topology-monolith)
+- [Architecture pattern: hexagonal (ports & adapters)](#architecture-pattern-hexagonal-ports--adapters)
+- [Folder structure](#folder-structure)
+- [Testing strategy](#testing-strategy)
+- [Code and test writing standards](#code-and-test-writing-standards)
+- [API endpoints](#api-endpoints)
+  - [GET /health](#get-health)
+  - [POST /posts](#post-posts)
+  - [GET /posts](#get-posts)
+  - [POST /posts/{post_id}/upvote](#post-postspost_idupvote)
+  - [POST /posts/{post_id}/downvote](#post-postspost_iddownvote)
+- [Important functions and signatures](#important-functions-and-signatures)
+- [Tech stack and versions](#tech-stack-and-versions)
+- [Future extension points](#future-extension-points)
+- [AI-assisted work](#ai-assisted-work)
+
 ## Project scope
 
 This repository contains the backend service for the BELIEF project. The frontend lives in a separate repository (`belief-FE`), and this backend is intentionally scoped to the API needed by that frontend.The health check and posts endpoints (create, list, upvote, downvote) are implemented; the architecture below is the standard to follow as further features (users, comments) are added.
@@ -176,7 +195,7 @@ def upvote_post(post_id: int) -> dict:
 def downvote_post(post_id: int) -> dict:
     """Downvote a post."""
 ```
-`HealthService.get_status` is the domain-level entry point tested in isolation by unit tests; the `health` route handler is the HTTP-facing entry point tested by integration tests.
+`HealthService.get_status` and `PostsService`'s methods are the domain-level entry points tested in isolation by unit tests; the route handlers above are the HTTP-facing entry points tested by integration tests.
 
 ## Tech stack and versions
 
@@ -204,4 +223,4 @@ Once the project grows, this repo will likely add:
 
 ## AI-assisted work
 
-AI tooling was used to help generate the initial scaffold, dependency list, architecture layout, and this documentation. Human review is still required before code or documentation is treated as project truth.
+AI tooling was used to generate much of this repository's code, configuration, and documentation, including this file. See the [AI Usage section in README.md](../README.md#ai-usage) for the full breakdown of what was AI-written versus AI-assisted. Human review is still required before code or documentation is treated as project truth.
