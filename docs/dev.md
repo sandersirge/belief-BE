@@ -1,5 +1,29 @@
 # BELIEF Backend Development Guide
 
+## Table of contents
+
+- [Prerequisites](#prerequisites)
+- [Clone and set up](#clone-and-set-up)
+- [Run the application](#run-the-application)
+  - [Running alongside the frontend](#running-alongside-the-frontend)
+- [Tooling status](#tooling-status)
+- [Run tests](#run-tests)
+- [Run smoke tests](#run-smoke-tests)
+- [Run code coverage](#run-code-coverage)
+- [Run linting](#run-linting)
+- [Run formatting](#run-formatting)
+- [Run type checks](#run-type-checks)
+- [Run pre-commit checks](#run-pre-commit-checks)
+- [GitLab CI/CD (Docker, deploy, and smoke stages)](#gitlab-cicd-docker-deploy-and-smoke-stages)
+  - [Docker, deploy, and smoke stages (placeholders, run automatically for now)](#docker-deploy-and-smoke-stages-placeholders-run-automatically-for-now)
+- [Development workflow](#development-workflow)
+- [Troubleshooting](#troubleshooting)
+  - [Module not found or command fails](#module-not-found-or-command-fails)
+  - [Uvicorn starts but the page does not load](#uvicorn-starts-but-the-page-does-not-load)
+  - [PowerShell activation script blocked](#powershell-activation-script-blocked)
+  - [Frontend requests are blocked by the browser (CORS error)](#frontend-requests-are-blocked-by-the-browser-cors-error)
+- [Optional code documentation server](#optional-code-documentation-server)
+
 ## Prerequisites
 
 - Python 3.11 or newer

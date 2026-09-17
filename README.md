@@ -2,6 +2,18 @@
 
 Backend service for the BELIEF project (a Reddit-like platform), built with Python.
 
+## Table of contents
+
+- [Tech Stack](#tech-stack)
+- [Local Environment](#local-environment)
+  - [Getting Started](#getting-started)
+- [Documentation](#documentation)
+- [AI Usage](#ai-usage)
+- [Branching & Merge Strategy](#branching--merge-strategy)
+- [Code Quality & Tooling](#code-quality--tooling)
+- [CI/CD](#cicd)
+- [Current Status](#current-status)
+
 ## Tech Stack
 
 - **Language/Framework:** Python
@@ -45,11 +57,11 @@ CORS is configured to allow requests from the frontend's local dev server (`http
 
 Documentation is split by purpose:
 
-| File                        | Purpose                                                                                                                                                                          |
+| File                        | Purpose                                                                                                                                                                            |
 |-----------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [README.md](README.md)      | Project overview, quick start, branching workflow, tooling summary, and current status.                                                                                          |
-| [design.md](docs/design.md) | Backend scope and architecture, frontend/backend separation, stack versions, API endpoints, important function signatures, and future extension points.                          |
-| [dev.md](docs/dev.md)       | Step-by-step clone and environment setup, running with hot reload, browser access, tests, coverage, linting, formatting, type checks, pre-commit hooks, CI, and troubleshooting. |
+| [README.md](README.md)      | Project overview, quick start, branching workflow, tooling summary, and current status.                                                                                            |
+| [design.md](docs/design.md) | Backend scope and architecture, frontend/backend separation, stack versions, API endpoints, important function signatures, and future extension points.                            |
+| [dev.md](docs/dev.md)       | Step-by-step clone and environment setup, running with hot reload, browser access, tests, coverage, linting, formatting, type checks, pre-commit hooks, CI, and troubleshooting.   |
 
 Start with `docs/dev.md` when setting up a local environment, and `docs/design.md` when learning how the backend is structured.
 
@@ -62,7 +74,24 @@ python -m pdoc app main --http 127.0.0.1:8001
 
 ## AI Usage
 
-AI (Claude) generated the posts feature (`app/domain/posts/service.py`, `posts_router.py`), its tests, CORS middleware, and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
+AI (Claude) was used throughout this repository. AI (Claude) generated the posts feature (`app/domain/posts/service.py`, `posts_router.py`), its tests, CORS middleware, and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
+
+Its general use was as follows:
+
+**Written primarily by AI (then reviewed, run, and verified by the developer):**
+- The initial FastAPI scaffold and the `requirements.txt` / `requirements-dev.txt` dependency pins.
+- The hexagonal restructure: `app/domain/`, `app/adapters/` layout and the `main.py` composition root.
+- The posts feature — `app/domain/posts/service.py`, `app/adapters/inbound/http/posts_router.py` — and its unit/integration tests.
+- The health feature, smoke tests (`tests/smoke/`), and CORS middleware configuration.
+- Tooling configuration: `pyproject.toml` (Ruff, pytest, coverage), `.pre-commit-config.yaml`, and `.gitlab-ci.yml`.
+- This documentation set (`README.md`, [design.md](docs/design.md), [dev.md](docs/dev.md)) and the Google-style docstrings in the source files.
+
+**Where AI assisted rather than authored:**
+- Architecture decisions (hexagonal vs layered, monolith vs microservices) — AI presented trade-offs; the developer chose.
+- Debugging environment, dependency-pinning, and CI pipeline failures.
+- Reviewing the docs for gaps and inconsistencies against project requirements.
+
+**Human responsibility:** every command in these documents was executed locally by the developer, and all tests, linting, type checks, and the running application were verified before anything was committed. AI output is not treated as project truth until reviewed.
 
 ## Branching & Merge Strategy
 
@@ -93,24 +122,24 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 
 > Tools currently in use for the backend, unless marked optional. Local commands are in [dev.md](docs/dev.md).
 
-| Area                           | Tool                      |
-|--------------------------------|---------------------------|
-| Unit testing                   | `pytest`                  |
-| Smoke testing                  | `pytest` (`@pytest.mark.smoke`) |
-| Linting                        | `Ruff`                    |
-| Formatting                     | `Ruff formatter`          |
-| Type checking                  | `mypy`                    |
-| Code coverage                  | `pytest-cov`              |
-| Dependency/security scanning   | GitLab (built-in)         |
-| Pre-commit checks              | `pre-commit`              |
-| CI/CD                          | GitLab CI/CD              |
-| Code quality (optional)        | SonarQube / SonarCloud    |
+| Area                             | Tool                            |
+|----------------------------------|---------------------------------|
+| Unit testing                     | `pytest`                        |
+| Smoke testing                    | `pytest` (`@pytest.mark.smoke`) |
+| Linting                          | `Ruff`                          |
+| Formatting                       | `Ruff formatter`                |
+| Type checking                    | `mypy`                          |
+| Code coverage                    | `pytest-cov`                    |
+| Dependency/security scanning     | GitLab (built-in)               |
+| Pre-commit checks                | `pre-commit`                    |
+| CI/CD                            | GitLab CI/CD                    |
+| Code quality (optional)          | SonarQube / SonarCloud          |
 
 ## CI/CD
 
 - Pipeline is defined in `.gitlab-ci.yml`.
 - Runs automatically on every push to `main`.
-- Active stage(s): `lint`, `type-check`, `test`
+- Active stage(s): `lint`, `type-check`, `test` (these do real work)
 - CI enforces Ruff linting and formatting, runs mypy, and publishes combined unit+integration pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)).
 - `docker`, `deploy`, and `smoke` stages are defined as **placeholders** that run automatically on every pipeline but currently only `echo` a TODO message (no real build/deploy/smoke run yet). See [dev.md](docs/dev.md#gitlab-cicd-docker-deploy-and-smoke-stages) for what's still needed before they do real work.
 
