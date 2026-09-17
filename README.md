@@ -37,12 +37,16 @@ http://127.0.0.1:8000/health
 
 should see `{"status":"ok"}`.
 
+The backend also exposes a posts API (create, list, upvote, downvote) — see [design.md](docs/design.md#api-endpoints) for the full list, or browse the live interactive docs at `http://127.0.0.1:8000/docs` while the app is running.
+
+CORS is configured to allow requests from the frontend's local dev server (`http://localhost:4200`), so the two can be run and tested together locally.
+
 ## Documentation
 
 Documentation is split by purpose:
 
 | File                        | Purpose                                                                                                                                                                          |
-|-----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+|-----------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [README.md](README.md)      | Project overview, quick start, branching workflow, tooling summary, and current status.                                                                                          |
 | [design.md](docs/design.md) | Backend scope and architecture, frontend/backend separation, stack versions, API endpoints, important function signatures, and future extension points.                          |
 | [dev.md](docs/dev.md)       | Step-by-step clone and environment setup, running with hot reload, browser access, tests, coverage, linting, formatting, type checks, pre-commit hooks, CI, and troubleshooting. |
@@ -58,7 +62,7 @@ python -m pdoc app main --http 127.0.0.1:8001
 
 ## AI Usage
 
-AI tools were used to help scaffold the initial backend and generate starter documentation. Final code and documentation are reviewed and kept under human control before being merged.
+AI (Claude) generated the posts feature (`app/domain/posts/service.py`, `posts_router.py`), its tests, CORS middleware, and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
 
 ## Branching & Merge Strategy
 
@@ -113,6 +117,8 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 ## Current Status
 
 - [x] Scaffold running locally (`/health` endpoint via FastAPI + uvicorn)
+- [x] Posts feature (create, list, upvote, downvote) implemented, 100% test coverage
+- [x] CORS configured for local frontend integration (`http://localhost:4200`)
 - [x] `requirements.txt` set up
 - [x] Linting (Ruff) set up
 - [x] Type checking (mypy) set up
@@ -123,3 +129,4 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 - [x] Pre-commit checks — Ruff lint and format hooks (enable with `python -m pre_commit install`)
 - [x] CI/CD pipeline (`lint`, `type-check`, `test` stages) — set up
 - [ ] SonarQube / SonarCloud — optional, not set up
+- [ ] Persistent storage for posts — currently in-memory only, lost on restart
