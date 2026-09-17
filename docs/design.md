@@ -2,7 +2,7 @@
 
 ## Project scope
 
-This repository contains the backend service for the BELIEF project. The frontend lives in a separate repository (`belief-FE`), and this backend is intentionally scoped to the API needed by that frontend. At this stage the only endpoint is a health check; the architecture below is the standard to follow as real features (users, posts, comments) are added.
+This repository contains the backend service for the BELIEF project. The frontend lives in a separate repository (`belief-FE`), and this backend is intentionally scoped to the API needed by that frontend.The health check and posts endpoints (create, list, upvote, downvote) are implemented; the architecture below is the standard to follow as further features (users, comments) are added.
 
 ## Service topology: monolith
 
@@ -25,22 +25,27 @@ app/
   domain/
     health/
       service.py          # HealthService — pure logic, no FastAPI import
+    posts/
+      service.py           # PostsService — pure logic, no FastAPI import
   adapters/
     inbound/
       http/
         health_router.py  # FastAPI router (driving adapter)
+        posts_router.py    # FastAPI router (driving adapter)
     outbound/              # placeholder for future DB/external adapters
 main.py                    # composition root: builds the FastAPI app, includes routers
 tests/
   unit/
     domain/
       test_health_service.py
+      test_posts_service.py
   integration/
     http/
       test_health_endpoint.py
+      test_posts_endpoint.py
 ```
 
-When adding a new feature (e.g. posts), mirror this shape: `app/domain/posts/service.py` for logic, `app/adapters/inbound/http/posts_router.py` for the FastAPI route, and matching test folders under `tests/unit/domain/` and `tests/integration/http/`.
+When adding a new feature, mirror this shape, as done for posts.: `app/domain/posts/service.py` for logic, `app/adapters/inbound/http/posts_router.py` for the FastAPI route, and matching test folders under `tests/unit/domain/` and `tests/integration/http/`.
 
 ## Testing strategy
 
@@ -78,6 +83,45 @@ Return shape:
 ```json
 {"status": "ok"}
 ```
+### POST /posts
+
+Purpose: create a new post.
+
+Handled by `app/adapters/inbound/http/posts_router.py`, backed by `app/domain/posts/service.py`.
+
+Request body:
+
+```json
+{"content": "string", "author": "string (optional, defaults to \"anonymous\")"}
+```
+
+Return shape (status 201):
+
+```json
+{"id": 1, "content": "string", "author": "string", "upvotes": 0, "downvotes": 0}
+```
+
+### GET /posts
+
+Purpose: list all posts, newest first.
+
+Return shape (status 200): a JSON array of post objects, same shape as above.
+
+### POST /posts/{post_id}/upvote
+
+Purpose: increment a post's upvote count.
+
+Returns the updated post (status 200), or a 404 with `{"detail": "Post not found"}` if the id doesn't exist.
+
+### POST /posts/{post_id}/downvote
+
+Purpose: increment a post's downvote count.
+
+Returns the updated post (status 200), or a 404 with `{"detail": "Post not found"}` if the id doesn't exist.
+
+> **Note:** posts are currently stored **in memory only** and are lost on every restart. Persistent storage is a known future extension point (see below).
+
+> **CORS:** the backend allows requests from `http://localhost:4200` (the frontend's local dev server) via `CORSMiddleware` in `main.py`. Add additional origins there as deployed environments are added.
 
 ## Important functions and signatures
 
@@ -95,6 +139,43 @@ def health() -> dict[str, str]:
     """Return the service health state."""
 ```
 
+```python
+# app/domain/posts/service.py
+class PostsService:
+    def create_post(self, content: str, author: str | None = None) -> dict:
+        """Create a new post. Empty or missing author defaults to "anonymous"."""
+
+    def list_posts(self) -> list[dict]:
+        """Return all posts, newest first."""
+
+    def upvote(self, post_id: int) -> dict | None:
+        """Increment a post's upvote count. Returns None if the id doesn't exist."""
+
+    def downvote(self, post_id: int) -> dict | None:
+        """Increment a post's downvote count. Returns None if the id doesn't exist."""
+```
+
+```python
+# app/adapters/inbound/http/posts_router.py
+@router.post("/posts", status_code=201)
+def create_post(post: PostCreate) -> dict:
+    """Create a new post."""
+
+
+@router.get("/posts")
+def list_posts() -> list[dict]:
+    """List all posts, newest first."""
+
+
+@router.post("/posts/{post_id}/upvote")
+def upvote_post(post_id: int) -> dict:
+    """Upvote a post."""
+
+
+@router.post("/posts/{post_id}/downvote")
+def downvote_post(post_id: int) -> dict:
+    """Downvote a post."""
+```
 `HealthService.get_status` is the domain-level entry point tested in isolation by unit tests; the `health` route handler is the HTTP-facing entry point tested by integration tests.
 
 ## Tech stack and versions
@@ -115,7 +196,8 @@ Development-only tooling (`../requirements-dev.txt`): pytest-cov 7.1.0, pre-comm
 
 Once the project grows, this repo will likely add:
 
-- additional domain modules under `app/domain/` (users, posts, comments, auth)
+- additional domain modules under `app/domain/` (users, comments, auth)
+- persistent storage for posts (currently in-memory only, lost on restart)
 - outbound adapters under `app/adapters/outbound/` for a database and any external services
 - ports (interfaces) defined in the domain layer for those outbound adapters to implement
 - environment-based configuration for the composition root

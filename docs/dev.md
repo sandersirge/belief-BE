@@ -65,6 +65,12 @@ Expected response:
 {"status": "ok"}
 ```
 
+The posts API (create, list, upvote, downvote) is also available — see [design.md](design.md#api-endpoints) for the full endpoint list, or browse `http://127.0.0.1:8000/docs` for interactive, always-accurate docs generated from the route definitions.
+
+### Running alongside the frontend
+
+To test against a locally running frontend (`belief-FE`, served at `http://localhost:4200` via `ng serve` / `npm start`), run both applications at the same time in separate terminals. The backend's CORS configuration already allows requests from that origin, so no extra setup is needed on the backend side.
+
 ## Tooling status
 
 The following tooling is currently present and usable in local development:
@@ -228,6 +234,13 @@ Use this instead:
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 ```
+
+### Frontend requests are blocked by the browser (CORS error)
+
+If the browser console shows an error mentioning "CORS" or "Cross-Origin Request Blocked" when the frontend calls this backend, check:
+
+1. The frontend is actually running on `http://localhost:4200` — if it's running on a different port, that origin needs to be added to the `allow_origins` list in the `CORSMiddleware` configuration in `main.py`.
+2. The backend was restarted after any change to `main.py`'s CORS configuration (uvicorn's `--reload` should pick this up automatically, but confirm in the terminal log).
 
 ## Optional code documentation server
 
