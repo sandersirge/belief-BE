@@ -1,28 +1,10 @@
-"""Composition root for the BELIEF backend.
+"""Entrypoint for the BELIEF backend.
 
-This module builds the FastAPI application and wires inbound adapters (HTTP
-routers) to the framework-free domain layer. It intentionally contains no
-business logic of its own; see `app/domain` for that.
+Thin re-export: the actual FastAPI app assembly (composition root, lifespan,
+router registration) lives in `application/belief_application.py`. This
+module exists only so `uvicorn main:app` keeps working from the repo root.
 """
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from application.belief_application import app
 
-from app.adapters.inbound.http.health_router import router as health_router
-from app.adapters.inbound.http.posts_router import router as posts_router
-
-app = FastAPI(
-    title="BELIEF Backend",
-    version="0.1.0",
-    description="Minimal backend service for the BELIEF project.",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:4200"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(health_router)
-app.include_router(posts_router)
+__all__ = ["app"]

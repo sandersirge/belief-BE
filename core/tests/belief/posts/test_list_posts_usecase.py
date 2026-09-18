@@ -1,0 +1,17 @@
+from adapter.db.belief.posts.list_posts_adapter import ListPostsAdapter
+from adapter.db.beliefdb.posts.repository.in_memory_posts_repository import (
+    InMemoryPostsRepository,
+)
+from core.belief.posts.list_posts_usecase import ListPostsUsecase
+
+
+def test_list_posts_returns_newest_first():
+    repository = InMemoryPostsRepository()
+    repository.create_post("First", "anonymous")
+    repository.create_post("Second", "anonymous")
+    usecase = ListPostsUsecase(ListPostsAdapter(repository))
+
+    posts = usecase.execute()
+
+    assert posts[0].content == "Second"
+    assert posts[1].content == "First"

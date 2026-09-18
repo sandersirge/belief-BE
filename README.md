@@ -17,7 +17,7 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 ## Tech Stack
 
 - **Language/Framework:** Python
-- **Architecture:** Hexagonal (ports & adapters), single monolithic service — see [design.md](docs/design.md) for details.
+- **Architecture:** Hexagonal (ports & adapters) — `core`/`adapter`/`application` layout, single monolithic service — see [design.md](docs/design.md) for details.
 - **Repo structure:** Multi-repo — this repository contains the backend only.
   - Frontend: `belief-FE`
   - Infra (Kubernetes): TBA
@@ -69,19 +69,19 @@ Optional local docs site for the Python code:
 
 ```powershell
 python -m pip install pdoc
-python -m pdoc app main --http 127.0.0.1:8001
+python -m pdoc core adapter application main --http 127.0.0.1:8001
 ```
 
 ## AI Usage
 
-AI (Claude) was used throughout this repository. AI (Claude) generated the posts feature (`app/domain/posts/service.py`, `posts_router.py`), its tests, CORS middleware, and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
+AI (Claude) was used throughout this repository. AI (Claude) generated the posts feature (`core/belief/posts/create_post_usecase.py`, `posts_controller.py`), its tests, CORS middleware, and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
 
 Its general use was as follows:
 
 **Written primarily by AI (then reviewed, run, and verified by the developer):**
 - The initial FastAPI scaffold and the `requirements.txt` / `requirements-dev.txt` dependency pins.
-- The hexagonal restructure: `app/domain/`, `app/adapters/` layout and the `main.py` composition root.
-- The posts feature — `app/domain/posts/service.py`, `app/adapters/inbound/http/posts_router.py` — and its unit/integration tests.
+- The hexagonal (ports & adapters) restructure: the root-level `core/`, `adapter/`, `application/` layout (with the repeated `belief`/`beliefdb` subdomain namespace) and the `application/belief_application.py` composition root, with `main.py` as a thin re-export.
+- The posts feature — `core/belief/posts/*_usecase.py`, `adapter/web/belief/posts/posts_controller.py` — and its usecase/controller tests.
 - The health feature, smoke tests (`tests/smoke/`), and CORS middleware configuration.
 - Tooling configuration: `pyproject.toml` (Ruff, pytest, coverage), `.pre-commit-config.yaml`, and `.gitlab-ci.yml`.
 - This documentation set (`README.md`, [design.md](docs/design.md), [dev.md](docs/dev.md)) and the Google-style docstrings in the source files.
@@ -147,6 +147,7 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 
 - [x] Scaffold running locally (`/health` endpoint via FastAPI + uvicorn)
 - [x] Posts feature (create, list, upvote, downvote) implemented, 100% test coverage
+- [x] Persistent storage for posts — PostgreSQL-backed (`PostgresPostsRepository`), survives restarts
 - [x] CORS configured for local frontend integration (`http://localhost:4200`)
 - [x] `requirements.txt` set up
 - [x] Linting (Ruff) set up
@@ -158,4 +159,3 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 - [x] Pre-commit checks — Ruff lint and format hooks (enable with `python -m pre_commit install`)
 - [x] CI/CD pipeline (`lint`, `type-check`, `test` stages) — set up
 - [ ] SonarQube / SonarCloud — optional, not set up
-- [ ] Persistent storage for posts — currently in-memory only, lost on restart
