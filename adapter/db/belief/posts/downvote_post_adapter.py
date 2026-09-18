@@ -1,0 +1,31 @@
+"""Usecase-specific adapter for downvoting a post.
+
+Thin wrapper around `PostsRepository.downvote`, giving `DownvotePostUsecase`
+a narrow dependency instead of the full repository interface.
+"""
+
+from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
+from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
+
+
+class DownvotePostAdapter:
+    """Calls `PostsRepository.downvote` on behalf of `DownvotePostUsecase`."""
+
+    def __init__(self, repository: PostsRepository) -> None:
+        """Initialize the adapter with the repository it delegates to.
+
+        Args:
+            repository: Storage implementation satisfying `PostsRepository`.
+        """
+        self._repository = repository
+
+    def downvote(self, post_id: int) -> PostEntity | None:
+        """Increment a post's downvote count and return the updated post.
+
+        Args:
+            post_id: The id of the post to downvote.
+
+        Returns:
+            PostEntity | None: The updated post, or None if no post has that id.
+        """
+        return self._repository.downvote(post_id)

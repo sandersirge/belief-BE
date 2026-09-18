@@ -6,14 +6,15 @@ quote-style = "double"
 indent-style = "space"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+pythonpath = ["."]
+testpaths = ["application/tests", "core/tests", "tests"]
 markers = [
     "smoke: hits a real running instance over HTTP; excluded from default runs",
 ]
 addopts = "-m 'not smoke'"
 
 [tool.coverage.run]
-source = ["app", "main"]
+source = ["core", "adapter", "application", "main"]
 branch = true
 omit = ["tests/smoke/*"]
 

@@ -5,6 +5,7 @@ pytest==9.1.1
 httpx==0.28.1
 mypy==2.3.1
 ruff==0.16.6
+psycopg[binary]==3.3.5
 
 # --- Pulled in by fastapi ---
 starlette==1.6.0
@@ -37,3 +38,6 @@ mypy_extensions==1.1.0
 pathspec==1.1.1
 librt==0.15.0
 ast_serialize==0.11.1
+
+# --- Pulled in by psycopg ---
+tzdata==2026.4
