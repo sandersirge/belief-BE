@@ -160,21 +160,26 @@ Return shape:
 ```
 ### POST /posts
 
-Purpose: create a new post.
+Purpose: create a new post, optionally with an attached image.
 
 Handled by `adapter/web/belief/posts/posts_controller.py`, backed by `core/belief/posts/create_post_usecase.py`.
 
-Request body:
+Request: `multipart/form-data` (not JSON — required to support the optional file), with fields:
 
-```json
-{"content": "string", "author": "string (optional, defaults to \"anonymous\")"}
+```
+title: string (required)
+content: string (required)
+author: string (optional, defaults to "anonymous")
+image: file (optional; must be image/png, image/jpeg, image/webp, or image/gif — a 400 is returned otherwise)
 ```
 
 Return shape (status 201):
 
 ```json
-{"id": 1, "content": "string", "author": "string", "upvotes": 0, "downvotes": 0}
+{"id": 1, "title": "string", "content": "string", "author": "string", "upvotes": 0, "downvotes": 0, "image_url": "string or null"}
 ```
+
+Uploaded images are saved to local disk under `uploads/posts/` (created automatically if missing) and served back via a static file mount at `/uploads/...`. **Known limitation:** this won't survive a Kubernetes pod restart/reschedule — see [Future extension points](#future-extension-points).
 
 ### GET /posts
 
@@ -221,10 +226,12 @@ class PostEntity:
     """A single post row from the `posts` table."""
 
     id: int
+    title: str
     content: str
     author: str
     upvotes: int
     downvotes: int
+    image_path: str | None = None
 ```
 
 ```python
@@ -233,7 +240,9 @@ class PostsRepository(Protocol):
     """Storage port implemented by the concrete repositories below; usecase-specific
     adapters in adapter/db/belief/posts/ depend on this port, not the usecases directly."""
 
-    def create_post(self, content: str, author: str) -> PostEntity: ...
+    def create_post(
+        self, title: str, content: str, author: str, image_path: str | None = None
+    ) -> PostEntity: ...
     def list_posts(self) -> list[PostEntity]: ...
     def get(self, post_id: int) -> PostEntity | None: ...
     def upvote(self, post_id: int) -> PostEntity | None: ...
@@ -248,7 +257,9 @@ class CreatePostAdapter:
     def __init__(self, repository: PostsRepository) -> None:
         """Delegate to the given repository (in-memory or PostgreSQL)."""
 
-    def create_post(self, content: str, author: str) -> PostEntity:
+    def create_post(
+        self, title: str, content: str, author: str, image_path: str | None = None
+    ) -> PostEntity:
         """Call PostsRepository.create_post and return its result."""
 
 
@@ -261,8 +272,10 @@ class CreatePostAdapter:
 class CreatePostUsecase:
     @dataclass
     class RequestDto:
+        title: str
         content: str
         author: str | None = None
+        image_path: str | None = None
 
     def __init__(self, adapter: CreatePostAdapter) -> None:
         """Create posts through the given usecase-specific adapter."""
@@ -313,8 +326,14 @@ def get_create_post_usecase() -> CreatePostUsecase:
 ```python
 # adapter/web/belief/posts/posts_controller.py
 @router.post("/posts", status_code=201)
-def create_post(post: PostCreateRequest, usecase: CreatePostUsecaseDep) -> PostResponse:
-    """Create a new post."""
+def create_post(
+    usecase: CreatePostUsecaseDep,
+    title: Annotated[str, Form()],
+    content: Annotated[str, Form()],
+    author: Annotated[str | None, Form()] = None,
+    image: Annotated[UploadFile | None, File()] = None,
+) -> PostResponse:
+    """Create a new post, saving any attached image to local disk first."""
 
 
 @router.get("/posts")
@@ -345,6 +364,7 @@ The repo pins the following versions in `../requirements.txt`:
 - httpx: 0.28.1
 - mypy: 2.3.1
 - Ruff: 0.16.6
+- python-multipart: (pinned in `../requirements.txt`) — required by FastAPI for parsing `multipart/form-data`, used by `POST /posts`'s optional image upload
 
 Development-only tooling (`../requirements-dev.txt`): pytest-cov 7.1.0, pre-commit 4.6.2.
 
@@ -356,6 +376,7 @@ Once the project grows, this repo will likely add:
 - a real migration tool (e.g. Alembic) if the `CREATE TABLE IF NOT EXISTS` bootstrap in `PostgresPostsRepository.ensure_schema()` stops being enough
 - a Postgres service in CI so `application/tests/beliefdb/posts/test_postgres_posts_repository.py` runs there too, instead of only locally
 - per-user vote tracking once authentication exists, so upvote/downvote can be toggled/undone
+- moving uploaded post images from local disk (`uploads/`) to object storage (e.g. MinIO/S3) before a real multi-instance/Kubernetes deployment, since local disk doesn't survive a pod restart or reschedule
 - environment-based configuration for the composition root beyond `DATABASE_URL`
 
 ## AI-assisted work

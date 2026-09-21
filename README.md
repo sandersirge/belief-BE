@@ -74,7 +74,7 @@ python -m pdoc core adapter application main --http 127.0.0.1:8001
 
 ## AI Usage
 
-AI (Claude) was used throughout this repository. AI (Claude) generated the posts feature (`core/belief/posts/create_post_usecase.py`, `posts_controller.py`), its tests, CORS middleware, and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
+AI (Claude) was used throughout this repository. AI (Claude) generated the posts feature (`core/belief/posts/create_post_usecase.py`, `posts_controller.py`), its tests, CORS middleware, the title/image extension to posts (schema, controller, repository, and adapter changes plus corresponding tests), and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
 
 Its general use was as follows:
 
@@ -146,7 +146,7 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 ## Current Status
 
 - [x] Scaffold running locally (`/health` endpoint via FastAPI + uvicorn)
-- [x] Posts feature (create, list, upvote, downvote) implemented, 100% test coverage
+- [x] Posts feature (create, list, upvote, downvote, optional title + image) implemented, 98%+ test coverage
 - [x] Persistent storage for posts — PostgreSQL-backed (`PostgresPostsRepository`), survives restarts
 - [x] CORS configured for local frontend integration (`http://localhost:4200`)
 - [x] `requirements.txt` set up

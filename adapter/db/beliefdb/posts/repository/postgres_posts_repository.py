@@ -14,10 +14,12 @@ from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepositor
 _CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS posts (
     id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
     content TEXT NOT NULL,
     author TEXT NOT NULL,
     upvotes INTEGER NOT NULL DEFAULT 0,
     downvotes INTEGER NOT NULL DEFAULT 0,
+    image_path TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 )
 """
@@ -35,9 +37,15 @@ class PostgresPostsRepository(PostsRepository):
         """
         with get_connection() as connection, connection.cursor() as cursor:
             cursor.execute(_CREATE_TABLE_SQL)
+            cursor.execute(
+                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''"
+            )
+            cursor.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_path TEXT")
             connection.commit()
 
-    def create_post(self, content: str, author: str) -> PostEntity:
+    def create_post(
+        self, title: str, content: str, author: str, image_path: str | None = None
+    ) -> PostEntity:
         """Persist a new post and return it.
 
         Args:
@@ -53,11 +61,10 @@ class PostgresPostsRepository(PostsRepository):
         ):
             cursor.execute(
                 """
-                INSERT INTO posts (content, author)
-                VALUES (%s, %s)
-                RETURNING id, content, author, upvotes, downvotes
+                INSERT INTO posts (title, content, author, image_path)
+                VALUES (%s, %s, %s, %s) RETURNING id, title, content, author, upvotes, downvotes, image_path
                 """,
-                (content, author),
+                (title, content, author, image_path),
             )
             row = cursor.fetchone()
             connection.commit()
@@ -76,7 +83,7 @@ class PostgresPostsRepository(PostsRepository):
         ):
             cursor.execute(
                 """
-                SELECT id, content, author, upvotes, downvotes
+                SELECT id, title, content, author, upvotes, downvotes, image_path
                 FROM posts
                 ORDER BY created_at DESC, id DESC
                 """
@@ -97,7 +104,7 @@ class PostgresPostsRepository(PostsRepository):
             connection.cursor(row_factory=dict_row) as cursor,
         ):
             cursor.execute(
-                "SELECT id, content, author, upvotes, downvotes FROM posts WHERE id = %s",
+                "SELECT id, title, content, author, upvotes, downvotes, image_path FROM posts WHERE id = %s",
                 (post_id,),
             )
             row = cursor.fetchone()
@@ -145,7 +152,7 @@ class PostgresPostsRepository(PostsRepository):
                 UPDATE posts
                 SET {column} = {column} + 1
                 WHERE id = %s
-                RETURNING id, content, author, upvotes, downvotes
+                RETURNING id, title, content, author, upvotes, downvotes, image_path
                 """,
                 (post_id,),
             )

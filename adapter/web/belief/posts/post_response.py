@@ -9,10 +9,12 @@ class PostResponse(BaseModel):
     """A single post as returned to HTTP clients."""
 
     id: int
+    title: str
     content: str
     author: str
     upvotes: int
     downvotes: int
+    image_url: str | None = None
 
     @classmethod
     def from_entity(cls, entity: PostEntity) -> "PostResponse":
@@ -26,8 +28,12 @@ class PostResponse(BaseModel):
         """
         return cls(
             id=entity.id,
+            title=entity.title,
             content=entity.content,
             author=entity.author,
             upvotes=entity.upvotes,
             downvotes=entity.downvotes,
+            image_url=f"http://127.0.0.1:8000/uploads/{entity.image_path}"
+            if entity.image_path
+            else None,
         )
