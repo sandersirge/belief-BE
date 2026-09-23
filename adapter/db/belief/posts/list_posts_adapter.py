@@ -19,10 +19,13 @@ class ListPostsAdapter:
         """
         self._repository = repository
 
-    def list_posts(self) -> list[PostEntity]:
-        """Return all posts, newest first.
+    def list_posts(self, voter_id: str) -> list[PostEntity]:
+        """Return all posts, newest first, annotated with `voter_id`'s vote.
+
+        Args:
+            voter_id: Opaque identifier of the current voter.
 
         Returns:
             list[PostEntity]: All posts, most recently created first.
         """
-        return self._repository.list_posts()
+        return self._repository.list_posts(voter_id)

@@ -14,3 +14,4 @@ class PostEntity:
     upvotes: int
     downvotes: int
     image_path: str | None = None
+    user_vote: str | None = None

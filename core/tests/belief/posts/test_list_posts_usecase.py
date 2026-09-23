@@ -11,7 +11,7 @@ def test_list_posts_returns_newest_first():
     repository.create_post(title="Second title", content="Second", author="anonymous")
     usecase = ListPostsUsecase(ListPostsAdapter(repository))
 
-    posts = usecase.execute()
+    posts = usecase.execute(ListPostsUsecase.RequestDto(voter_id="voter-1"))
 
     assert posts[0].content == "Second"
     assert posts[1].content == "First"

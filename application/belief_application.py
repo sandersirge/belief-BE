@@ -25,8 +25,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     A plain `CREATE TABLE IF NOT EXISTS`, not a migration tool — see
     `docs/design.md` for why that's the right amount of tooling for now.
     """
-    get_posts_repository().ensure_schema()
-    yield
+    get_posts_repository().ensure_schema()  # pragma: no cover
+    yield  # pragma: no cover
 
 
 app = FastAPI(
@@ -42,6 +42,7 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:4200"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )

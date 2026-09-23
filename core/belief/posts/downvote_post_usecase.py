@@ -14,6 +14,7 @@ class DownvotePostUsecase:
         """Input for downvoting a post."""
 
         post_id: int
+        voter_id: str
 
     def __init__(self, adapter: DownvotePostAdapter) -> None:
         """Initialize the usecase with the adapter it updates posts through.
@@ -32,4 +33,4 @@ class DownvotePostUsecase:
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.
         """
-        return self._adapter.downvote(request.post_id)
+        return self._adapter.downvote(request.post_id, request.voter_id)

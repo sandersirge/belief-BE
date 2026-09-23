@@ -5,7 +5,10 @@ ORM, matching this project's preference for staying minimal until an ORM is
 actually needed.
 """
 
+from typing import Any
+
 from psycopg.rows import dict_row
+from psycopg.sql import SQL, Identifier
 
 from adapter.db.beliefdb.connection import get_connection
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
@@ -21,6 +24,15 @@ CREATE TABLE IF NOT EXISTS posts (
     downvotes INTEGER NOT NULL DEFAULT 0,
     image_path TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+)
+"""
+
+_CREATE_VOTES_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS votes (
+    post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    voter_id TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('up', 'down')),
+    PRIMARY KEY (post_id, voter_id)
 )
 """
 
@@ -41,6 +53,7 @@ class PostgresPostsRepository(PostsRepository):
                 "ALTER TABLE posts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''"
             )
             cursor.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_path TEXT")
+            cursor.execute(_CREATE_VOTES_TABLE_SQL)
             connection.commit()
 
     def create_post(
@@ -49,8 +62,10 @@ class PostgresPostsRepository(PostsRepository):
         """Persist a new post and return it.
 
         Args:
+            title: The title of the post.
             content: The text content of the post.
             author: The already-resolved display name.
+            image_path: Relative path of the uploaded image, if any.
 
         Returns:
             PostEntity: The newly created post, including its assigned id.
@@ -66,27 +81,33 @@ class PostgresPostsRepository(PostsRepository):
                 """,
                 (title, content, author, image_path),
             )
-            row = cursor.fetchone()
+            row: dict[str, Any] | None = cursor.fetchone()
             connection.commit()
-            assert row is not None
+            if row is None:
+                raise RuntimeError("INSERT ... RETURNING unexpectedly returned no row")
             return PostEntity(**row)
 
-    def list_posts(self) -> list[PostEntity]:
-        """Return all posts, newest first.
-
-        Returns:
-            list[PostEntity]: All posts, most recently created first.
-        """
+    def list_posts(self, voter_id: str) -> list[PostEntity]:
         with (
             get_connection() as connection,
             connection.cursor(row_factory=dict_row) as cursor,
         ):
             cursor.execute(
                 """
-                SELECT id, title, content, author, upvotes, downvotes, image_path
+                SELECT posts.id,
+                       posts.title,
+                       posts.content,
+                       posts.author,
+                       posts.upvotes,
+                       posts.downvotes,
+                       posts.image_path,
+                       votes.direction AS user_vote
                 FROM posts
-                ORDER BY created_at DESC, id DESC
-                """
+                         LEFT JOIN votes
+                                   ON votes.post_id = posts.id AND votes.voter_id = %s
+                ORDER BY posts.created_at DESC, posts.id DESC
+                """,
+                (voter_id,),
             )
             return [PostEntity(**row) for row in cursor.fetchall()]
 
@@ -107,55 +128,85 @@ class PostgresPostsRepository(PostsRepository):
                 "SELECT id, title, content, author, upvotes, downvotes, image_path FROM posts WHERE id = %s",
                 (post_id,),
             )
-            row = cursor.fetchone()
-            return PostEntity(**row) if row is not None else None
+            row: dict[str, Any] | None = cursor.fetchone()
+            if row is None:
+                return None
+            return PostEntity(**row)
 
-    def upvote(self, post_id: int) -> PostEntity | None:
-        """Increment a post's upvote count and return the updated post.
+    def upvote(self, post_id: int, voter_id: str) -> PostEntity | None:
+        return self._register_vote(post_id, voter_id, "up", "upvotes")
 
-        Args:
-            post_id: The id of the post to upvote.
+    def downvote(self, post_id: int, voter_id: str) -> PostEntity | None:
+        return self._register_vote(post_id, voter_id, "down", "downvotes")
 
-        Returns:
-            PostEntity | None: The updated post, or None if no post has that id.
-        """
-        return self._increment_vote(post_id, "upvotes")
-
-    def downvote(self, post_id: int) -> PostEntity | None:
-        """Increment a post's downvote count and return the updated post.
-
-        Args:
-            post_id: The id of the post to downvote.
-
-        Returns:
-            PostEntity | None: The updated post, or None if no post has that id.
-        """
-        return self._increment_vote(post_id, "downvotes")
-
-    def _increment_vote(self, post_id: int, column: str) -> PostEntity | None:
-        """Increment `column` (either "upvotes" or "downvotes") for a post.
-
-        Args:
-            post_id: The id of the post to update.
-            column: The vote column to increment; only ever called with a
-                fixed, trusted literal, never user input.
-
-        Returns:
-            PostEntity | None: The updated post, or None if no post has that id.
-        """
+    def _register_vote(
+        self, post_id: int, voter_id: str, direction: str, column: str
+    ) -> PostEntity | None:
         with (
             get_connection() as connection,
             connection.cursor(row_factory=dict_row) as cursor,
         ):
             cursor.execute(
-                f"""
-                UPDATE posts
-                SET {column} = {column} + 1
-                WHERE id = %s
-                RETURNING id, title, content, author, upvotes, downvotes, image_path
-                """,
+                "SELECT id FROM posts WHERE id = %s FOR UPDATE",
                 (post_id,),
             )
-            row = cursor.fetchone()
+            if cursor.fetchone() is None:
+                return None
+
+            cursor.execute(
+                "SELECT direction FROM votes WHERE post_id = %s AND voter_id = %s FOR UPDATE",
+                (post_id, voter_id),
+            )
+            existing: dict[str, Any] | None = cursor.fetchone()
+
+            if existing is None:
+                # No previous vote — register a new one.
+                cursor.execute(
+                    "INSERT INTO votes (post_id, voter_id, direction) VALUES (%s, %s, %s)",
+                    (post_id, voter_id, direction),
+                )
+                cursor.execute(
+                    SQL(
+                        "UPDATE posts SET {column} = {column} + 1 WHERE id = %s"
+                    ).format(column=Identifier(column)),
+                    (post_id,),
+                )
+            elif existing["direction"] == direction:
+                # Same direction clicked again — remove the vote (toggle off).
+                cursor.execute(
+                    "DELETE FROM votes WHERE post_id = %s AND voter_id = %s",
+                    (post_id, voter_id),
+                )
+                cursor.execute(
+                    SQL(
+                        "UPDATE posts SET {column} = {column} - 1 WHERE id = %s"
+                    ).format(column=Identifier(column)),
+                    (post_id,),
+                )
+            else:
+                # Opposite direction — switch the vote.
+                old_column = "downvotes" if column == "upvotes" else "upvotes"
+                cursor.execute(
+                    "UPDATE votes SET direction = %s WHERE post_id = %s AND voter_id = %s",
+                    (direction, post_id, voter_id),
+                )
+                cursor.execute(
+                    SQL(
+                        "UPDATE posts SET {column} = {column} + 1, {old_column} = {old_column} - 1 "
+                        "WHERE id = %s"
+                    ).format(
+                        column=Identifier(column), old_column=Identifier(old_column)
+                    ),
+                    (post_id,),
+                )
+
+            cursor.execute(
+                "SELECT id, title, content, author, upvotes, downvotes, image_path "
+                "FROM posts WHERE id = %s",
+                (post_id,),
+            )
+            row: dict[str, Any] | None = cursor.fetchone()
             connection.commit()
-            return PostEntity(**row) if row is not None else None
+            if row is None:
+                return None
+            return PostEntity(**row)

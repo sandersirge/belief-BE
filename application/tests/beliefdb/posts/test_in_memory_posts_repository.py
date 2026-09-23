@@ -21,7 +21,7 @@ def test_list_posts_returns_newest_first():
     repository = InMemoryPostsRepository()
     repository.create_post(title="First title", content="First", author="anonymous")
     repository.create_post(title="Second title", content="Second", author="anonymous")
-    posts = repository.list_posts()
+    posts = repository.list_posts("voter-1")
     assert posts[0].content == "Second"
     assert posts[1].content == "First"
 
@@ -40,27 +40,55 @@ def test_get_missing_post_returns_none():
 def test_upvote_increments_upvotes():
     repository = InMemoryPostsRepository()
     post = repository.create_post(title="Title", content="Hello", author="anonymous")
-    updated = repository.upvote(post.id)
+    updated = repository.upvote(post.id, "voter-1")
     assert updated is not None
     assert updated.upvotes == 1
 
 
 def test_upvote_missing_post_returns_none():
     repository = InMemoryPostsRepository()
-    assert repository.upvote(999) is None
+    assert repository.upvote(999, "voter-1") is None
 
 
 def test_downvote_increments_downvotes():
     repository = InMemoryPostsRepository()
     post = repository.create_post(title="Title", content="Hello", author="anonymous")
-    updated = repository.downvote(post.id)
+    updated = repository.downvote(post.id, "voter-1")
     assert updated is not None
     assert updated.downvotes == 1
 
 
 def test_downvote_missing_post_returns_none():
     repository = InMemoryPostsRepository()
-    assert repository.downvote(999) is None
+    assert repository.downvote(999, "voter-1") is None
+
+
+def test_upvote_twice_by_same_voter_toggles_the_vote_off():
+    repository = InMemoryPostsRepository()
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
+    repository.upvote(post.id, "voter-1")
+    updated = repository.upvote(post.id, "voter-1")
+    assert updated is not None
+    assert updated.upvotes == 0
+
+
+def test_switching_vote_direction_moves_the_count():
+    repository = InMemoryPostsRepository()
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
+    repository.upvote(post.id, "voter-1")
+    updated = repository.downvote(post.id, "voter-1")
+    assert updated is not None
+    assert updated.upvotes == 0
+    assert updated.downvotes == 1
+
+
+def test_downvote_twice_by_same_voter_toggles_the_vote_off():
+    repository = InMemoryPostsRepository()
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
+    repository.downvote(post.id, "voter-1")
+    updated = repository.downvote(post.id, "voter-1")
+    assert updated is not None
+    assert updated.downvotes == 0
 
 
 def test_create_post_with_image_path():

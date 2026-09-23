@@ -15,6 +15,8 @@ class InMemoryPostsRepository(PostsRepository):
         """Initialize empty in-memory storage for posts."""
         self._posts: list[PostEntity] = []
         self._next_id: int = 1
+        # (post_id, voter_id) -> "up" | "down"
+        self._votes: dict[tuple[int, str], str] = {}
 
     def create_post(
         self, title: str, content: str, author: str, image_path: str | None = None
@@ -43,13 +45,20 @@ class InMemoryPostsRepository(PostsRepository):
         self._next_id += 1
         return post
 
-    def list_posts(self) -> list[PostEntity]:
-        """Return all posts, newest first.
+    def list_posts(self, voter_id: str) -> list[PostEntity]:
+        """Return all posts, newest first, annotated with `voter_id`'s vote.
+
+        Args:
+            voter_id: Opaque identifier of the current voter.
 
         Returns:
             list[PostEntity]: All posts, most recently created first.
         """
-        return list(reversed(self._posts))
+        result = []
+        for post in reversed(self._posts):
+            user_vote = self._votes.get((post.id, voter_id))
+            result.append(PostEntity(**{**post.__dict__, "user_vote": user_vote}))
+        return result
 
     def get(self, post_id: int) -> PostEntity | None:
         """Look up a post by id.
@@ -65,30 +74,65 @@ class InMemoryPostsRepository(PostsRepository):
                 return post
         return None
 
-    def upvote(self, post_id: int) -> PostEntity | None:
-        """Increment a post's upvote count and return the updated post.
+    def upvote(self, post_id: int, voter_id: str) -> PostEntity | None:
+        """Register an upvote from `voter_id` and return the updated post.
+
+        Clicking the same direction again removes the vote; clicking the
+        opposite direction switches it.
 
         Args:
             post_id: The id of the post to upvote.
+            voter_id: Opaque identifier of the voter.
 
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.
         """
-        post = self.get(post_id)
-        if post is not None:
-            post.upvotes += 1
-        return post
+        return self._register_vote(post_id, voter_id, "up")
 
-    def downvote(self, post_id: int) -> PostEntity | None:
-        """Increment a post's downvote count and return the updated post.
+    def downvote(self, post_id: int, voter_id: str) -> PostEntity | None:
+        """Register a downvote from `voter_id` and return the updated post.
+
+        Clicking the same direction again removes the vote; clicking the
+        opposite direction switches it.
 
         Args:
             post_id: The id of the post to downvote.
+            voter_id: Opaque identifier of the voter.
 
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.
         """
+        return self._register_vote(post_id, voter_id, "down")
+
+    def _register_vote(
+        self, post_id: int, voter_id: str, direction: str
+    ) -> PostEntity | None:
         post = self.get(post_id)
-        if post is not None:
-            post.downvotes += 1
+        if post is None:
+            return None
+
+        key = (post_id, voter_id)
+        existing = self._votes.get(key)
+
+        if existing is None:
+            self._votes[key] = direction
+            if direction == "up":
+                post.upvotes += 1
+            else:
+                post.downvotes += 1
+        elif existing == direction:
+            del self._votes[key]
+            if direction == "up":
+                post.upvotes -= 1
+            else:
+                post.downvotes -= 1
+        else:
+            self._votes[key] = direction
+            if direction == "up":
+                post.upvotes += 1
+                post.downvotes -= 1
+            else:
+                post.downvotes += 1
+                post.upvotes -= 1
+
         return post

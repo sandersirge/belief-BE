@@ -15,6 +15,7 @@ class PostResponse(BaseModel):
     upvotes: int
     downvotes: int
     image_url: str | None = None
+    user_vote: str | None = None
 
     @classmethod
     def from_entity(cls, entity: PostEntity) -> "PostResponse":
@@ -36,4 +37,5 @@ class PostResponse(BaseModel):
             image_url=f"http://127.0.0.1:8000/uploads/{entity.image_path}"
             if entity.image_path
             else None,
+            user_vote=entity.user_vote,
         )

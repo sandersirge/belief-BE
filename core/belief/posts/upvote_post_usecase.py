@@ -14,6 +14,7 @@ class UpvotePostUsecase:
         """Input for upvoting a post."""
 
         post_id: int
+        voter_id: str
 
     def __init__(self, adapter: UpvotePostAdapter) -> None:
         """Initialize the usecase with the adapter it updates posts through.
@@ -32,4 +33,4 @@ class UpvotePostUsecase:
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.
         """
-        return self._adapter.upvote(request.post_id)
+        return self._adapter.upvote(request.post_id, request.voter_id)

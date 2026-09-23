@@ -34,8 +34,12 @@ class PostsRepository(Protocol):
         """
         ...
 
-    def list_posts(self) -> list[PostEntity]:
-        """Return all posts, newest first.
+    def list_posts(self, voter_id: str) -> list[PostEntity]:
+        """Return all posts, newest first, annotated with `voter_id`'s vote.
+
+        Args:
+            voter_id: Opaque identifier of the current voter, used to determine
+                each post's `user_vote`.
 
         Returns:
             list[PostEntity]: All posts, most recently created first.
@@ -53,22 +57,32 @@ class PostsRepository(Protocol):
         """
         ...
 
-    def upvote(self, post_id: int) -> PostEntity | None:
-        """Increment a post's upvote count and return the updated post.
+    def upvote(self, post_id: int, voter_id: str) -> PostEntity | None:
+        """Register an upvote from `voter_id` and return the updated post.
+
+        If `voter_id` has already voted on this post, the vote is ignored and
+        the post's counts are unchanged.
 
         Args:
             post_id: The id of the post to upvote.
+            voter_id: Opaque identifier of the voter, used to prevent duplicate
+                votes from the same voter on the same post.
 
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.
         """
         ...
 
-    def downvote(self, post_id: int) -> PostEntity | None:
-        """Increment a post's downvote count and return the updated post.
+    def downvote(self, post_id: int, voter_id: str) -> PostEntity | None:
+        """Register a downvote from `voter_id` and return the updated post.
+
+        If `voter_id` has already voted on this post, the vote is ignored and
+        the post's counts are unchanged.
 
         Args:
             post_id: The id of the post to downvote.
+            voter_id: Opaque identifier of the voter, used to prevent duplicate
+                votes from the same voter on the same post.
 
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.

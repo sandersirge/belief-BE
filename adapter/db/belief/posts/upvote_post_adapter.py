@@ -19,13 +19,14 @@ class UpvotePostAdapter:
         """
         self._repository = repository
 
-    def upvote(self, post_id: int) -> PostEntity | None:
-        """Increment a post's upvote count and return the updated post.
+    def upvote(self, post_id: int, voter_id: str) -> PostEntity | None:
+        """Register an upvote from `voter_id` and return the updated post.
 
         Args:
             post_id: The id of the post to upvote.
+            voter_id: Opaque identifier of the voter.
 
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.
         """
-        return self._repository.upvote(post_id)
+        return self._repository.upvote(post_id, voter_id)

@@ -10,7 +10,9 @@ def test_downvote_increments_downvotes():
     post = repository.create_post(title="Title", content="Hello", author="anonymous")
     usecase = DownvotePostUsecase(DownvotePostAdapter(repository))
 
-    updated = usecase.execute(DownvotePostUsecase.RequestDto(post_id=post.id))
+    updated = usecase.execute(
+        DownvotePostUsecase.RequestDto(post_id=post.id, voter_id="voter-1")
+    )
 
     assert updated is not None
     assert updated.downvotes == 1
@@ -19,6 +21,8 @@ def test_downvote_increments_downvotes():
 def test_downvote_missing_post_returns_none():
     usecase = DownvotePostUsecase(DownvotePostAdapter(InMemoryPostsRepository()))
 
-    result = usecase.execute(DownvotePostUsecase.RequestDto(post_id=999))
+    result = usecase.execute(
+        DownvotePostUsecase.RequestDto(post_id=999, voter_id="voter-1")
+    )
 
     assert result is None
