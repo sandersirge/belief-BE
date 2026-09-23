@@ -116,6 +116,15 @@ CREATE ROLE belief WITH LOGIN PASSWORD 'belief' CREATEDB;
 CREATE DATABASE belief OWNER belief;
 ```
 
+Also create a **separate** database for the real-database integration test
+tier (see step 5): those tests `TRUNCATE` the `posts`/`votes` tables before
+every test, so they must never point at your everyday dev database or you'll
+lose your local data.
+
+```sql
+CREATE DATABASE belief_test OWNER belief;
+```
+
 ### 3. Configure the connection string
 
 Copy the example env file and adjust it if your local setup differs from the
@@ -170,9 +179,15 @@ Expected output: `(1,)`.
 
 Optionally, run the real-database integration tests for the posts
 repository (these automatically skip themselves if no database is
-reachable, so it's safe to run this even without a local Postgres set up):
+reachable, so it's safe to run this even without a local Postgres set up).
+**They must run against `belief_test`, not `belief`** — the fixture that
+resets state between tests refuses to run (and skips instead) against any
+database whose name doesn't end in `_test`, precisely to stop this suite
+from silently wiping your dev data if `DATABASE_URL` happens to still point
+at `belief`:
 
 ```powershell
+$env:DATABASE_URL = "******localhost:5432/belief_test"
 python -m pytest application/tests/beliefdb/posts/test_postgres_posts_repository.py -v
 ```
 
@@ -259,7 +274,7 @@ Run only unit tests (fast, framework-free usecase logic and db-adapter/config un
 python -m pytest core/tests application/tests/beliefdb/posts/test_in_memory_posts_repository.py application/tests/test_config.py
 ```
 
-Run only integration tests (FastAPI endpoints via `TestClient`, and the real-database posts repository tier):
+Run only integration tests (FastAPI endpoints via `TestClient`, and the real-database posts repository tier — point `DATABASE_URL` at `belief_test` first, see step 5 above, or these will just skip themselves):
 
 ```powershell
 python -m pytest application/tests/belief application/tests/beliefdb/posts/test_postgres_posts_repository.py

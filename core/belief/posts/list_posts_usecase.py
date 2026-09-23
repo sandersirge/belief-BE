@@ -23,7 +23,7 @@ class ListPostsUsecase:
         """
         self._adapter = adapter
 
-    def execute(self, request: "ListPostsUsecase.RequestDto") -> list[PostEntity]:
+    def execute(self, request: ListPostsUsecase.RequestDto) -> list[PostEntity]:
         """Return all posts, newest first, annotated with `voter_id`'s vote.
 
         Args:

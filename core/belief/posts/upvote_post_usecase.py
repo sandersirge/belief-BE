@@ -24,7 +24,7 @@ class UpvotePostUsecase:
         """
         self._adapter = adapter
 
-    def execute(self, request: "UpvotePostUsecase.RequestDto") -> PostEntity | None:
+    def execute(self, request: UpvotePostUsecase.RequestDto) -> PostEntity | None:
         """Increment a post's upvote count.
 
         Args:

@@ -50,7 +50,8 @@ class PostgresPostsRepository(PostsRepository):
         with get_connection() as connection, connection.cursor() as cursor:
             cursor.execute(_CREATE_TABLE_SQL)
             cursor.execute(
-                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''"
+                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL "
+                "DEFAULT ''"
             )
             cursor.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_path TEXT")
             cursor.execute(_CREATE_VOTES_TABLE_SQL)
@@ -77,14 +78,16 @@ class PostgresPostsRepository(PostsRepository):
             cursor.execute(
                 """
                 INSERT INTO posts (title, content, author, image_path)
-                VALUES (%s, %s, %s, %s) RETURNING id, title, content, author, upvotes, downvotes, image_path
+                VALUES (%s, %s, %s, %s)
+                RETURNING id, title, content, author, upvotes, downvotes, image_path
                 """,
                 (title, content, author, image_path),
             )
             row: dict[str, Any] | None = cursor.fetchone()
             connection.commit()
             if row is None:
-                raise RuntimeError("INSERT ... RETURNING unexpectedly returned no row")
+                msg = "INSERT ... RETURNING unexpectedly returned no row"
+                raise RuntimeError(msg)
             return PostEntity(**row)
 
     def list_posts(self, voter_id: str) -> list[PostEntity]:
@@ -125,7 +128,8 @@ class PostgresPostsRepository(PostsRepository):
             connection.cursor(row_factory=dict_row) as cursor,
         ):
             cursor.execute(
-                "SELECT id, title, content, author, upvotes, downvotes, image_path FROM posts WHERE id = %s",
+                "SELECT id, title, content, author, upvotes, downvotes, image_path "
+                "FROM posts WHERE id = %s",
                 (post_id,),
             )
             row: dict[str, Any] | None = cursor.fetchone()
@@ -154,7 +158,8 @@ class PostgresPostsRepository(PostsRepository):
                 return None
 
             cursor.execute(
-                "SELECT direction FROM votes WHERE post_id = %s AND voter_id = %s FOR UPDATE",
+                "SELECT direction FROM votes "
+                "WHERE post_id = %s AND voter_id = %s FOR UPDATE",
                 (post_id, voter_id),
             )
             existing: dict[str, Any] | None = cursor.fetchone()
@@ -162,7 +167,8 @@ class PostgresPostsRepository(PostsRepository):
             if existing is None:
                 # No previous vote — register a new one.
                 cursor.execute(
-                    "INSERT INTO votes (post_id, voter_id, direction) VALUES (%s, %s, %s)",
+                    "INSERT INTO votes (post_id, voter_id, direction) "
+                    "VALUES (%s, %s, %s)",
                     (post_id, voter_id, direction),
                 )
                 cursor.execute(
@@ -187,13 +193,14 @@ class PostgresPostsRepository(PostsRepository):
                 # Opposite direction — switch the vote.
                 old_column = "downvotes" if column == "upvotes" else "upvotes"
                 cursor.execute(
-                    "UPDATE votes SET direction = %s WHERE post_id = %s AND voter_id = %s",
+                    "UPDATE votes SET direction = %s "
+                    "WHERE post_id = %s AND voter_id = %s",
                     (direction, post_id, voter_id),
                 )
                 cursor.execute(
                     SQL(
-                        "UPDATE posts SET {column} = {column} + 1, {old_column} = {old_column} - 1 "
-                        "WHERE id = %s"
+                        "UPDATE posts SET {column} = {column} + 1, "
+                        "{old_column} = {old_column} - 1 WHERE id = %s"
                     ).format(
                         column=Identifier(column), old_column=Identifier(old_column)
                     ),

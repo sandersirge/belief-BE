@@ -18,7 +18,7 @@ class PostResponse(BaseModel):
     user_vote: str | None = None
 
     @classmethod
-    def from_entity(cls, entity: PostEntity) -> "PostResponse":
+    def from_entity(cls, entity: PostEntity) -> PostResponse:
         """Build a response DTO from a `PostEntity`.
 
         Args:
