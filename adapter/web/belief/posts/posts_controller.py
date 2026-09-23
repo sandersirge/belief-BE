@@ -19,7 +19,6 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from pydantic import BaseModel
 
 from adapter.web.belief.posts.post_response import PostResponse
 from application.composition import (
@@ -63,13 +62,6 @@ def _get_or_create_voter_id(
 
 
 VoterIdDep = Annotated[str, Depends(_get_or_create_voter_id)]
-
-
-class PostCreateRequest(BaseModel):
-    """Data required to create a new post."""
-
-    content: str
-    author: str | None = None
 
 
 _UPLOAD_DIR = Path("uploads/posts")

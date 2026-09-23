@@ -20,10 +20,10 @@ class DownvotePostAdapter:
         self._repository = repository
 
     def downvote(self, post_id: int, voter_id: str) -> PostEntity | None:
-        """Register an downvote from `voter_id` and return the updated post.
+        """Register a downvote from `voter_id` and return the updated post.
 
         Args:
-            post_id: The id of the post to upvote.
+            post_id: The id of the post to downvote.
             voter_id: Opaque identifier of the voter.
 
         Returns:

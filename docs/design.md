@@ -167,8 +167,8 @@ Handled by `adapter/web/belief/posts/posts_controller.py`, backed by `core/belie
 Request: `multipart/form-data` (not JSON — required to support the optional file), with fields:
 
 ```
-title: string (required)
-content: string (required)
+title: string (required; whitespace-trimmed, non-empty, at most 75 characters — a 400 is returned otherwise)
+content: string (optional; required only if `image` is not provided — a 400 "Either content or an image is required" is returned if both are missing)
 author: string (optional, defaults to "anonymous")
 image: file (optional; must be image/png, image/jpeg, image/webp, or image/gif — a 400 is returned otherwise)
 ```
@@ -176,30 +176,34 @@ image: file (optional; must be image/png, image/jpeg, image/webp, or image/gif �
 Return shape (status 201):
 
 ```json
-{"id": 1, "title": "string", "content": "string", "author": "string", "upvotes": 0, "downvotes": 0, "image_url": "string or null"}
+{"id": 1, "title": "string", "content": "string", "author": "string", "upvotes": 0, "downvotes": 0, "image_url": "string or null", "user_vote": "string or null"}
 ```
 
-Uploaded images are saved to local disk under `uploads/posts/` (created automatically if missing) and served back via a static file mount at `/uploads/...`. **Known limitation:** this won't survive a Kubernetes pod restart/reschedule — see [Future extension points](#future-extension-points).
+`user_vote` is `"up"`, `"down"`, or `null` depending on whether the requesting client (identified by the `voter_id` cookie below) has already voted on this post — for a freshly created post it is always `null`.
+
+Uploaded images are saved to local disk under `uploads/posts/` (created automatically if missing) and served back via a static file mount at `/uploads/...`. `image_url` in responses is an absolute URL built by `PostResponse.from_entity()` (currently hardcoded to `http://127.0.0.1:8000/uploads/...`, which only works for local dev — see [Future extension points](#future-extension-points)). **Known limitation:** local-disk storage won't survive a Kubernetes pod restart/reschedule — see [Future extension points](#future-extension-points).
+
+> **Voter identity cookie:** every response from `GET /posts`, `POST /posts/{post_id}/upvote`, and `POST /posts/{post_id}/downvote` sets (or reads back) an HTTP-only `voter_id` cookie (1 year max-age, `samesite=lax`), generated the first time a client hits any posts endpoint (`_get_or_create_voter_id` in `posts_controller.py`). This id is the only thing used to attribute votes to a "user" — there is no authentication.
 
 ### GET /posts
 
 Purpose: list all posts, newest first.
 
-Return shape (status 200): a JSON array of post objects, same shape as above.
+Return shape (status 200): a JSON array of post objects, same shape as above — each annotated with `user_vote` for the requesting client's `voter_id`.
 
 ### POST /posts/{post_id}/upvote
 
-Purpose: increment a post's upvote count.
+Purpose: register (or toggle) the requesting client's upvote on a post.
 
-Returns the updated post (status 200), or a 404 with `{"detail": "Post not found"}` if the id doesn't exist.
+Returns the updated post (status 200), or a 404 with `{"detail": "Post not found"}` if the id doesn't exist. Voting is per-`voter_id`, not a simple shared counter: voting the same direction again removes the vote (toggle-off); voting the opposite direction switches it (the previous count is decremented and the new one incremented).
 
 ### POST /posts/{post_id}/downvote
 
-Purpose: increment a post's downvote count.
+Purpose: register (or toggle) the requesting client's downvote on a post.
 
-Returns the updated post (status 200), or a 404 with `{"detail": "Post not found"}` if the id doesn't exist.
+Returns the updated post (status 200), or a 404 with `{"detail": "Post not found"}` if the id doesn't exist. Same per-voter toggle/switch semantics as upvote, above.
 
-> **Note:** posts are persisted in PostgreSQL (table `posts`, bootstrapped at app startup — see `docs/dev.md`), so they survive restarts. Vote counts have no per-user tracking yet (no auth), so upvote/downvote simply increment a shared counter.
+> **Note:** posts and votes are persisted in PostgreSQL (tables `posts` and `votes`, bootstrapped at app startup — see `docs/dev.md`), so they survive restarts. Votes are tracked per `voter_id` (one row per post/voter pair in `votes`), which is how the toggle/switch behavior above is implemented — there is no user authentication, so `voter_id` is only as durable as the cookie.
 
 > **CORS:** the backend allows requests from `http://localhost:4200` (the frontend's local dev server) via `CORSMiddleware` in `application/belief_application.py`. Add additional origins there as deployed environments are added.
 
@@ -243,11 +247,13 @@ class PostsRepository(Protocol):
     def create_post(
         self, title: str, content: str, author: str, image_path: str | None = None
     ) -> PostEntity: ...
-    def list_posts(self) -> list[PostEntity]: ...
+    def list_posts(self, voter_id: str) -> list[PostEntity]: ...
     def get(self, post_id: int) -> PostEntity | None: ...
-    def upvote(self, post_id: int) -> PostEntity | None: ...
-    def downvote(self, post_id: int) -> PostEntity | None: ...
+    def upvote(self, post_id: int, voter_id: str) -> PostEntity | None: ...
+    def downvote(self, post_id: int, voter_id: str) -> PostEntity | None: ...
 ```
+
+`voter_id` is used to look up (and, for upvote/downvote, record/toggle) the caller's own vote per post — see the [API endpoints](#api-endpoints) section above for the toggle/switch semantics.
 
 ```python
 # adapter/db/belief/posts/create_post_adapter.py
@@ -287,8 +293,12 @@ class CreatePostUsecase:
 ```python
 # core/belief/posts/list_posts_usecase.py
 class ListPostsUsecase:
-    def execute(self) -> list[PostEntity]:
-        """Return all posts, newest first."""
+    @dataclass
+    class RequestDto:
+        voter_id: str
+
+    def execute(self, request: "ListPostsUsecase.RequestDto") -> list[PostEntity]:
+        """Return all posts, newest first, annotated with the caller's own vote."""
 ```
 
 ```python
@@ -297,19 +307,25 @@ class UpvotePostUsecase:  # DownvotePostUsecase is the mirror image
     @dataclass
     class RequestDto:
         post_id: int
+        voter_id: str
 
     def execute(self, request: "UpvotePostUsecase.RequestDto") -> PostEntity | None:
-        """Increment a post's upvote count. Returns None if the id doesn't exist."""
+        """Register/toggle the caller's upvote on a post. Returns None if the id doesn't exist."""
 ```
 
 ```python
 # adapter/db/beliefdb/posts/repository/postgres_posts_repository.py
 class PostgresPostsRepository(PostsRepository):
     def ensure_schema(self) -> None:
-        """Create the posts table if it doesn't already exist. Called on app startup."""
+        """Create the `posts` table if missing, add the `title`/`image_path` columns
+        if an older table pre-dates them, and create the `votes` table (one row per
+        post/voter pair) used for per-voter upvote/downvote tracking. Called on app
+        startup via the FastAPI lifespan."""
 
     # create_post, list_posts, get, upvote, downvote implement the PostsRepository port
     # using parameterized SQL via adapter/db/beliefdb/connection.py's get_connection().
+    # upvote/downvote additionally read/write the votes table to toggle/switch a given
+    # voter_id's vote on a post rather than blindly incrementing a shared counter.
 ```
 
 ```python
@@ -329,27 +345,35 @@ def get_create_post_usecase() -> CreatePostUsecase:
 def create_post(
     usecase: CreatePostUsecaseDep,
     title: Annotated[str, Form()],
-    content: Annotated[str, Form()],
+    content: Annotated[str, Form()] = "",
     author: Annotated[str | None, Form()] = None,
     image: Annotated[UploadFile | None, File()] = None,
 ) -> PostResponse:
-    """Create a new post, saving any attached image to local disk first."""
+    """Validate title/content-or-image, save any attached image to local disk,
+    then create a new post."""
 
 
 @router.get("/posts")
-def list_posts(usecase: ListPostsUsecaseDep) -> list[PostResponse]:
-    """List all posts, newest first."""
+def list_posts(
+    usecase: ListPostsUsecaseDep, voter_id: VoterIdDep
+) -> list[PostResponse]:
+    """List all posts, newest first, annotated with the caller's own vote."""
 
 
 @router.post("/posts/{post_id}/upvote")
-def upvote_post(post_id: int, usecase: UpvotePostUsecaseDep) -> PostResponse:
-    """Upvote a post."""
+def upvote_post(
+    post_id: int, usecase: UpvotePostUsecaseDep, voter_id: VoterIdDep
+) -> PostResponse:
+    """Upvote a post (toggle off, or switch, if the caller already voted)."""
 
 
 @router.post("/posts/{post_id}/downvote")
-def downvote_post(post_id: int, usecase: DownvotePostUsecaseDep) -> PostResponse:
-    """Downvote a post."""
+def downvote_post(
+    post_id: int, usecase: DownvotePostUsecaseDep, voter_id: VoterIdDep
+) -> PostResponse:
+    """Downvote a post (toggle off, or switch, if the caller already voted)."""
 ```
+`voter_id` (`VoterIdDep`) is resolved by `_get_or_create_voter_id`, which reads the `voter_id` cookie or creates and sets a new one — see the [API endpoints](#api-endpoints) section above.
 `HealthCheckUsecase.execute` and the posts usecases (`CreatePostUsecase`, `ListPostsUsecase`, `UpvotePostUsecase`, `DownvotePostUsecase`) are the core-level entry points tested in isolation by unit tests (against their usecase-specific adapters wrapping `InMemoryPostsRepository`, in `core/tests/belief/`); the controller handlers above are the HTTP-facing entry points tested by integration tests (`application/tests/belief/`), and `PostgresPostsRepository` is tested directly against a real database in `application/tests/beliefdb/posts/test_postgres_posts_repository.py`.
 
 ## Tech stack and versions
@@ -375,8 +399,9 @@ Once the project grows, this repo will likely add:
 - additional subdomain modules mirroring `posts` (users, comments, auth) under `core/belief/`, `adapter/db/belief/` (per-usecase adapters) + `adapter/db/beliefdb/` (entities/ports/implementations), and `adapter/web/belief/`
 - a real migration tool (e.g. Alembic) if the `CREATE TABLE IF NOT EXISTS` bootstrap in `PostgresPostsRepository.ensure_schema()` stops being enough
 - a Postgres service in CI so `application/tests/beliefdb/posts/test_postgres_posts_repository.py` runs there too, instead of only locally
-- per-user vote tracking once authentication exists, so upvote/downvote can be toggled/undone
+- real user authentication: today's `voter_id` cookie-based vote tracking (toggle/switch upvote/downvote, implemented in `PostgresPostsRepository`/`InMemoryPostsRepository`) is a placeholder for identity — it survives per-browser but isn't tied to an account, doesn't work across devices, and can be reset by clearing cookies
 - moving uploaded post images from local disk (`uploads/`) to object storage (e.g. MinIO/S3) before a real multi-instance/Kubernetes deployment, since local disk doesn't survive a pod restart or reschedule
+- replacing the hardcoded `http://127.0.0.1:8000` prefix in `PostResponse.from_entity()`'s `image_url` with a configurable base URL, so served image links are correct outside local dev
 - environment-based configuration for the composition root beyond `DATABASE_URL`
 
 ## AI-assisted work
