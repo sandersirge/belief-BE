@@ -74,6 +74,7 @@ class PostCreateRequest(BaseModel):
 
 _UPLOAD_DIR = Path("uploads/posts")
 _ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+_TITLE_MAX_LENGTH = 75
 
 
 def _save_image(image: UploadFile) -> str:
@@ -86,11 +87,29 @@ def _save_image(image: UploadFile) -> str:
     return f"posts/{filename}"
 
 
+def _validate_create_post_input(
+    title: str, content: str, image: UploadFile | None
+) -> str:
+    stripped_title = title.strip()
+    if not stripped_title:
+        raise HTTPException(status_code=400, detail="Title is required")
+    if len(stripped_title) > _TITLE_MAX_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Title must be at most {_TITLE_MAX_LENGTH} characters",
+        )
+    if not content.strip() and image is None:
+        raise HTTPException(
+            status_code=400, detail="Either content or an image is required"
+        )
+    return stripped_title
+
+
 @router.post("/posts", status_code=201)
 def create_post(
     usecase: CreatePostUsecaseDep,
     title: Annotated[str, Form()],
-    content: Annotated[str, Form()],
+    content: Annotated[str, Form()] = "",
     author: Annotated[str | None, Form()] = None,
     image: Annotated[UploadFile | None, File()] = None,
 ) -> PostResponse:
@@ -98,18 +117,21 @@ def create_post(
 
     Args:
         usecase: The create-post usecase, injected per request.
-        title: The title of the new post.
-        content: The content of the new post.
+        title: The title of the new post. Required, at most
+            75 characters after stripping surrounding whitespace.
+        content: The content of the new post. Optional as long as `image`
+            is provided; at least one of the two is required.
         author: Optional display name; defaults to "anonymous" if blank.
         image: An optional image file to attach to the post.
 
     Returns:
         PostResponse: The newly created post.
     """
+    stripped_title = _validate_create_post_input(title, content, image)
     image_path = _save_image(image) if image is not None else None
     entity = usecase.execute(
         CreatePostUsecase.RequestDto(
-            title=title, content=content, author=author, image_path=image_path
+            title=stripped_title, content=content, author=author, image_path=image_path
         )
     )
     return PostResponse.from_entity(entity)
