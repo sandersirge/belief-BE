@@ -36,9 +36,9 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(autouse=True)
 def _empty_posts_table() -> Iterator[None]:
-    """Start each test with an empty `posts` table."""
+    """Start each test with empty `posts` and `votes` tables."""
     with get_connection() as connection, connection.cursor() as cursor:
-        cursor.execute("TRUNCATE TABLE posts RESTART IDENTITY")
+        cursor.execute("TRUNCATE TABLE posts RESTART IDENTITY CASCADE")
         connection.commit()
     yield
 
@@ -53,7 +53,7 @@ def test_list_posts_returns_newest_first():
     repository = PostgresPostsRepository()
     repository.create_post(title="First title", content="First", author="anonymous")
     repository.create_post(title="Second title", content="Second", author="anonymous")
-    posts = repository.list_posts()
+    posts = repository.list_posts("voter-1")
     assert posts[0].content == "Second"
     assert posts[1].content == "First"
 
@@ -61,10 +61,10 @@ def test_list_posts_returns_newest_first():
 def test_upvote_and_downvote_increment_counts():
     repository = PostgresPostsRepository()
     post = repository.create_post(title="Title", content="Vote me", author="anonymous")
-    upvoted = repository.upvote(post.id)
+    upvoted = repository.upvote(post.id, "voter-1")
     assert upvoted is not None
     assert upvoted.upvotes == 1
-    downvoted = repository.downvote(post.id)
+    downvoted = repository.downvote(post.id, "voter-2")
     assert downvoted is not None
     assert downvoted.downvotes == 1
 
@@ -81,9 +81,9 @@ def test_create_post_with_image_path_persists():
 
 def test_upvote_missing_post_returns_none():
     repository = PostgresPostsRepository()
-    assert repository.upvote(999999) is None
+    assert repository.upvote(999999, "voter-1") is None
 
 
 def test_downvote_missing_post_returns_none():
     repository = PostgresPostsRepository()
-    assert repository.downvote(999999) is None
+    assert repository.downvote(999999, "voter-1") is None

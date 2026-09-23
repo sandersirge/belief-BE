@@ -9,7 +9,16 @@ import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Cookie,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel
 
 from adapter.web.belief.posts.post_response import PostResponse
@@ -32,6 +41,28 @@ UpvotePostUsecaseDep = Annotated[UpvotePostUsecase, Depends(get_upvote_post_usec
 DownvotePostUsecaseDep = Annotated[
     DownvotePostUsecase, Depends(get_downvote_post_usecase)
 ]
+
+VOTER_ID_COOKIE = "voter_id"
+
+
+def _get_or_create_voter_id(
+    response: Response,
+    voter_id: Annotated[str | None, Cookie(alias=VOTER_ID_COOKIE)] = None,
+) -> str:
+    if voter_id is None:
+        voter_id = str(uuid.uuid4())
+        response.set_cookie(
+            VOTER_ID_COOKIE,
+            voter_id,
+            httponly=True,
+            samesite="lax",
+            max_age=60 * 60 * 24 * 365,
+            path="/",
+        )
+    return voter_id
+
+
+VoterIdDep = Annotated[str, Depends(_get_or_create_voter_id)]
 
 
 class PostCreateRequest(BaseModel):
@@ -85,7 +116,9 @@ def create_post(
 
 
 @router.get("/posts")
-def list_posts(usecase: ListPostsUsecaseDep) -> list[PostResponse]:
+def list_posts(
+    usecase: ListPostsUsecaseDep, voter_id: VoterIdDep
+) -> list[PostResponse]:
     """List all posts, newest first.
 
     Args:
@@ -94,11 +127,14 @@ def list_posts(usecase: ListPostsUsecaseDep) -> list[PostResponse]:
     Returns:
         list[PostResponse]: All posts.
     """
-    return [PostResponse.from_entity(entity) for entity in usecase.execute()]
+    entities = usecase.execute(ListPostsUsecase.RequestDto(voter_id=voter_id))
+    return [PostResponse.from_entity(entity) for entity in entities]
 
 
 @router.post("/posts/{post_id}/upvote")
-def upvote_post(post_id: int, usecase: UpvotePostUsecaseDep) -> PostResponse:
+def upvote_post(
+    post_id: int, usecase: UpvotePostUsecaseDep, voter_id: VoterIdDep
+) -> PostResponse:
     """Upvote a post.
 
     Args:
@@ -108,14 +144,18 @@ def upvote_post(post_id: int, usecase: UpvotePostUsecaseDep) -> PostResponse:
     Returns:
         PostResponse: The updated post.
     """
-    entity = usecase.execute(UpvotePostUsecase.RequestDto(post_id=post_id))
+    entity = usecase.execute(
+        UpvotePostUsecase.RequestDto(post_id=post_id, voter_id=voter_id)
+    )
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
     return PostResponse.from_entity(entity)
 
 
 @router.post("/posts/{post_id}/downvote")
-def downvote_post(post_id: int, usecase: DownvotePostUsecaseDep) -> PostResponse:
+def downvote_post(
+    post_id: int, usecase: DownvotePostUsecaseDep, voter_id: VoterIdDep
+) -> PostResponse:
     """Downvote a post.
 
     Args:
@@ -125,7 +165,9 @@ def downvote_post(post_id: int, usecase: DownvotePostUsecaseDep) -> PostResponse
     Returns:
         PostResponse: The updated post.
     """
-    entity = usecase.execute(DownvotePostUsecase.RequestDto(post_id=post_id))
+    entity = usecase.execute(
+        DownvotePostUsecase.RequestDto(post_id=post_id, voter_id=voter_id)
+    )
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
     return PostResponse.from_entity(entity)
