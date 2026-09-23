@@ -76,3 +76,38 @@ def test_create_post_endpoint_rejects_unsupported_image_type():
         files={"image": ("test.txt", b"not an image", "text/plain")},
     )
     assert response.status_code == 400
+
+
+def test_create_post_endpoint_rejects_missing_title():
+    response = client.post("/posts", data={"title": "   ", "content": "Hello"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Title is required"
+
+
+def test_create_post_endpoint_rejects_title_over_max_length():
+    response = client.post("/posts", data={"title": "a" * 76, "content": "Hello"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Title must be at most 75 characters"
+
+
+def test_create_post_endpoint_allows_title_at_max_length():
+    response = client.post("/posts", data={"title": "a" * 75, "content": "Hello"})
+    assert response.status_code == 201
+    assert response.json()["title"] == "a" * 75
+
+
+def test_create_post_endpoint_rejects_missing_content_and_image():
+    response = client.post("/posts", data={"title": "Title"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Either content or an image is required"
+
+
+def test_create_post_endpoint_allows_image_only():
+    response = client.post(
+        "/posts",
+        data={"title": "Title"},
+        files={"image": ("test.png", b"fake-image-bytes", "image/png")},
+    )
+    assert response.status_code == 201
+    assert response.json()["content"] == ""
+    assert response.json()["image_url"] is not None
