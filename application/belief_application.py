@@ -7,9 +7,11 @@ contains no business logic of its own; see `core/belief` for that.
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from adapter.web.belief.health.health_controller import router as health_router
 from adapter.web.belief.posts.posts_controller import router as posts_router
@@ -33,6 +35,9 @@ app = FastAPI(
     description="Minimal backend service for the BELIEF project.",
     lifespan=lifespan,
 )
+
+Path("uploads").mkdir(exist_ok=True)
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 app.add_middleware(
     CORSMiddleware,

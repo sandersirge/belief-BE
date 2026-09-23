@@ -7,7 +7,7 @@ from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
 
 def test_downvote_increments_downvotes():
     repository = InMemoryPostsRepository()
-    post = repository.create_post("Hello", "anonymous")
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
     usecase = DownvotePostUsecase(DownvotePostAdapter(repository))
 
     updated = usecase.execute(DownvotePostUsecase.RequestDto(post_id=post.id))

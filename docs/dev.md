@@ -242,6 +242,7 @@ The following tooling is currently present and usable in local development:
 | pytest (smoke) | Uses `httpx`, already in `../requirements.txt`; marker in `../pyproject.toml` | `python -m pytest tests/smoke -m smoke` (app must be running) |
 | pre-commit     | Pinned in `../requirements-dev.txt`; hooks in `../.pre-commit-config.yaml` | `python -m pre_commit run --all-files`                   |
 | mypy           | Installed in `../requirements.txt`                                         | `python -m mypy core adapter application main.py`        |
+| python-multipart | Installed in `../requirements.txt`                                       | No direct CLI usage — enables FastAPI's `Form`/`File` parsing for `POST /posts`'s optional image upload |
 | GitLab CI/CD   | Configured in `../.gitlab-ci.yml`                                          | CI runs lint/format, type-check, and unit/integration test jobs with combined coverage enforcement |
 
 ## Run tests

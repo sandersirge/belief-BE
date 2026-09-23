@@ -12,8 +12,11 @@ def _make_usecase() -> CreatePostUsecase:
 def test_create_post_returns_post_with_defaults():
     usecase = _make_usecase()
     post = usecase.execute(
-        CreatePostUsecase.RequestDto(content="Hello world", author="Ralf")
+        CreatePostUsecase.RequestDto(
+            title="Title", content="Hello world", author="Ralf"
+        )
     )
+    assert post.title == "Title"
     assert post.content == "Hello world"
     assert post.author == "Ralf"
     assert post.upvotes == 0
@@ -22,8 +25,29 @@ def test_create_post_returns_post_with_defaults():
 
 def test_create_post_returns_post_anonymous():
     usecase = _make_usecase()
-    post = usecase.execute(CreatePostUsecase.RequestDto(content="Hello", author=""))
+    post = usecase.execute(
+        CreatePostUsecase.RequestDto(title="Title", content="Hello", author="")
+    )
+    assert post.title == "Title"
     assert post.content == "Hello"
     assert post.author == "anonymous"
     assert post.upvotes == 0
     assert post.downvotes == 0
+
+
+def test_create_post_with_image_path():
+    usecase = _make_usecase()
+    post = usecase.execute(
+        CreatePostUsecase.RequestDto(
+            title="Title", content="Hello", author="Ralf", image_path="posts/abc.jpg"
+        )
+    )
+    assert post.image_path == "posts/abc.jpg"
+
+
+def test_create_post_without_image_path_defaults_to_none():
+    usecase = _make_usecase()
+    post = usecase.execute(
+        CreatePostUsecase.RequestDto(title="Title", content="Hello", author="Ralf")
+    )
+    assert post.image_path is None

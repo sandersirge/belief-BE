@@ -7,8 +7,8 @@ from core.belief.posts.list_posts_usecase import ListPostsUsecase
 
 def test_list_posts_returns_newest_first():
     repository = InMemoryPostsRepository()
-    repository.create_post("First", "anonymous")
-    repository.create_post("Second", "anonymous")
+    repository.create_post(title="First title", content="First", author="anonymous")
+    repository.create_post(title="Second title", content="Second", author="anonymous")
     usecase = ListPostsUsecase(ListPostsAdapter(repository))
 
     posts = usecase.execute()

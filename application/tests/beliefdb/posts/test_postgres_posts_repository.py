@@ -45,14 +45,14 @@ def _empty_posts_table() -> Iterator[None]:
 
 def test_create_post_persists_and_can_be_read_back():
     repository = PostgresPostsRepository()
-    post = repository.create_post("Hello", "Ralf")
+    post = repository.create_post(title="Title", content="Hello", author="Ralf")
     assert repository.get(post.id) == post
 
 
 def test_list_posts_returns_newest_first():
     repository = PostgresPostsRepository()
-    repository.create_post("First", "anonymous")
-    repository.create_post("Second", "anonymous")
+    repository.create_post(title="First title", content="First", author="anonymous")
+    repository.create_post(title="Second title", content="Second", author="anonymous")
     posts = repository.list_posts()
     assert posts[0].content == "Second"
     assert posts[1].content == "First"
@@ -60,13 +60,23 @@ def test_list_posts_returns_newest_first():
 
 def test_upvote_and_downvote_increment_counts():
     repository = PostgresPostsRepository()
-    post = repository.create_post("Vote me", "anonymous")
+    post = repository.create_post(title="Title", content="Vote me", author="anonymous")
     upvoted = repository.upvote(post.id)
     assert upvoted is not None
     assert upvoted.upvotes == 1
     downvoted = repository.downvote(post.id)
     assert downvoted is not None
     assert downvoted.downvotes == 1
+
+
+def test_create_post_with_image_path_persists():
+    repository = PostgresPostsRepository()
+    post = repository.create_post(
+        title="Title", content="Hello", author="Ralf", image_path="posts/abc.jpg"
+    )
+    fetched = repository.get(post.id)
+    assert fetched is not None
+    assert fetched.image_path == "posts/abc.jpg"
 
 
 def test_upvote_missing_post_returns_none():

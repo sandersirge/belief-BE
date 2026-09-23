@@ -16,14 +16,18 @@ from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 class PostsRepository(Protocol):
     """Storage operations for the `posts` table entity."""
 
-    def create_post(self, content: str, author: str) -> PostEntity:
+    def create_post(
+        self, title: str, content: str, author: str, image_path: str | None = None
+    ) -> PostEntity:
         """Persist a new post and return it.
 
         Args:
+            title: The title of the post.
             content: The text content of the post.
             author: The already-resolved display name (business rules such as
                 defaulting blank authors to "anonymous" are applied by the
                 `CreatePostUsecase`, not the repository).
+            image_path: Relative path of the uploaded image, if any.
 
         Returns:
             PostEntity: The newly created post, including its assigned id.

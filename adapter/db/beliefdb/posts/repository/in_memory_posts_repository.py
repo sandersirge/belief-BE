@@ -16,22 +16,28 @@ class InMemoryPostsRepository(PostsRepository):
         self._posts: list[PostEntity] = []
         self._next_id: int = 1
 
-    def create_post(self, content: str, author: str) -> PostEntity:
+    def create_post(
+        self, title: str, content: str, author: str, image_path: str | None = None
+    ) -> PostEntity:
         """Persist a new post and return it.
 
         Args:
+            title: The title of the post.
             content: The text content of the post.
             author: The already-resolved display name.
+            image_path: Relative path of the uploaded image, if any.
 
         Returns:
             PostEntity: The newly created post, including its assigned id.
         """
         post = PostEntity(
             id=self._next_id,
+            title=title,
             content=content,
             author=author,
             upvotes=0,
             downvotes=0,
+            image_path=image_path,
         )
         self._posts.append(post)
         self._next_id += 1
