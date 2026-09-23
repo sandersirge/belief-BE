@@ -26,8 +26,10 @@ class CreatePostAdapter:
         """Persist a new post and return it.
 
         Args:
+            title: The title of the post.
             content: The text content of the post.
             author: The already-resolved display name.
+            image_path: Relative path of the saved image, if one was uploaded.
 
         Returns:
             PostEntity: The newly created post, including its assigned id.

@@ -41,11 +41,17 @@ class PostgresPostsRepository(PostsRepository):
     """Stores posts in a PostgreSQL `posts` table."""
 
     def ensure_schema(self) -> None:
-        """Create the `posts` table if it doesn't already exist.
+        """Create the `posts` and `votes` tables if they don't already exist.
 
-        Safe to call on every application startup; intentionally a plain
-        `CREATE TABLE IF NOT EXISTS` rather than a migration tool, matching
-        this project's current scale and stated preference for simplicity.
+        Also adds the `title` and `image_path` columns to `posts` via
+        `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` for older tables that
+        pre-date them. `votes` holds one row per post/voter pair and backs
+        the per-voter upvote/downvote toggle behavior.
+
+        Safe to call on every application startup; intentionally plain
+        `CREATE TABLE`/`ALTER TABLE ... IF NOT EXISTS` statements rather than
+        a migration tool, matching this project's current scale and stated
+        preference for simplicity.
         """
         with get_connection() as connection, connection.cursor() as cursor:
             cursor.execute(_CREATE_TABLE_SQL)

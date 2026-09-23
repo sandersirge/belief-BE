@@ -138,7 +138,7 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 ## CI/CD
 
 - Pipeline is defined in `.gitlab-ci.yml`.
-- Runs automatically on every push to `main`.
+- Runs automatically on every push, to any branch (no `rules`/`only`/`except` restricting it to `main` yet — GitLab's default pipeline trigger behavior).
 - Active stage(s): `lint`, `type-check`, `test` (these do real work)
 - CI enforces Ruff linting and formatting, runs mypy, and publishes combined unit+integration pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)).
 - `docker`, `deploy`, and `smoke` stages are defined as **placeholders** that run automatically on every pipeline but currently only `echo` a TODO message (no real build/deploy/smoke run yet). See [dev.md](docs/dev.md#gitlab-cicd-docker-deploy-and-smoke-stages) for what's still needed before they do real work.
