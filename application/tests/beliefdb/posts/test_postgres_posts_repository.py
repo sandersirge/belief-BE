@@ -8,8 +8,6 @@ then, this tier is opt-in and only runs where a local database has been set
 up per `docs/dev.md`.
 """
 
-from collections.abc import Iterator
-
 import psycopg
 import pytest
 
@@ -17,6 +15,12 @@ from adapter.db.beliefdb.connection import get_connection
 from adapter.db.beliefdb.posts.repository.postgres_posts_repository import (
     PostgresPostsRepository,
 )
+
+# This suite truncates the `posts`/`votes` tables before every test (see
+# `_empty_posts_table` below), so it must never run against a real
+# development database. Enforced by requiring the configured database's name
+# to end with this suffix; see docs/dev.md for creating `belief_test`.
+_REQUIRED_TEST_DATABASE_SUFFIX = "_test"
 
 
 def _database_available() -> bool:
@@ -35,12 +39,28 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture(autouse=True)
-def _empty_posts_table() -> Iterator[None]:
-    """Start each test with empty `posts` and `votes` tables."""
-    with get_connection() as connection, connection.cursor() as cursor:
-        cursor.execute("TRUNCATE TABLE posts RESTART IDENTITY CASCADE")
-        connection.commit()
-    yield
+def _empty_posts_table() -> None:
+    """Start each test with empty `posts` and `votes` tables.
+
+    Refuses to run (skipping the test instead) unless the configured
+    database's name ends in `_test`. This suite issues a `TRUNCATE ...
+    CASCADE` on every test, so without this guard, accidentally pointing
+    `DATABASE_URL` at a real dev database while running the full test suite
+    would silently wipe it — see docs/dev.md for setting up `belief_test`.
+    """
+    with get_connection() as connection:
+        dbname = connection.info.dbname
+        if not dbname.endswith(_REQUIRED_TEST_DATABASE_SUFFIX):
+            pytest.skip(
+                f"Refusing to truncate database {dbname!r}: this suite only "
+                f"runs against a database ending in "
+                f"{_REQUIRED_TEST_DATABASE_SUFFIX!r} to avoid wiping real "
+                "data. Point DATABASE_URL at a dedicated test database "
+                "(e.g. belief_test) — see docs/dev.md."
+            )
+        with connection.cursor() as cursor:
+            cursor.execute("TRUNCATE TABLE posts RESTART IDENTITY CASCADE")
+            connection.commit()
 
 
 def test_create_post_persists_and_can_be_read_back():

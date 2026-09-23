@@ -24,7 +24,7 @@ class DownvotePostUsecase:
         """
         self._adapter = adapter
 
-    def execute(self, request: "DownvotePostUsecase.RequestDto") -> PostEntity | None:
+    def execute(self, request: DownvotePostUsecase.RequestDto) -> PostEntity | None:
         """Increment a post's downvote count.
 
         Args:

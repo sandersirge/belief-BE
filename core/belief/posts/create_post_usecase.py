@@ -26,7 +26,7 @@ class CreatePostUsecase:
         """
         self._adapter = adapter
 
-    def execute(self, request: "CreatePostUsecase.RequestDto") -> PostEntity:
+    def execute(self, request: CreatePostUsecase.RequestDto) -> PostEntity:
         """Create a new post.
 
         Args:

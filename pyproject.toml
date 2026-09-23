@@ -1,5 +1,42 @@
 [tool.ruff]
 line-length = 88
+target-version = "py314"
+
+[tool.ruff.lint]
+# Explicit, curated rule selection instead of relying on Ruff's implicit
+# default set, which is version-dependent and can silently gain or lose
+# rules on a `ruff` upgrade, changing CI/pre-commit behavior with no
+# corresponding code or config change.
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort (import sorting/formatting)
+    "UP",   # pyupgrade — flag outdated syntax for the pinned Python version
+    "B",    # flake8-bugbear — likely bugs and design issues
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+    "N",    # pep8-naming
+    "RUF",  # Ruff-specific rules
+    "PTH",  # flake8-use-pathlib — prefer pathlib over os.path
+    "PT",   # flake8-pytest-style
+    "S",    # flake8-bandit — common security issues
+    "ARG",  # flake8-unused-arguments
+    "PERF", # perflint — obvious performance anti-patterns
+]
+ignore = [
+    "TRY003", # long exception messages outside the exception class: overly
+              # strict for a project this size without a custom exception
+              # hierarchy; the message belongs at the raise site here.
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Asserts are the point of a test; bandit's blanket ban doesn't apply here.
+"**/tests/**" = ["S101"]
+"tests/smoke/**" = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["core", "adapter", "application"]
 
 [tool.ruff.format]
 quote-style = "double"
