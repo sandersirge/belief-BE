@@ -232,18 +232,18 @@ To test against a locally running frontend (`belief-FE`, served at `http://local
 
 The following tooling is currently present and usable in local development:
 
-| Tool           | Status                                                                     | Local usage                                              |
-|----------------|----------------------------------------------------------------------------|----------------------------------------------------------|
-| Python         | Available                                                                  | Use `python` or `py -3` to run the app and tooling       |
-| pytest         | Installed in `../requirements.txt`                                         | `python -m pytest`                                       |
-| Ruff           | Installed in `../requirements.txt`                                         | `python -m ruff check .`                                 |
-| Ruff formatter | Included in Ruff; configured in `../pyproject.toml`                        | `python -m ruff format .`                                |
-| pytest-cov     | Pinned in `../requirements-dev.txt`                                        | `python -m pytest --cov`                                 |
-| pytest (smoke) | Uses `httpx`, already in `../requirements.txt`; marker in `../pyproject.toml` | `python -m pytest tests/smoke -m smoke` (app must be running) |
-| pre-commit     | Pinned in `../requirements-dev.txt`; hooks in `../.pre-commit-config.yaml` | `python -m pre_commit run --all-files`                   |
-| mypy           | Installed in `../requirements.txt`                                         | `python -m mypy core adapter application main.py`        |
-| python-multipart | Installed in `../requirements.txt`                                       | No direct CLI usage — enables FastAPI's `Form`/`File` parsing for `POST /posts`'s optional image upload |
-| GitLab CI/CD   | Configured in `../.gitlab-ci.yml`                                          | CI runs lint/format, type-check, and unit/integration test jobs with combined coverage enforcement |
+| Tool             | Status                                                                        | Local usage                                                                                             |
+|------------------|-------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
+| Python           | Available                                                                     | Use `python` or `py -3` to run the app and tooling                                                      |
+| pytest           | Installed in `../requirements.txt`                                            | `python -m pytest`                                                                                      |
+| Ruff             | Installed in `../requirements.txt`                                            | `python -m ruff check .`                                                                                |
+| Ruff formatter   | Included in Ruff; configured in `../pyproject.toml`                           | `python -m ruff format .`                                                                               |
+| pytest-cov       | Pinned in `../requirements-dev.txt`                                           | `python -m pytest --cov`                                                                                |
+| pytest (smoke)   | Uses `httpx`, already in `../requirements.txt`; marker in `../pyproject.toml` | `python -m pytest tests/smoke -m smoke` (app must be running)                                           |
+| pre-commit       | Pinned in `../requirements-dev.txt`; hooks in `../.pre-commit-config.yaml`    | `python -m pre_commit run --all-files`                                                                  |
+| mypy             | Installed in `../requirements.txt`                                            | `python -m mypy core adapter application main.py`                                                       |
+| python-multipart | Installed in `../requirements.txt`                                            | No direct CLI usage — enables FastAPI's `Form`/`File` parsing for `POST /posts`'s optional image upload |
+| GitLab CI/CD     | Configured in `../.gitlab-ci.yml`                                             | CI runs lint/format, type-check, and unit/integration test jobs with combined coverage enforcement      |
 
 ## Run tests
 
