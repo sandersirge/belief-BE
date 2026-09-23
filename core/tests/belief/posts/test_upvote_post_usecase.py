@@ -7,7 +7,7 @@ from core.belief.posts.upvote_post_usecase import UpvotePostUsecase
 
 def test_upvote_increments_upvotes():
     repository = InMemoryPostsRepository()
-    post = repository.create_post("Hello", "anonymous")
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
     usecase = UpvotePostUsecase(UpvotePostAdapter(repository))
 
     updated = usecase.execute(UpvotePostUsecase.RequestDto(post_id=post.id))

@@ -13,8 +13,10 @@ class CreatePostUsecase:
     class RequestDto:
         """Input for creating a post."""
 
+        title: str
         content: str
         author: str | None = None
+        image_path: str | None = None
 
     def __init__(self, adapter: CreatePostAdapter) -> None:
         """Initialize the usecase with the adapter it stores posts through.
@@ -35,4 +37,9 @@ class CreatePostUsecase:
             PostEntity: The newly created post.
         """
         resolved_author = (request.author or "").strip() or "anonymous"
-        return self._adapter.create_post(request.content, resolved_author)
+        return self._adapter.create_post(
+            title=request.title,
+            content=request.content,
+            author=resolved_author,
+            image_path=request.image_path,
+        )

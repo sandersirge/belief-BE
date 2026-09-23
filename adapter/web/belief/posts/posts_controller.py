@@ -5,9 +5,11 @@ translates HTTP requests into usecase calls and maps usecase results (or a
 domain "not found") onto response DTOs / HTTP status codes.
 """
 
+import uuid
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from adapter.web.belief.posts.post_response import PostResponse
@@ -39,19 +41,45 @@ class PostCreateRequest(BaseModel):
     author: str | None = None
 
 
+_UPLOAD_DIR = Path("uploads/posts")
+_ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+
+
+def _save_image(image: UploadFile) -> str:
+    if image.content_type not in _ALLOWED_CONTENT_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported image type")
+    _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    extension = Path(image.filename or "").suffix or ".bin"
+    filename = f"{uuid.uuid4().hex}{extension}"
+    (Path(_UPLOAD_DIR) / filename).write_bytes(image.file.read())
+    return f"posts/{filename}"
+
+
 @router.post("/posts", status_code=201)
-def create_post(post: PostCreateRequest, usecase: CreatePostUsecaseDep) -> PostResponse:
+def create_post(
+    usecase: CreatePostUsecaseDep,
+    title: Annotated[str, Form()],
+    content: Annotated[str, Form()],
+    author: Annotated[str | None, Form()] = None,
+    image: Annotated[UploadFile | None, File()] = None,
+) -> PostResponse:
     """Create a new post.
 
     Args:
-        post: The content and optional author of the new post.
         usecase: The create-post usecase, injected per request.
+        title: The title of the new post.
+        content: The content of the new post.
+        author: Optional display name; defaults to "anonymous" if blank.
+        image: An optional image file to attach to the post.
 
     Returns:
         PostResponse: The newly created post.
     """
+    image_path = _save_image(image) if image is not None else None
     entity = usecase.execute(
-        CreatePostUsecase.RequestDto(content=post.content, author=post.author)
+        CreatePostUsecase.RequestDto(
+            title=title, content=content, author=author, image_path=image_path
+        )
     )
     return PostResponse.from_entity(entity)
 

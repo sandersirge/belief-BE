@@ -6,20 +6,24 @@ client = TestClient(app)
 
 
 def test_create_post_endpoint_returns_created_post():
-    response = client.post("/posts", json={"content": "Hello", "author": "Ralf"})
+    response = client.post(
+        "/posts", data={"title": "Title", "content": "Hello", "author": "Ralf"}
+    )
     assert response.status_code == 201
+    assert response.json()["title"] == "Title"
     assert response.json()["content"] == "Hello"
     assert response.json()["author"] == "Ralf"
+    assert response.json()["image_url"] is None
 
 
 def test_create_post_endpoint_defaults_to_anonymous():
-    response = client.post("/posts", json={"content": "Hello"})
+    response = client.post("/posts", data={"title": "Title", "content": "Hello"})
     assert response.status_code == 201
     assert response.json()["author"] == "anonymous"
 
 
 def test_list_posts_endpoint_returns_created_posts():
-    client.post("/posts", json={"content": "List me"})
+    client.post("/posts", data={"title": "Title", "content": "List me"})
     response = client.get("/posts")
     assert response.status_code == 200
     assert isinstance(response.json(), list)
@@ -27,7 +31,9 @@ def test_list_posts_endpoint_returns_created_posts():
 
 
 def test_upvote_endpoint_increments_upvotes():
-    created = client.post("/posts", json={"content": "Upvote me"}).json()
+    created = client.post(
+        "/posts", data={"title": "Title", "content": "Upvote me"}
+    ).json()
     response = client.post(f"/posts/{created['id']}/upvote")
     assert response.status_code == 200
     assert response.json()["upvotes"] == 1
@@ -39,7 +45,9 @@ def test_upvote_endpoint_missing_post_returns_404():
 
 
 def test_downvote_endpoint_increments_downvotes():
-    created = client.post("/posts", json={"content": "Downvote me"}).json()
+    created = client.post(
+        "/posts", data={"title": "Title", "content": "Downvote me"}
+    ).json()
     response = client.post(f"/posts/{created['id']}/downvote")
     assert response.status_code == 200
     assert response.json()["downvotes"] == 1
@@ -48,3 +56,23 @@ def test_downvote_endpoint_increments_downvotes():
 def test_downvote_endpoint_missing_post_returns_404():
     response = client.post("/posts/999999/downvote")
     assert response.status_code == 404
+
+
+def test_create_post_endpoint_with_image_returns_image_url():
+    response = client.post(
+        "/posts",
+        data={"title": "Title", "content": "Hello", "author": "Ralf"},
+        files={"image": ("test.png", b"fake-image-bytes", "image/png")},
+    )
+    assert response.status_code == 201
+    assert response.json()["image_url"] is not None
+    assert response.json()["image_url"].endswith(".png")
+
+
+def test_create_post_endpoint_rejects_unsupported_image_type():
+    response = client.post(
+        "/posts",
+        data={"title": "Title", "content": "Hello"},
+        files={"image": ("test.txt", b"not an image", "text/plain")},
+    )
+    assert response.status_code == 400
