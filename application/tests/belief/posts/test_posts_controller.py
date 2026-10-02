@@ -39,6 +39,14 @@ def test_upvote_endpoint_increments_upvotes():
     assert response.json()["upvotes"] == 1
 
 
+def test_upvote_endpoint_returns_the_voters_own_vote_without_a_refetch():
+    created = client.post(
+        "/posts", data={"title": "Title", "content": "Upvote me"}
+    ).json()
+    response = client.post(f"/posts/{created['id']}/upvote")
+    assert response.json()["user_vote"] == "up"
+
+
 def test_upvote_endpoint_missing_post_returns_404():
     response = client.post("/posts/999999/upvote")
     assert response.status_code == 404
@@ -51,6 +59,14 @@ def test_downvote_endpoint_increments_downvotes():
     response = client.post(f"/posts/{created['id']}/downvote")
     assert response.status_code == 200
     assert response.json()["downvotes"] == 1
+
+
+def test_downvote_endpoint_returns_the_voters_own_vote_without_a_refetch():
+    created = client.post(
+        "/posts", data={"title": "Title", "content": "Downvote me"}
+    ).json()
+    response = client.post(f"/posts/{created['id']}/downvote")
+    assert response.json()["user_vote"] == "down"
 
 
 def test_downvote_endpoint_missing_post_returns_404():

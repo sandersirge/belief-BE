@@ -135,4 +135,8 @@ class InMemoryPostsRepository(PostsRepository):
                 post.downvotes += 1
                 post.upvotes -= 1
 
-        return post
+        # Annotate with voter_id's current vote (None if just toggled off),
+        # same as list_posts — without this the response always looked like
+        # the voter hadn't voted, even though the count above was updated.
+        user_vote = self._votes.get(key)
+        return PostEntity(**{**post.__dict__, "user_vote": user_vote})

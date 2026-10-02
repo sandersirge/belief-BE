@@ -214,9 +214,21 @@ class PostgresPostsRepository(PostsRepository):
                 )
 
             cursor.execute(
-                "SELECT id, title, content, author, upvotes, downvotes, image_path "
-                "FROM posts WHERE id = %s",
-                (post_id,),
+                """
+                SELECT posts.id,
+                       posts.title,
+                       posts.content,
+                       posts.author,
+                       posts.upvotes,
+                       posts.downvotes,
+                       posts.image_path,
+                       votes.direction AS user_vote
+                FROM posts
+                         LEFT JOIN votes
+                                   ON votes.post_id = posts.id AND votes.voter_id = %s
+                WHERE posts.id = %s
+                """,
+                (voter_id, post_id),
             )
             row: dict[str, Any] | None = cursor.fetchone()
             connection.commit()

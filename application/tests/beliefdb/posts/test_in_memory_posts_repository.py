@@ -91,6 +91,49 @@ def test_downvote_twice_by_same_voter_toggles_the_vote_off():
     assert updated.downvotes == 0
 
 
+def test_upvote_sets_user_vote_in_the_response():
+    repository = InMemoryPostsRepository()
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
+    updated = repository.upvote(post.id, "voter-1")
+    assert updated is not None
+    assert updated.user_vote == "up"
+
+
+def test_downvote_sets_user_vote_in_the_response():
+    repository = InMemoryPostsRepository()
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
+    updated = repository.downvote(post.id, "voter-1")
+    assert updated is not None
+    assert updated.user_vote == "down"
+
+
+def test_toggling_a_vote_off_clears_user_vote_in_the_response():
+    repository = InMemoryPostsRepository()
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
+    repository.upvote(post.id, "voter-1")
+    toggled_off = repository.upvote(post.id, "voter-1")
+    assert toggled_off is not None
+    assert toggled_off.user_vote is None
+
+
+def test_switching_vote_direction_updates_user_vote_in_the_response():
+    repository = InMemoryPostsRepository()
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
+    repository.upvote(post.id, "voter-1")
+    switched = repository.downvote(post.id, "voter-1")
+    assert switched is not None
+    assert switched.user_vote == "down"
+
+
+def test_another_voters_vote_does_not_affect_this_voters_response():
+    repository = InMemoryPostsRepository()
+    post = repository.create_post(title="Title", content="Hello", author="anonymous")
+    repository.upvote(post.id, "voter-1")
+    updated = repository.upvote(post.id, "voter-2")
+    assert updated is not None
+    assert updated.user_vote == "up"
+
+
 def test_create_post_with_image_path():
     repository = InMemoryPostsRepository()
     post = repository.create_post(
