@@ -89,6 +89,32 @@ def test_upvote_and_downvote_increment_counts():
     assert downvoted.downvotes == 1
 
 
+def test_upvote_sets_user_vote_in_the_response():
+    repository = PostgresPostsRepository()
+    post = repository.create_post(title="Title", content="Vote me", author="anonymous")
+    upvoted = repository.upvote(post.id, "voter-1")
+    assert upvoted is not None
+    assert upvoted.user_vote == "up"
+
+
+def test_toggling_a_vote_off_clears_user_vote_in_the_response():
+    repository = PostgresPostsRepository()
+    post = repository.create_post(title="Title", content="Vote me", author="anonymous")
+    repository.upvote(post.id, "voter-1")
+    toggled_off = repository.upvote(post.id, "voter-1")
+    assert toggled_off is not None
+    assert toggled_off.user_vote is None
+
+
+def test_switching_vote_direction_updates_user_vote_in_the_response():
+    repository = PostgresPostsRepository()
+    post = repository.create_post(title="Title", content="Vote me", author="anonymous")
+    repository.upvote(post.id, "voter-1")
+    switched = repository.downvote(post.id, "voter-1")
+    assert switched is not None
+    assert switched.user_vote == "down"
+
+
 def test_create_post_with_image_path_persists():
     repository = PostgresPostsRepository()
     post = repository.create_post(
