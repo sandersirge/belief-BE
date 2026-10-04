@@ -7,6 +7,7 @@
 # See https://docs.gitlab.com/ci/variables/#cicd-variable-precedence
 
 stages:
+  - build
   - lint
   - type-check
   - test
@@ -16,9 +17,33 @@ stages:
 
 include:
   - template: Security/SAST.gitlab-ci.yml
+  - template: Security/Secret-Detection.gitlab-ci.yml
 
 sast:
   stage: test
+
+secret_detection:
+  stage: test
+
+build:
+  stage: build
+  image: python:3.14
+  script:
+    - pip install -r requirements.txt
+    # Byte-compile everything to catch syntax/import errors early, on every push.
+    - python -m compileall -q core adapter application main.py
+    # On main only (i.e. once a change is merged), additionally package a
+    # deployable artifact for a future deploy stage to consume.
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "main" ]; then
+        mkdir -p dist
+        tar --exclude='__pycache__' --exclude='tests' -czf "dist/belief-be-${CI_COMMIT_SHORT_SHA}.tar.gz" core adapter application main.py requirements.txt
+      fi
+  artifacts:
+    when: on_success
+    expire_in: 1 week
+    paths:
+      - dist/
 
 lint:
   stage: lint
@@ -40,7 +65,7 @@ unit-tests:
   image: python:3.14
   script:
     - pip install -r requirements-dev.txt
-    - COVERAGE_FILE=.coverage.unit python -m coverage run -m pytest core/tests application/tests/beliefdb/posts/test_in_memory_posts_repository.py application/tests/test_config.py
+    - COVERAGE_FILE=.coverage.unit python -m coverage run -m pytest core/tests application/tests/beliefdb/posts/test_in_memory_posts_repository.py application/tests/test_config.py application/tests/test_composition.py
   artifacts:
     when: always
     paths:
@@ -82,16 +107,19 @@ coverage-report:
         path: coverage.xml
 
 # --- Placeholder jobs below (build-app-image, build-db-image, deploy, smoke-tests):
-# --- they currently just echo a TODO message and run automatically on every
-# --- pipeline so the reserved stages are visible. Once app/Dockerfile,
+# --- they currently just echo a TODO message so the reserved stages are
+# --- visible. They're restricted to the `main` branch (i.e. only on merge
+# --- into main, not on every feature-branch push) via `rules`, since there's
+# --- nothing real to build/deploy/smoke-test yet. Once app/Dockerfile,
 # --- db/Dockerfile, and the target environment exist, replace each echo with
-# --- a real script AND add back a `rules` block that limits the job
-# --- appropriately (e.g. `main` only, or `when: manual`) instead of letting
-# --- it run unconditionally on every pipeline.
+# --- a real script and revisit the `rules` block (e.g. `deploy` likely
+# --- becoming manual) accordingly.
 
 build-app-image:
   stage: docker
   image: docker:27
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
   script:
     - 'echo "TODO: build and push the application image once app/Dockerfile exists. Rule must be updated once this job is actually implemented."'
     # - docker build -t $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA -f Dockerfile .
@@ -100,6 +128,8 @@ build-app-image:
 build-db-image:
   stage: docker
   image: docker:27
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
   script:
     - 'echo "TODO: build and push the database image once db/Dockerfile exists. Rule must be updated once this job is actually implemented."'
     # - docker build -t $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA -f db/Dockerfile .
@@ -111,6 +141,8 @@ deploy:
   environment:
     name: production
     url: https://TBD.example.com # TODO: replace with the real deployed URL once known
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
   script:
     - 'echo "TODO: deploy app and database images to the target environment. Rule must be updated once this job is actually implemented."'
     # - kubectl apply -f infra/ (or equivalent, once infra is defined)
@@ -118,6 +150,8 @@ deploy:
 smoke-tests:
   stage: smoke
   image: python:3.14
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
   script:
     - pip install -r requirements-dev.txt
     - 'echo "TODO: run smoke tests against the deployed environment once deploy is implemented. Rule must be updated once this job is actually implemented."'

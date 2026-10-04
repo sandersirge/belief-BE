@@ -68,6 +68,7 @@ application/
       posts/
         test_in_memory_posts_repository.py   # unit test of in-memory storage behavior
         test_postgres_posts_repository.py    # real-DB tier, self-skips if no DB reachable
+    test_composition.py            # tests the DI provider functions in composition.py
     test_config.py
 
 core/                             # usecases — framework-free business logic
@@ -236,6 +237,7 @@ class PostEntity:
     upvotes: int
     downvotes: int
     image_path: str | None = None
+    user_vote: str | None = None
 ```
 
 ```python

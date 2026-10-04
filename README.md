@@ -1,5 +1,8 @@
 # BELIEF — Backend (BE)
 
+[![pipeline status](https://gitlab.cs.ut.ee/devops/teams/belief/BE/badges/main/pipeline.svg)](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines?ref=main)
+[![coverage report](https://gitlab.cs.ut.ee/devops/teams/belief/BE/badges/main/coverage.svg?job=coverage-report&min_good=50&min_acceptable=50&min_medium=50&key_text=coverage)](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/commits/main)
+
 Backend service for the BELIEF project (a Reddit-like platform), built with Python.
 
 ## Table of contents
@@ -12,6 +15,7 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 - [Branching & Merge Strategy](#branching--merge-strategy)
 - [Code Quality & Tooling](#code-quality--tooling)
 - [CI/CD](#cicd)
+- [Development Workflow](#development-workflow)
 - [Current Status](#current-status)
 
 ## Tech Stack
@@ -20,6 +24,7 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 - **Architecture:** Hexagonal (ports & adapters) — `core`/`adapter`/`application` layout, single monolithic service — see [design.md](docs/design.md) for details.
 - **Repo structure:** Multi-repo — this repository contains the backend only.
   - Frontend: `belief-FE`
+  - Shared/cross-repo docs: `belief-docs`
   - Infra (Kubernetes): TBA
 
 ## Local Environment
@@ -27,8 +32,6 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 - **IDE:** PyCharm
 
 ### Getting Started
-
-This is a scaffold — the goal at this stage is to have a minimal app that runs locally without errors
 
 ```powershell
 # Install application and development dependencies
@@ -51,7 +54,7 @@ should see `{"status":"ok"}`.
 
 The backend also exposes a posts API (create, list, upvote, downvote) — see [design.md](docs/design.md#api-endpoints) for the full list, or browse the live interactive docs at `http://127.0.0.1:8000/docs` while the app is running.
 
-CORS is configured to allow requests from the frontend's local dev server (`http://localhost:4200`), so the two can be run and tested together locally.
+CORS is configured to allow requests from the frontend's local dev server (`http://localhost:4200`), so the two can be run and tested together locally. To run both applications together, see [belief-docs/docs/full-stack-setup.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/full-stack-setup.md).
 
 ## Documentation
 
@@ -63,7 +66,10 @@ Documentation is split by purpose:
 | [design.md](docs/design.md) | Backend scope and architecture, frontend/backend separation, stack versions, API endpoints, important function signatures, and future extension points.                            |
 | [dev.md](docs/dev.md)       | Step-by-step clone and environment setup, running with hot reload, browser access, tests, coverage, linting, formatting, type checks, pre-commit hooks, CI, and troubleshooting.   |
 
-Start with `docs/dev.md` when setting up a local environment, and `docs/design.md` when learning how the backend is structured.
+Start with `docs/dev.md` when setting up a local environment, and `docs/design.md` when learning how
+the backend is structured. Documentation and analysis that spans more than this one repo (branching
+strategy, full-stack local setup, stack/architecture analysis, delivery metrics) lives in the
+separate `belief-docs` repo instead of being duplicated here.
 
 Optional local docs site for the Python code:
 
@@ -95,28 +101,15 @@ Its general use was as follows:
 
 ## Branching & Merge Strategy
 
-We use a **trunk-based workflow**: only **one feature branch is active at a time**, and it must **live for at most one day** before merging back into `main`. This keeps `main` always deployable and avoids long-lived branches drifting out of sync.
+We use a **trunk-based workflow**: only **one feature branch is active at a time**, and it must
+**live for at most one day** before merging back into `main`. Branches are named
+`feature-Belief-BE-{description}` / `fix-Belief-BE-{description}`, commits start with
+`Belief: {description}`, and merge requests are titled `Belief (BE): {task description}`.
 
-- `main` always contains the latest stable, working version of the application.
-- One short-lived branch is created from `main` per ticket/feature at a time.
-- Branch naming follows `feature-Belief-BE-{description}` or `fix-Belief-BE-{description}`:
-  - `feature-Belief-BE-user-registration`
-  - `feature-Belief-BE-create-post`
-  - `fix-Belief-BE-comment-validation`
-- Commit messages start with `Belief: {description of changes made}`, e.g. `Belief: add health check endpoint`.
-- Merge request titles start with the repo the change belongs to, followed by the task description: `Belief (BE): {task description}` for this backend repo (`Belief (FE): {task description}` for the frontend repo, etc.).
-- A developer works on their ticket exclusively within its branch and commits there.
-- The branch is merged into `main` the same day it's created, via a **Pull Request (PR)** reviewed by another team member.
-- Once the PR is approved and passes CI, it is merged into `main` and the branch is deleted.
-- If a change can't fit in a day, it is split into smaller merge-ready increments rather than extending the branch's lifetime.
-- `main` is protected in GitLab (no direct pushes; all changes go through a merge request).
-- At least one team member's review is required before merging, as a team convention — the GitLab tier in use doesn't support enforcing mandatory approvals technically.
-- Merge requests must have a passing pipeline before merging (enforced via GitLab's "Pipelines must succeed" merge request setting).
-
-**Basic workflow:**
-`main → create one short-lived branch (feature-Belief-BE-... / fix-Belief-BE-...) → develop & commit (Belief: ...) → Pull Request (Belief (BE): ...) same day → code review → merge into main → delete branch`
-
-Day-to-day execution steps (pull, branch, commit, push, merge) are documented in [dev.md](docs/dev.md).
+The full workflow (review requirements, protected `main`, pipeline gating, and the day-to-day
+pull/branch/commit/push/merge steps) is shared across every BELIEF repo and documented once in
+[belief-docs/docs/branching.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md),
+rather than being duplicated here.
 
 ## Code Quality & Tooling
 
@@ -138,15 +131,26 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 ## CI/CD
 
 - Pipeline is defined in `.gitlab-ci.yml`.
-- Runs automatically on every push, to any branch (no `rules`/`only`/`except` restricting it to `main` yet — GitLab's default pipeline trigger behavior).
-- Active stage(s): `lint`, `type-check`, `test` (these do real work)
-- CI enforces Ruff linting and formatting, runs mypy, and publishes combined unit+integration pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)).
-- `docker`, `deploy`, and `smoke` stages are defined as **placeholders** that run automatically on every pipeline but currently only `echo` a TODO message (no real build/deploy/smoke run yet). See [dev.md](docs/dev.md#gitlab-cicd-docker-deploy-and-smoke-stages) for what's still needed before they do real work.
+- `build`, `lint`, `type-check`, and `test` run on every push, to any branch (no `rules`/`only`/`except`
+  restricting them — GitLab's default pipeline trigger behavior); `docker`, `deploy`, and `smoke` are
+  restricted to the `main` branch only (see below).
+- Active stage(s): `build`, `lint`, `type-check`, `test` (these do real work)
+- `build` installs dependencies and byte-compiles the application (`python -m compileall`) on every
+  push; on `main` it additionally packages a deployable `dist/*.tar.gz` artifact.
+- CI enforces Ruff linting and formatting, runs mypy, and publishes combined unit+integration pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)). The README badge above reflects the `coverage-report` job's result on `main`, colored green at 50%+ and red below it.
+- `docker`, `deploy`, and `smoke` stages are defined as **placeholders**, restricted to the `main` branch via `rules`, that currently only `echo` a TODO message (no real build/deploy/smoke run yet). See [dev.md](docs/dev.md#gitlab-cicd-docker-deploy-and-smoke-stages) for what's still needed before they do real work.
+
+## Development Workflow
+
+Day-to-day steps (pull, branch, develop, test, push, open a Merge Request, merge) are documented in
+[dev.md](docs/dev.md#development-workflow); the underlying branch naming, commit message, and merge
+request title conventions are the shared policy in
+[belief-docs/docs/branching.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md).
 
 ## Current Status
 
-- [x] Scaffold running locally (`/health` endpoint via FastAPI + uvicorn)
-- [x] Posts feature (create, list, upvote, downvote, optional title + image) implemented, 98%+ test coverage
+- [x] App running locally (`/health` endpoint via FastAPI + uvicorn)
+- [x] Posts feature (create, list, upvote, downvote, optional title + image) implemented, 90%+ test coverage enforced
 - [x] Persistent storage for posts — PostgreSQL-backed (`PostgresPostsRepository`), survives restarts
 - [x] CORS configured for local frontend integration (`http://localhost:4200`)
 - [x] `requirements.txt` set up
@@ -157,5 +161,5 @@ Day-to-day execution steps (pull, branch, commit, push, merge) are documented in
 - [x] Smoke tests (`tests/smoke`) — initial `/health` check in place, excluded from default runs, CI placeholder job pending a real deploy target
 - [x] Dependency/security scanning (GitLab SAST) — enabled
 - [x] Pre-commit checks — Ruff lint and format hooks (enable with `python -m pre_commit install`)
-- [x] CI/CD pipeline (`lint`, `type-check`, `test` stages) — set up
+- [x] CI/CD pipeline (`build`, `lint`, `type-check`, `test` stages) — set up
 - [ ] SonarQube / SonarCloud — optional, not set up
