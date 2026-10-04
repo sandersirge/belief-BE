@@ -60,13 +60,14 @@ class PostsRepository(Protocol):
     def upvote(self, post_id: int, voter_id: str) -> PostEntity | None:
         """Register an upvote from `voter_id` and return the updated post.
 
-        If `voter_id` has already voted on this post, the vote is ignored and
-        the post's counts are unchanged.
+        Voting is a per-voter toggle: if `voter_id` already upvoted this
+        post, the vote is removed (toggle-off); if `voter_id` already
+        downvoted this post, the vote is switched to an upvote.
 
         Args:
             post_id: The id of the post to upvote.
-            voter_id: Opaque identifier of the voter, used to prevent duplicate
-                votes from the same voter on the same post.
+            voter_id: Opaque identifier of the voter, used to track and
+                toggle/switch that voter's own vote on this post.
 
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.
@@ -76,13 +77,14 @@ class PostsRepository(Protocol):
     def downvote(self, post_id: int, voter_id: str) -> PostEntity | None:
         """Register a downvote from `voter_id` and return the updated post.
 
-        If `voter_id` has already voted on this post, the vote is ignored and
-        the post's counts are unchanged.
+        Voting is a per-voter toggle: if `voter_id` already downvoted this
+        post, the vote is removed (toggle-off); if `voter_id` already
+        upvoted this post, the vote is switched to a downvote.
 
         Args:
             post_id: The id of the post to downvote.
-            voter_id: Opaque identifier of the voter, used to prevent duplicate
-                votes from the same voter on the same post.
+            voter_id: Opaque identifier of the voter, used to track and
+                toggle/switch that voter's own vote on this post.
 
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.

@@ -22,7 +22,7 @@
 - [Run type checks](#run-type-checks)
 - [Run pre-commit checks](#run-pre-commit-checks)
 - [GitLab CI/CD (Docker, deploy, and smoke stages)](#gitlab-cicd-docker-deploy-and-smoke-stages)
-  - [Docker, deploy, and smoke stages (placeholders, run automatically for now)](#docker-deploy-and-smoke-stages-placeholders-run-automatically-for-now)
+  - [Docker, deploy, and smoke stages (placeholders, main-only)](#docker-deploy-and-smoke-stages-placeholders-main-only)
 - [Development workflow](#development-workflow)
 - [Troubleshooting](#troubleshooting)
   - [Module not found or command fails](#module-not-found-or-command-fails)
@@ -241,7 +241,7 @@ The posts API (create, list, upvote, downvote) is also available — see [design
 
 ### Running alongside the frontend
 
-To test against a locally running frontend (`belief-FE`, served at `http://localhost:4200` via `ng serve` / `npm start`), run both applications at the same time in separate terminals. The backend's CORS configuration already allows requests from that origin, so no extra setup is needed on the backend side.
+To test against a locally running frontend (`belief-FE`, served at `http://localhost:4200` via `ng serve` / `npm start`), run both applications at the same time in separate terminals. The backend's CORS configuration already allows requests from that origin, so no extra setup is needed on the backend side. For the full cross-repo setup walkthrough, see [belief-docs/docs/full-stack-setup.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/full-stack-setup.md).
 
 ## Tooling status
 
@@ -268,10 +268,10 @@ Run the full suite (unit + integration):
 python -m pytest
 ```
 
-Run only unit tests (fast, framework-free usecase logic and db-adapter/config unit tests):
+Run only unit tests (fast, framework-free usecase logic and db-adapter/config/composition unit tests):
 
 ```powershell
-python -m pytest core/tests application/tests/beliefdb/posts/test_in_memory_posts_repository.py application/tests/test_config.py
+python -m pytest core/tests application/tests/beliefdb/posts/test_in_memory_posts_repository.py application/tests/test_config.py application/tests/test_composition.py
 ```
 
 Run only integration tests (FastAPI endpoints via `TestClient`, and the real-database posts repository tier — point `DATABASE_URL` at `belief_test` first, see step 5 above, or these will just skip themselves):
@@ -348,21 +348,25 @@ If the formatter changes files, review and stage those changes, then retry the c
 
 ## GitLab CI/CD (Docker, deploy, and smoke stages)
 
-`../.gitlab-ci.yml` runs Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and three jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), and `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations. `integration-tests` doesn't run a real database yet, so it explicitly excludes `test_postgres_posts_repository.py`, and `coverage-report` omits the Postgres-only source files (`postgres_posts_repository.py`, `connection.py`) from the CI gate to match — both are still exercised, and enforced at 90%+, when run locally against a real database per the steps above. This is a placeholder until CI runs against a dockerized database, at which point the exclusion/omit should be removed and a real `postgres` service added instead. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+`../.gitlab-ci.yml` runs a `build` job in the `build` stage, Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, and `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates). `integration-tests` doesn't run a real database yet, so it explicitly excludes `test_postgres_posts_repository.py`, and `coverage-report` omits the Postgres-only source files (`postgres_posts_repository.py`, `connection.py`) from the CI gate to match — both are still exercised, and enforced at 90%+, when run locally against a real database per the steps above. This is a placeholder until CI runs against a dockerized database, at which point the exclusion/omit should be removed and a real `postgres` service added instead. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
 
-### Docker, deploy, and smoke stages (placeholders, run automatically for now)
+The `build` job installs dependencies and byte-compiles the application (`python -m compileall core adapter application main.py`) on every push, to catch syntax/import errors early. On `main` only (i.e. once a change is merged), it additionally packages `core/`, `adapter/`, `application/` (excluding `tests/` and `__pycache__`), `main.py`, and `requirements.txt` into a `dist/belief-be-<short-sha>.tar.gz` pipeline artifact, for a future `deploy` stage to pick up.
 
-The pipeline also defines `docker`, `deploy`, and `smoke` stages with jobs (`build-app-image`, `build-db-image`, `deploy`, `smoke-tests`). They currently have no `rules` restriction, so they run automatically on every pipeline — but each one only executes an `echo "TODO: ..."` line, not a real build, deploy, or smoke run. They exist to reserve the pipeline shape for future container builds, a Kubernetes deployment, and post-deploy verification, not as a working implementation yet.
+The README's coverage badge is generated by GitLab from the `coverage-report` job's parsed result on `main`: `https://gitlab.cs.ut.ee/devops/teams/belief/BE/badges/main/coverage.svg?job=coverage-report&min_good=50&min_acceptable=50&min_medium=50`. GitLab's coverage badge normally uses four color bands (good/acceptable/medium/low); passing `min_good=min_acceptable=min_medium=50` collapses that to effectively two colors split at the 50% mark (GitLab auto-corrects the lower two to 49% and 48% since each threshold must sit below the previous one) — green at 50%+, red below it. The same image URL can also be registered as a GitLab **project badge** (Settings → General → Badges → Add badge, using that URL as the "Badge image URL" and `https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/commits/main` as the "Link") to additionally show it on the project's Overview page, not just in the README.
+
+### Docker, deploy, and smoke stages (placeholders, main-only)
+
+The pipeline also defines `docker`, `deploy`, and `smoke` stages with jobs (`build-app-image`, `build-db-image`, `deploy`, `smoke-tests`). They're restricted via `rules` to the `main` branch, so they only run when a merge request is merged into `main`, not on every feature-branch push — but each one currently only executes an `echo "TODO: ..."` line, not a real build, deploy, or smoke run. They exist to reserve the pipeline shape for future container builds, a Kubernetes deployment, and post-deploy verification, not as a working implementation yet.
 
 Before any of these can do real work, they still need real design work, including:
 - an `app` Dockerfile, plus a decision on whether a custom database image is actually needed or whether an official Postgres/MySQL image is enough
 - a working Docker build mechanism in CI (e.g. a `docker:27-dind` service, or switching to Kaniko/Buildah)
 - a `kubectl`/`helm`-capable image and cluster credentials for the `deploy` job (ideally via GitLab's Kubernetes agent integration rather than a raw kubeconfig secret)
-- a GitLab `environment:` block for deployment tracking, and `rules:` restricting these jobs appropriately (e.g. to `main`, with `deploy` likely becoming manual) once real scripts replace the echo placeholders — the `deploy` job already declares a placeholder `environment:` block (`url: https://TBD.example.com`) so `smoke-tests` has something to read `$CI_ENVIRONMENT_URL` from once a real target exists
+- a GitLab `environment:` block for deployment tracking, and revisiting the current `main`-only `rules:` restriction once real scripts replace the echo placeholders (e.g. `deploy` likely becoming `when: manual`) — the `deploy` job already declares a placeholder `environment:` block (`url: https://TBD.example.com`) so `smoke-tests` has something to read `$CI_ENVIRONMENT_URL` from once a real target exists
 - replacing `smoke-tests`' echo with `BASE_URL="$CI_ENVIRONMENT_URL" python -m pytest tests/smoke -m smoke` once `deploy` actually deploys somewhere
 - splitting the app deployment from database lifecycle management, since redeploying/rebuilding the database on every pipeline run risks disrupting or wiping data
 
-Treat the current jobs as reserved, running placeholders, not a template to fill in as-is — the job bodies **and** their (currently absent) `rules` must both be revisited once there's a real Dockerfile and cluster to target.
+Treat the current jobs as reserved, running placeholders, not a template to fill in as-is — the job bodies **and** their `rules` must both be revisited once there's a real Dockerfile and cluster to target.
 
 ## Development workflow
 
