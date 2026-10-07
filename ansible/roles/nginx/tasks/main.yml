@@ -124,11 +124,54 @@
 
 - name: Ensure the ACME HTTP-01 challenge webroot exists
   ansible.builtin.file:
-    path: /var/www/letsencrypt
+    path: "{{ item }}"
     state: directory
     owner: nginx
     group: nginx
     mode: "0755"
+  loop:
+    - /var/www/letsencrypt
+    - /var/www/letsencrypt/.well-known
+    - /var/www/letsencrypt/.well-known/acme-challenge
+
+- name: Install SELinux file-context management tools
+  ansible.builtin.dnf:
+    name: policycoreutils-python-utils
+    state: present
+  when: ansible_selinux.status == 'enabled'
+
+- name: Inspect the custom SELinux context rule for the ACME webroot
+  ansible.builtin.command: semanage fcontext -l -C
+  register: nginx_acme_fcontext_rules
+  changed_when: false
+  when: ansible_selinux.status == 'enabled'
+
+- name: Select the existing custom ACME webroot context rule
+  ansible.builtin.set_fact:
+    nginx_acme_fcontext_rule: >-
+      {{ nginx_acme_fcontext_rules.stdout_lines
+         | select('search', '^/var/www/letsencrypt')
+         | list | first | default('') }}
+  when: ansible_selinux.status == 'enabled'
+
+- name: Persist the SELinux context required for Nginx to read ACME challenges
+  ansible.builtin.command:
+    argv:
+      - semanage
+      - fcontext
+      - "{{ '-m' if nginx_acme_fcontext_rule else '-a' }}"
+      - -t
+      - httpd_sys_content_t
+      - /var/www/letsencrypt(/.*)?
+  when:
+    - ansible_selinux.status == 'enabled'
+    - "'httpd_sys_content_t' not in nginx_acme_fcontext_rule"
+  changed_when: true
+
+- name: Apply the persistent SELinux context to the complete ACME webroot
+  ansible.builtin.command: restorecon -RF /var/www/letsencrypt
+  when: ansible_selinux.status == 'enabled'
+  changed_when: false
 
 - name: Check whether a TLS certificate already exists for this domain
   ansible.builtin.stat:
