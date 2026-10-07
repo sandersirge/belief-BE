@@ -25,7 +25,7 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 - **Repo structure:** Multi-repo — this repository contains the backend only.
   - Frontend: `belief-FE`
   - Shared/cross-repo docs: `belief-docs`
-  - Infra (Kubernetes): TBA
+  - Infra: a single VM (`belief-reddit-vm.cloud.ut.ee`), provisioned with Ansible — no containers; see [dev.md](docs/dev.md#vm-deployment)
 
 ## Local Environment
 
@@ -80,7 +80,7 @@ python -m pdoc core adapter application main --http 127.0.0.1:8001
 
 ## AI Usage
 
-AI (Claude) was used throughout this repository. AI (Claude) generated the posts feature (`core/belief/posts/create_post_usecase.py`, `posts_controller.py`), its tests, CORS middleware, the title/image extension to posts (schema, controller, repository, and adapter changes plus corresponding tests), and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
+AI (Claude) was used throughout this repository. AI (Claude) generated the posts feature (`core/belief/posts/create_post_usecase.py`, `posts_controller.py`), its tests, CORS middleware, the title/image extension to posts (schema, controller, repository, and adapter changes plus corresponding tests), the non-Docker VM deployment (`ansible/` roles and playbook, the production-config additions in `application/config.py`, and the `.gitlab-ci.yml` deploy/smoke stages), and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
 
 Its general use was as follows:
 
@@ -90,6 +90,7 @@ Its general use was as follows:
 - The posts feature — `core/belief/posts/*_usecase.py`, `adapter/web/belief/posts/posts_controller.py` — and its usecase/controller tests.
 - The health feature, smoke tests (`tests/smoke/`), and CORS middleware configuration.
 - Tooling configuration: `pyproject.toml` (Ruff, pytest, coverage), `.pre-commit-config.yaml`, and `.gitlab-ci.yml`.
+- The non-Docker VM deployment: all of `ansible/` (inventory, group vars, playbook, and the six roles), the `deploy`/`smoke` stages in `.gitlab-ci.yml`, and the production-config additions in `application/config.py` (`get_cors_origins`, `get_public_base_url`, `get_upload_dir`).
 - This documentation set (`README.md`, [design.md](docs/design.md), [dev.md](docs/dev.md)) and the Google-style docstrings in the source files.
 
 **Where AI assisted rather than authored:**
@@ -132,13 +133,18 @@ rather than being duplicated here.
 
 - Pipeline is defined in `.gitlab-ci.yml`.
 - `build`, `lint`, `type-check`, and `test` run on every push, to any branch (no `rules`/`only`/`except`
-  restricting them — GitLab's default pipeline trigger behavior); `docker`, `deploy`, and `smoke` are
+  restricting them — GitLab's default pipeline trigger behavior); `deploy` and `smoke` are
   restricted to the `main` branch only (see below).
-- Active stage(s): `build`, `lint`, `type-check`, `test` (these do real work)
+- Active stage(s): all of them (`build`, `lint`, `type-check`, `test`, `deploy`, `smoke`) do real work.
 - `build` installs dependencies and byte-compiles the application (`python -m compileall`) on every
   push; on `main` it additionally packages a deployable `dist/*.tar.gz` artifact.
 - CI enforces Ruff linting and formatting, runs mypy, and publishes combined unit+integration pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)). The README badge above reflects the `coverage-report` job's result on `main`, colored green at 50%+ and red below it.
-- `docker`, `deploy`, and `smoke` stages are defined as **placeholders**, restricted to the `main` branch via `rules`, that currently only `echo` a TODO message (no real build/deploy/smoke run yet). See [dev.md](docs/dev.md#gitlab-cicd-docker-deploy-and-smoke-stages) for what's still needed before they do real work.
+- `deploy` (manual approval on protected `main` push pipelines, after all earlier
+  stages succeed, serialized via `resource_group: production`) runs `ansible-playbook` over SSH
+  to provision/update `belief-reddit-vm.cloud.ut.ee` — systemd, Nginx, PostgreSQL config, and
+  (optionally) Let's Encrypt TLS, with no containers involved. `smoke` then verifies the deployed
+  app's public `/api/health` endpoint actually responds. See [dev.md](docs/dev.md#vm-deployment) for
+  the full mechanics, required GitLab CI/CD variables, and how to run the playbook manually.
 
 ## Development Workflow
 
@@ -158,8 +164,11 @@ request title conventions are the shared policy in
 - [x] Type checking (mypy) set up
 - [x] Formatting (Ruff formatter) — local hooks and CI check
 - [x] Code coverage (pytest-cov) — local reports and CI coverage artifact, combined across unit + integration suites
-- [x] Smoke tests (`tests/smoke`) — initial `/health` check in place, excluded from default runs, CI placeholder job pending a real deploy target
-- [x] Dependency/security scanning (GitLab SAST) — enabled
+- [x] Smoke tests (`tests/smoke`) — initial `/health` check in place locally, excluded from default runs; CI's own `smoke-tests` job checks the deployed app's public health endpoint instead
+- [x] Dependency/security scanning (GitLab SAST + Secret Detection) — enabled
 - [x] Pre-commit checks — Ruff lint and format hooks (enable with `python -m pre_commit install`)
-- [x] CI/CD pipeline (`build`, `lint`, `type-check`, `test` stages) — set up
+- [x] CI/CD pipeline (`build`, `lint`, `type-check`, `test`, `deploy`, `smoke` stages) — set up
+- [x] VM deployment (Ansible, non-Docker) — `belief-reddit-vm.cloud.ut.ee`: systemd + Nginx + PostgreSQL, HTTP by default, TLS available via `ENABLE_TLS` once ready; see [dev.md](docs/dev.md#vm-deployment)
 - [ ] SonarQube / SonarCloud — optional, not set up
+- [x] FE directory contract provisioned in Ansible: static releases under `/var/www/belief-releases`, an active `/var/www/belief` symlink, and a scoped activation helper.
+- [x] FE activation script uses `sudo -n /usr/local/sbin/belief-activate-frontend "$release"`; keep FE deployment disabled until provisioning and HTTPS are ready.

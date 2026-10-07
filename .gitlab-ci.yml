@@ -11,7 +11,6 @@ stages:
   - lint
   - type-check
   - test
-  - docker
   - deploy
   - smoke
 
@@ -77,7 +76,7 @@ integration-tests:
   script:
     - pip install -r requirements-dev.txt
     # Real-database tests are intentionally excluded until CI runs against a
-    # dockerized database (see docs/dev.md#gitlab-cicd-docker-deploy-and-smoke-stages).
+    # dockerized database (see docs/dev.md#gitlab-cicd-build-test-deploy-and-smoke-stages).
     - COVERAGE_FILE=.coverage.integration python -m coverage run -m pytest application/tests/belief --ignore=application/tests/beliefdb/posts/test_postgres_posts_repository.py
   artifacts:
     when: always
@@ -106,53 +105,80 @@ coverage-report:
         coverage_format: cobertura
         path: coverage.xml
 
-# --- Placeholder jobs below (build-app-image, build-db-image, deploy, smoke-tests):
-# --- they currently just echo a TODO message so the reserved stages are
-# --- visible. They're restricted to the `main` branch (i.e. only on merge
-# --- into main, not on every feature-branch push) via `rules`, since there's
-# --- nothing real to build/deploy/smoke-test yet. Once app/Dockerfile,
-# --- db/Dockerfile, and the target environment exist, replace each echo with
-# --- a real script and revisit the `rules` block (e.g. `deploy` likely
-# --- becoming manual) accordingly.
-
-build-app-image:
-  stage: docker
-  image: docker:27
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
-  script:
-    - 'echo "TODO: build and push the application image once app/Dockerfile exists. Rule must be updated once this job is actually implemented."'
-    # - docker build -t $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA -f Dockerfile .
-    # - docker push $CI_REGISTRY_IMAGE/app:$CI_COMMIT_SHORT_SHA
-
-build-db-image:
-  stage: docker
-  image: docker:27
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
-  script:
-    - 'echo "TODO: build and push the database image once db/Dockerfile exists. Rule must be updated once this job is actually implemented."'
-    # - docker build -t $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA -f db/Dockerfile .
-    # - docker push $CI_REGISTRY_IMAGE/db:$CI_COMMIT_SHORT_SHA
+# --- Real non-Docker VM deployment via Ansible (see ansible/ and
+# --- docs/dev.md#vm-deployment). Runs only on main (i.e. only once a
+# --- change is merged), one deploy at a time (`resource_group`), and
+# --- requires these masked/protected GitLab CI/CD variables to be set:
+# ---   SSH_PRIVATE_KEY_B64 - base64-encoded private key for the `centos` deploy user
+# ---   SSH_KNOWN_HOSTS   - protected File variable containing verified VM host keys
+# ---   PROD_DATABASE_URL - the real postgresql:// DSN for the belief database
+# --- See docs/dev.md#vm-deployment for the full list (including the
+# --- optional CERTBOT_EMAIL/ENABLE_TLS variables) and how to set them up.
 
 deploy:
   stage: deploy
-  image: python:3.14
+  image: python:3.12
+  # Keep the stage barrier: deploy must wait for lint, typing, tests and coverage.
+  dependencies:
+    - build
   environment:
     name: production
-    url: https://TBD.example.com # TODO: replace with the real deployed URL once known
+    url: https://belief-reddit-vm.cloud.ut.ee
+  resource_group: production
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual
+      allow_failure: false
+  before_script:
+    - pip install "ansible-core>=2.16,<2.18"
+    - eval $(ssh-agent -s)
+    - |
+      : "${SSH_PRIVATE_KEY_B64:?Set the protected, masked SSH_PRIVATE_KEY_B64 variable}"
+      umask 077
+      key_file=$(mktemp)
+      trap 'rm -f "$key_file"' EXIT
+      printf '%s' "$SSH_PRIVATE_KEY_B64" | base64 --decode > "$key_file"
+      test -s "$key_file"
+      ssh-add "$key_file"
+      rm -f "$key_file"
+      trap - EXIT
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - |
+      : "${SSH_KNOWN_HOSTS:?Set SSH_KNOWN_HOSTS as a protected GitLab File variable}"
+      test -s "$SSH_KNOWN_HOSTS"
+      cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
+    - chmod 644 ~/.ssh/known_hosts
+    - export ANSIBLE_HOST_KEY_CHECKING=True
+    - export ANSIBLE_SSH_ARGS="-o BatchMode=yes -o StrictHostKeyChecking=yes"
   script:
-    - 'echo "TODO: deploy app and database images to the target environment. Rule must be updated once this job is actually implemented."'
-    # - kubectl apply -f infra/ (or equivalent, once infra is defined)
+    - |
+      : "${PROD_DATABASE_URL:?Set the protected, masked PROD_DATABASE_URL variable}"
+      case "${ENABLE_TLS:-false}" in
+        true)
+          : "${CERTBOT_EMAIL:?Set CERTBOT_EMAIL before enabling TLS}"
+          tls_vars='{"enable_tls":true}'
+          ;;
+        false) tls_vars='{"enable_tls":false}' ;;
+        *) echo "ENABLE_TLS must be true or false" >&2; exit 1 ;;
+      esac
+      ansible-playbook -i ansible/inventory.ini ansible/site.yml \
+        --extra-vars "artifact_path=$(pwd)/dist/belief-be-${CI_COMMIT_SHORT_SHA}.tar.gz" \
+        --extra-vars "app_version=${CI_COMMIT_SHORT_SHA}" \
+        --extra-vars "$tls_vars"
 
 smoke-tests:
   stage: smoke
   image: python:3.14
+  dependencies: []
   rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
   script:
-    - pip install -r requirements-dev.txt
-    - 'echo "TODO: run smoke tests against the deployed environment once deploy is implemented. Rule must be updated once this job is actually implemented."'
-    # - BASE_URL="$CI_ENVIRONMENT_URL" python -m pytest tests/smoke -m smoke
+    - |
+      case "${ENABLE_TLS:-false}" in
+        true) scheme=https ;;
+        false) scheme=http ;;
+        *) echo "ENABLE_TLS must be true or false" >&2; exit 1 ;;
+      esac
+      curl --fail --silent --show-error --location --max-time 30 \
+        "$scheme://belief-reddit-vm.cloud.ut.ee/api/health"

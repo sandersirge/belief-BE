@@ -1,0 +1,5 @@
+---
+- name: Reload PostgreSQL (reload only -- never restart)
+  ansible.builtin.systemd:
+    name: postgresql
+    state: reloaded

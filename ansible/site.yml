@@ -1,0 +1,105 @@
+---
+# Deploys the BELIEF backend to belief-reddit-vm.cloud.ut.ee as plain
+# systemd/Nginx/PostgreSQL services -- no containers.
+#
+# Required --extra-vars (never defaulted here, to avoid ever running with
+# a value that could wipe/misconfigure the live environment by accident):
+#   artifact_path   Local path (on the Ansible controller) to the built
+#                    dist/belief-be-<sha>.tar.gz produced by the `build`
+#                    CI job.
+#   app_version      A human-readable version string (e.g. $CI_COMMIT_SHORT_SHA),
+#                    used only for logging/the health-check summary.
+# Required controller environment:
+#   PROD_DATABASE_URL  The real production DSN, read as database_url without
+#                      putting the credential in command-line arguments.
+#
+# Additional controller environment required only once enable_tls=true:
+#   CERTBOT_EMAIL    Contact address for certificate notices.
+#
+# See docs/dev.md#vm-deployment for the full runbook, including how to run
+# this by hand for a first-time/manual deploy.
+
+- name: Deploy the BELIEF backend to belief-reddit-vm (non-Docker VM)
+  hosts: backend
+  become: true
+
+  pre_tasks:
+    - name: Refuse to run without the secrets/artifact that must never have a default
+      ansible.builtin.assert:
+        that:
+          - artifact_path is defined
+          - database_url is defined
+          - database_url | length > 0
+        fail_msg: >-
+          Supply artifact_path via --extra-vars and PROD_DATABASE_URL in
+          the controller environment
+          (see docs/dev.md#vm-deployment) -- refusing to run with implicit
+          defaults that could misconfigure production.
+        quiet: true
+      no_log: true
+
+    - name: Refuse to enable TLS without a contact email
+      ansible.builtin.assert:
+        that:
+          - certbot_email is defined
+          - certbot_email | length > 0
+        fail_msg: >-
+          CERTBOT_EMAIL must be set in the controller environment when enable_tls
+          is true (see docs/dev.md#vm-deployment).
+        quiet: true
+      when: enable_tls
+
+    - name: Ensure the application group exists
+      ansible.builtin.group:
+        name: "{{ app_group }}"
+        system: true
+        state: present
+
+    - name: Ensure the application user exists (no login shell, dedicated home)
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        group: "{{ app_group }}"
+        system: true
+        shell: /sbin/nologin
+        home: /opt/belief
+        create_home: false
+        state: present
+
+  roles:
+    - python_runtime
+    - app
+    - postgresql
+    - systemd
+    - nginx
+    - certbot
+
+  post_tasks:
+    - name: Verify the backend answers its health check directly
+      ansible.builtin.uri:
+        url: "http://{{ backend_bind_host }}:{{ backend_bind_port }}/health"
+        status_code: 200
+      register: health_check
+      retries: 5
+      delay: 2
+      until: health_check.status == 200
+
+    - name: Verify the backend is reachable through Nginx from the controller
+      ansible.builtin.uri:
+        url: "http://{{ domain_name }}/api/health"
+        status_code: 200
+      delegate_to: localhost
+      become: false
+      register: public_health_check
+      retries: 5
+      delay: 2
+      until: public_health_check.status | default(0) == 200
+
+    - name: Report the deployed version and public health check result
+      ansible.builtin.debug:
+        msg: >-
+          Deployed {{ app_version | default('unknown') }}.
+          Public health check:
+          {{ 'OK' if (public_health_check.status | default(0)) == 200
+             else 'FAILED or unreachable from the controller (status: '
+                  ~ (public_health_check.status | default('n/a')) ~ ') --
+                  check DNS/firewall if this is unexpected.' }}

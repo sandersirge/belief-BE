@@ -3,6 +3,7 @@
 from pydantic import BaseModel
 
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
+from application.config import get_public_base_url
 
 
 class PostResponse(BaseModel):
@@ -34,7 +35,7 @@ class PostResponse(BaseModel):
             author=entity.author,
             upvotes=entity.upvotes,
             downvotes=entity.downvotes,
-            image_url=f"http://127.0.0.1:8000/uploads/{entity.image_path}"
+            image_url=f"{get_public_base_url()}/uploads/{entity.image_path}"
             if entity.image_path
             else None,
             user_vote=entity.user_vote,

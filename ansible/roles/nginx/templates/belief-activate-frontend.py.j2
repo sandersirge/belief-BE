@@ -1,0 +1,43 @@
+#!{{ python_executable }}
+"""Activate one complete frontend release without granting /var/www write access."""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import uuid
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: belief-activate-frontend RELEASE_DIRECTORY")
+    releases = Path("{{ frontend_releases_dir }}")
+    release = Path(sys.argv[1])
+    if (
+        release.parent != releases
+        or not re.fullmatch(r"[0-9]+-[0-9]+-[0-9a-f]{40,64}", release.name)
+        or release.is_symlink()
+        or release.resolve() != release
+        or not release.is_dir()
+        or not (release / "index.html").is_file()
+    ):
+        raise SystemExit("Refusing to activate an invalid or incomplete frontend release")
+
+    destination = Path("{{ frontend_dir }}")
+    if os.path.lexists(destination) and not destination.is_symlink():
+        raise SystemExit("Refusing to replace a real frontend document-root file or directory")
+
+    # New releases must retain readable labels on the enforcing CentOS host.
+    subprocess.run(["/usr/sbin/restorecon", "-RF", str(release)], check=True)
+    temporary = destination.parent / (".belief-activate-" + uuid.uuid4().hex)
+    try:
+        temporary.symlink_to(release)
+        os.replace(temporary, destination)
+    finally:
+        if temporary.is_symlink():
+            temporary.unlink()
+
+
+if __name__ == "__main__":
+    main()

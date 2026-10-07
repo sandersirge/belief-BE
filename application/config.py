@@ -1,13 +1,17 @@
 """Application configuration read from environment variables.
 
-Kept deliberately tiny: a single setting (the database connection string) with
-a sensible default for local development, so the app runs out of the box
-against the local PostgreSQL instance set up per `docs/dev.md`.
+Kept deliberately small: every setting has a default matching local
+development (see `docs/dev.md`), so the app runs out of the box from a
+fresh clone. Production deployments (see `docs/dev.md#vm-deployment`)
+override these via `/etc/belief/backend.env`, managed by Ansible.
 """
 
 import os
 
 DEFAULT_LOCAL_DATABASE_URL = "postgresql://belief:belief@localhost:5432/belief"
+DEFAULT_CORS_ORIGINS = "http://localhost:4200"
+DEFAULT_PUBLIC_BASE_URL = "http://127.0.0.1:8000"
+DEFAULT_UPLOAD_DIR = "uploads"
 
 
 def get_database_url() -> str:
@@ -21,3 +25,48 @@ def get_database_url() -> str:
         str: A PostgreSQL connection string suitable for `psycopg.connect`.
     """
     return os.environ.get("DATABASE_URL", DEFAULT_LOCAL_DATABASE_URL)
+
+
+def get_cors_origins() -> list[str]:
+    """Return the list of origins allowed by `CORSMiddleware`.
+
+    Reads a comma-separated `CORS_ORIGINS` environment variable if set
+    (e.g. `https://belief-reddit-vm.cloud.ut.ee`); otherwise falls back to
+    the frontend's local dev server origin.
+
+    Returns:
+        list[str]: Allowed CORS origins, in the order given.
+    """
+    raw = os.environ.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+def get_public_base_url() -> str:
+    """Return the base URL prefixed onto `image_url` values in responses.
+
+    Reads `PUBLIC_BASE_URL` if set. Defaults to the local dev backend's own
+    origin, matching historical behavior. Production sets this to an empty
+    string, since Nginx serves the frontend and proxies `/uploads/` from the
+    same origin there, so a relative path (e.g. `/uploads/posts/x.png`) is
+    enough -- see `docs/dev.md#vm-deployment`.
+
+    Returns:
+        str: A URL prefix (possibly empty) to join with an `/uploads/...`
+        path.
+    """
+    return os.environ.get("PUBLIC_BASE_URL", DEFAULT_PUBLIC_BASE_URL)
+
+
+def get_upload_dir() -> str:
+    """Return the directory used to store and serve uploaded post images.
+
+    Reads `UPLOAD_DIR` if set; otherwise falls back to a relative `uploads`
+    directory under the process's working directory (matching historical
+    local-dev behavior). Production sets this to a persistent path outside
+    the deployable code directory (e.g. `/var/lib/belief/uploads`), so
+    uploads survive redeploys -- see `docs/dev.md#vm-deployment`.
+
+    Returns:
+        str: Filesystem path to the uploads root directory.
+    """
+    return os.environ.get("UPLOAD_DIR", DEFAULT_UPLOAD_DIR)

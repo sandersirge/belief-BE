@@ -27,6 +27,7 @@ from application.composition import (
     get_list_posts_usecase,
     get_upvote_post_usecase,
 )
+from application.config import get_upload_dir
 from core.belief.posts.create_post_usecase import CreatePostUsecase
 from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
 from core.belief.posts.list_posts_usecase import ListPostsUsecase
@@ -64,7 +65,6 @@ def _get_or_create_voter_id(
 VoterIdDep = Annotated[str, Depends(_get_or_create_voter_id)]
 
 
-_UPLOAD_DIR = Path("uploads/posts")
 _ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 _TITLE_MAX_LENGTH = 75
 
@@ -72,10 +72,11 @@ _TITLE_MAX_LENGTH = 75
 def _save_image(image: UploadFile) -> str:
     if image.content_type not in _ALLOWED_CONTENT_TYPES:
         raise HTTPException(status_code=400, detail="Unsupported image type")
-    _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    upload_dir = Path(get_upload_dir()) / "posts"
+    upload_dir.mkdir(parents=True, exist_ok=True)
     extension = Path(image.filename or "").suffix or ".bin"
     filename = f"{uuid.uuid4().hex}{extension}"
-    (Path(_UPLOAD_DIR) / filename).write_bytes(image.file.read())
+    (upload_dir / filename).write_bytes(image.file.read())
     return f"posts/{filename}"
 
 

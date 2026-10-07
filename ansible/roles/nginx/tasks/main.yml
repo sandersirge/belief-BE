@@ -1,0 +1,177 @@
+---
+# Manages the Nginx vhost serving the Angular frontend and proxying to the
+# backend. Idempotent, and always validates config (`nginx -t`) before any
+# reload -- a bad render never gets live.
+#
+# HTTP-to-HTTPS redirect and the HTTPS vhost itself only appear once a
+# Let's Encrypt certificate already exists (see roles/certbot), so a fresh
+# deploy serves plain HTTP first, per docs/dev.md#vm-deployment.
+
+- name: Ensure Nginx is installed
+  ansible.builtin.dnf:
+    name: nginx
+    state: present
+
+- name: Ensure frontend releases are writable by the deploy user and readable by Nginx
+  ansible.builtin.file:
+    path: "{{ frontend_releases_dir }}"
+    state: directory
+    owner: "{{ frontend_deploy_user }}"
+    group: "{{ frontend_deploy_group }}"
+    mode: "0755"
+
+- name: Inspect the frontend document root without following symlinks
+  ansible.builtin.stat:
+    path: "{{ frontend_dir }}"
+    follow: false
+  register: nginx_frontend_root
+
+- name: Refuse to replace an unexpected document-root file
+  ansible.builtin.assert:
+    that:
+      - >-
+        not nginx_frontend_root.stat.exists or
+        nginx_frontend_root.stat.isdir or nginx_frontend_root.stat.islnk
+    fail_msg: "The frontend document root must be absent, a directory, or a symlink."
+
+- name: Inspect the reserved migration destination
+  ansible.builtin.stat:
+    path: "{{ frontend_releases_dir }}/preserved"
+  register: nginx_preserved_release
+  when: nginx_frontend_root.stat.isdir | default(false)
+
+- name: Refuse to overwrite an earlier preserved release
+  ansible.builtin.assert:
+    that:
+      - not nginx_preserved_release.stat.exists
+    fail_msg: "The preserved release already exists; resolve the migration conflict manually."
+  when: nginx_frontend_root.stat.isdir | default(false)
+
+- name: Preserve an existing real frontend directory as a release
+  ansible.builtin.command:
+    argv:
+      - mv
+      - "{{ frontend_dir }}"
+      - "{{ frontend_releases_dir }}/preserved"
+  when: nginx_frontend_root.stat.isdir | default(false)
+  changed_when: true
+
+- name: Create an initial placeholder release only for a fresh installation
+  ansible.builtin.file:
+    path: "{{ frontend_releases_dir }}/bootstrap"
+    state: directory
+    owner: "{{ frontend_deploy_user }}"
+    group: "{{ frontend_deploy_group }}"
+    mode: "0755"
+  when: not nginx_frontend_root.stat.exists
+
+- name: Write the fresh installation's placeholder page
+  ansible.builtin.copy:
+    dest: "{{ frontend_releases_dir }}/bootstrap/index.html"
+    content: |
+      <!doctype html>
+      <title>BELIEF</title>
+      <p>Frontend not deployed yet here -- see belief-FE's own deploy pipeline.</p>
+    owner: "{{ frontend_deploy_user }}"
+    group: "{{ frontend_deploy_group }}"
+    mode: "0644"
+    force: false
+  when: not nginx_frontend_root.stat.exists
+
+- name: Initialize the document-root symlink without changing an active release
+  ansible.builtin.file:
+    src: "{{ frontend_releases_dir }}/{{ 'preserved' if nginx_frontend_root.stat.isdir | default(false) else 'bootstrap' }}"
+    dest: "{{ frontend_dir }}"
+    state: link
+    owner: root
+    group: root
+  when: not (nginx_frontend_root.stat.islnk | default(false))
+
+- name: Install the narrowly scoped frontend activation helper
+  ansible.builtin.template:
+    src: belief-activate-frontend.py.j2
+    dest: /usr/local/sbin/belief-activate-frontend
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Permit only the frontend activation helper through passwordless sudo
+  ansible.builtin.template:
+    src: belief-frontend.sudoers.j2
+    dest: /etc/sudoers.d/belief-frontend
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Restore the standard web-content SELinux labels on frontend releases
+  ansible.builtin.command: "restorecon -RF {{ frontend_releases_dir }}"
+  changed_when: false
+  when: ansible_selinux.status == 'enabled'
+
+- name: Read the SELinux Nginx proxy permission
+  ansible.builtin.command: getsebool httpd_can_network_connect
+  register: nginx_proxy_boolean
+  changed_when: false
+  when: ansible_selinux.status == 'enabled'
+
+- name: Persistently allow Nginx to proxy to the loopback backend
+  ansible.builtin.command: setsebool -P httpd_can_network_connect on
+  changed_when: true
+  when:
+    - ansible_selinux.status == 'enabled'
+    - "'--> off' in nginx_proxy_boolean.stdout"
+
+- name: Ensure the ACME HTTP-01 challenge webroot exists
+  ansible.builtin.file:
+    path: /var/www/letsencrypt
+    state: directory
+    owner: nginx
+    group: nginx
+    mode: "0755"
+
+- name: Check whether a TLS certificate already exists for this domain
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ domain_name }}/fullchain.pem"
+  register: nginx_tls_cert
+
+- name: Render the HTTP vhost
+  ansible.builtin.template:
+    src: belief-http.conf.j2
+    dest: /etc/nginx/conf.d/belief.conf
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    redirect_to_https: "{{ nginx_tls_cert.stat.exists }}"
+  register: nginx_http_conf
+
+- name: Render the HTTPS vhost (only once a certificate exists)
+  ansible.builtin.template:
+    src: belief-https.conf.j2
+    dest: /etc/nginx/conf.d/belief-ssl.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: nginx_tls_cert.stat.exists
+  register: nginx_https_conf
+
+- name: Remove the HTTPS vhost if no certificate exists yet (keeps config valid)
+  ansible.builtin.file:
+    path: /etc/nginx/conf.d/belief-ssl.conf
+    state: absent
+  when: not nginx_tls_cert.stat.exists
+  register: nginx_https_conf_removed
+
+- name: Validate the full Nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Reload Nginx if any vhost configuration changed
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded
+    enabled: true
+  when: >-
+    nginx_http_conf.changed or (nginx_https_conf.changed | default(false))
+    or (nginx_https_conf_removed.changed | default(false))
