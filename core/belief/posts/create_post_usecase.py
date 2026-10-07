@@ -1,5 +1,7 @@
 """Usecase: create a new post."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from adapter.db.belief.posts.create_post_adapter import CreatePostAdapter
