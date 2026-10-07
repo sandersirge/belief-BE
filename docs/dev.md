@@ -429,6 +429,10 @@ provisioning and the helper-based FE script are in place, and HTTPS is ready
 for FE's public smoke checks. Both projects use `SSH_PRIVATE_KEY_B64` for
 the encoded key and a protected **File** `SSH_KNOWN_HOSTS` variable containing
 verified VM host keys. Both pipelines enforce strict SSH host verification.
+The BE inventory enables SSH pipelining to avoid remote temporary-module ACL
+chmod incompatibilities when Ansible becomes the unprivileged `belief` user.
+This avoids making temporary files world-readable and preserves privilege
+separation.
 
 ### Required GitLab CI/CD variables
 
