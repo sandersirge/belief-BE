@@ -171,7 +171,7 @@ Request: `multipart/form-data` (not JSON — required to support the optional fi
 title: string (required; whitespace-trimmed, non-empty, at most 75 characters — a 400 is returned otherwise)
 content: string (optional; required only if `image` is not provided — a 400 "Either content or an image is required" is returned if both are missing)
 author: string (optional, defaults to "anonymous")
-image: file (optional; must be image/png, image/jpeg, image/webp, or image/gif — a 400 is returned otherwise)
+image: file (optional; must be image/png, image/jpeg, image/webp, or image/gif; maximum 10 MiB — a 400 is returned for unsupported types and 413 if too large)
 ```
 
 Return shape (status 201):

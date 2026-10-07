@@ -402,6 +402,10 @@ Ports `5432` (PostgreSQL) and `8000` (the backend) are **not** opened in
 firewalld and both services bind to `127.0.0.1`/localhost only — Nginx is
 the sole public entry point, on ports 80/443.
 
+Image uploads are limited to 10 MiB by the posts API. Nginx allows 11 MiB for
+`/api/` requests to leave room for multipart form fields and boundaries; these
+limits are configured in the Ansible-managed HTTP and HTTPS vhosts.
+
 ### Frontend release contract
 
 FE publishes `dist/FE/browser/`, including `index.html`, and calls same-origin
@@ -556,6 +560,15 @@ Then verify the health endpoint directly:
 ```powershell
 curl http://127.0.0.1:8000/health
 ```
+
+### Image uploads fail with HTTP 413
+
+Check `sudo tail -n 50 /var/log/nginx/error.log`. A `client intended to send too
+large body` entry means Nginx rejected the request before it reached FastAPI.
+The Ansible-managed `/api/` locations allow an 11 MiB multipart request, while
+the API returns 413 for image files larger than 10 MiB. If changing these
+limits, update both HTTP and HTTPS Nginx templates and the posts API validation,
+then redeploy through the BE pipeline.
 
 ### PowerShell activation script blocked
 
