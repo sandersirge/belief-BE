@@ -130,7 +130,8 @@ deploy:
       when: manual
       allow_failure: false
   before_script:
-    - pip install "ansible-core>=2.16,<2.18"
+    - python -m venv /tmp/ansible-venv
+    - /tmp/ansible-venv/bin/python -m pip install "ansible-core>=2.16,<2.18"
     - eval $(ssh-agent -s)
     - |
       : "${SSH_PRIVATE_KEY_B64:?Set the protected, masked SSH_PRIVATE_KEY_B64 variable}"
@@ -162,7 +163,7 @@ deploy:
         false) tls_vars='{"enable_tls":false}' ;;
         *) echo "ENABLE_TLS must be true or false" >&2; exit 1 ;;
       esac
-      ansible-playbook -i ansible/inventory.ini ansible/site.yml \
+      /tmp/ansible-venv/bin/ansible-playbook -i ansible/inventory.ini ansible/site.yml \
         --extra-vars "artifact_path=$(pwd)/dist/belief-be-${CI_COMMIT_SHORT_SHA}.tar.gz" \
         --extra-vars "app_version=${CI_COMMIT_SHORT_SHA}" \
         --extra-vars "$tls_vars"
