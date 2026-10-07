@@ -1,5 +1,7 @@
 """Response DTO for the posts endpoints."""
 
+from __future__ import annotations
+
 from pydantic import BaseModel
 
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
