@@ -1,0 +1,25 @@
+[Unit]
+Description=BELIEF backend (FastAPI via uvicorn)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User={{ app_user }}
+Group={{ app_group }}
+WorkingDirectory={{ app_dir }}
+EnvironmentFile={{ env_file_path }}
+ExecStart={{ venv_dir }}/bin/uvicorn main:app --host {{ backend_bind_host }} --port {{ backend_bind_port }}
+Restart=on-failure
+RestartSec=2
+
+# Hardening: the app only needs to write to its persistent uploads
+# directory; everything else (code, venv) is read-only at runtime.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ upload_dir }}
+
+[Install]
+WantedBy=multi-user.target

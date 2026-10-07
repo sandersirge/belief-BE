@@ -1,0 +1,44 @@
+# Managed by Ansible (ansible/roles/nginx). Only rendered once a Let's
+# Encrypt certificate exists for this domain (see roles/certbot). Mirrors
+# the HTTP vhost's proxy/static rules; belief.conf then redirects here
+# instead of serving directly.
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name {{ domain_name }};
+
+    ssl_certificate     /etc/letsencrypt/live/{{ domain_name }}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/{{ domain_name }}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    root {{ frontend_dir }};
+    index index.html;
+
+    # Proxies /api/* to the backend's own routes with the /api prefix
+    # stripped, e.g. /api/posts -> http://127.0.0.1:8000/posts.
+    location /api/ {
+        proxy_pass http://{{ backend_bind_host }}:{{ backend_bind_port }}/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Preserves /uploads/... URLs exactly -- forwarded to the backend's own
+    # /uploads static mount unchanged (persistent storage, not local disk).
+    location /uploads/ {
+        proxy_pass http://{{ backend_bind_host }}:{{ backend_bind_port }}/uploads/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Angular client-side routing: unknown paths fall back to index.html
+    # instead of a bare Nginx 404.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

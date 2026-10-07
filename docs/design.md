@@ -182,7 +182,7 @@ Return shape (status 201):
 
 `user_vote` is `"up"`, `"down"`, or `null` depending on whether the requesting client (identified by the `voter_id` cookie below) has already voted on this post — for a freshly created post it is always `null`.
 
-Uploaded images are saved to local disk under `uploads/posts/` (created automatically if missing) and served back via a static file mount at `/uploads/...`. `image_url` in responses is an absolute URL built by `PostResponse.from_entity()` (currently hardcoded to `http://127.0.0.1:8000/uploads/...`, which only works for local dev — see [Future extension points](#future-extension-points)). **Known limitation:** local-disk storage won't survive a Kubernetes pod restart/reschedule — see [Future extension points](#future-extension-points).
+Uploaded images are saved to disk under `{{ upload_dir }}/posts/` (created automatically if missing; a configurable path — see `application/config.py:get_upload_dir()` — defaulting to `uploads/` locally and a persistent `/var/lib/belief/uploads` directory in production) and served back via a static file mount at `/uploads/...`. `image_url` in responses is built by `PostResponse.from_entity()` as `{{ public_base_url }}/uploads/...`, where `PUBLIC_BASE_URL` defaults to `http://127.0.0.1:8000` locally and is set to an empty string in production so the URL is same-origin-relative (`/uploads/...`), correctly resolved through Nginx — see [VM deployment](dev.md#vm-deployment) and [Future extension points](#future-extension-points).
 
 > **Voter identity cookie:** every response from `GET /posts`, `POST /posts/{post_id}/upvote`, and `POST /posts/{post_id}/downvote` sets (or reads back) an HTTP-only `voter_id` cookie (1 year max-age, `samesite=lax`), generated the first time a client hits any posts endpoint (`_get_or_create_voter_id` in `posts_controller.py`). This id is the only thing used to attribute votes to a "user" — there is no authentication.
 
@@ -402,9 +402,7 @@ Once the project grows, this repo will likely add:
 - a real migration tool (e.g. Alembic) if the `CREATE TABLE IF NOT EXISTS` bootstrap in `PostgresPostsRepository.ensure_schema()` stops being enough
 - a Postgres service in CI so `application/tests/beliefdb/posts/test_postgres_posts_repository.py` runs there too, instead of only locally
 - real user authentication: today's `voter_id` cookie-based vote tracking (toggle/switch upvote/downvote, implemented in `PostgresPostsRepository`/`InMemoryPostsRepository`) is a placeholder for identity — it survives per-browser but isn't tied to an account, doesn't work across devices, and can be reset by clearing cookies
-- moving uploaded post images from local disk (`uploads/`) to object storage (e.g. MinIO/S3) before a real multi-instance/Kubernetes deployment, since local disk doesn't survive a pod restart or reschedule
-- replacing the hardcoded `http://127.0.0.1:8000` prefix in `PostResponse.from_entity()`'s `image_url` with a configurable base URL, so served image links are correct outside local dev
-- environment-based configuration for the composition root beyond `DATABASE_URL`
+- moving uploaded post images from local/VM disk (`{{ upload_dir }}`) to object storage (e.g. MinIO/S3) if the app ever needs to scale beyond the single production VM (the current deployment — see [VM deployment](dev.md#vm-deployment) — uses a persistent directory on that VM, which is sufficient for a single-instance deployment but wouldn't be shared across multiple app instances)
 
 ## AI-assisted work
 

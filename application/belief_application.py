@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from adapter.web.belief.health.health_controller import router as health_router
 from adapter.web.belief.posts.posts_controller import router as posts_router
 from application.composition import get_posts_repository
+from application.config import get_cors_origins, get_upload_dir
 
 
 @asynccontextmanager
@@ -36,12 +37,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-Path("uploads").mkdir(exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+_upload_dir = Path(get_upload_dir())
+_upload_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=_upload_dir), name="uploads")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:4200"],
+    allow_origins=get_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

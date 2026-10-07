@@ -1,0 +1,50 @@
+# Managed by Ansible (ansible/roles/nginx). HTTP vhost: serves the ACME
+# HTTP-01 challenge path always; once a certificate exists, everything else
+# redirects to HTTPS (see belief-https.conf.j2). Until then, serves the
+# Angular SPA directly and proxies the backend over plain HTTP.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ domain_name }};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type "text/plain";
+    }
+
+{% if redirect_to_https %}
+    location / {
+        return 301 https://$host$request_uri;
+    }
+{% else %}
+    root {{ frontend_dir }};
+    index index.html;
+
+    # Proxies /api/* to the backend's own routes with the /api prefix
+    # stripped, e.g. /api/posts -> http://127.0.0.1:8000/posts.
+    location /api/ {
+        proxy_pass http://{{ backend_bind_host }}:{{ backend_bind_port }}/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Preserves /uploads/... URLs exactly -- forwarded to the backend's own
+    # /uploads static mount unchanged (persistent storage, not local disk).
+    location /uploads/ {
+        proxy_pass http://{{ backend_bind_host }}:{{ backend_bind_port }}/uploads/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Angular client-side routing: unknown paths fall back to index.html
+    # instead of a bare Nginx 404.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+{% endif %}
+}

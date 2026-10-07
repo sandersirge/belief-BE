@@ -1,0 +1,63 @@
+---
+# Non-secret configuration for the belief-reddit-vm deployment.
+#
+# Secrets (the real DATABASE_URL, a Let's Encrypt contact email, the CI
+# build artifact path) are NEVER stored here -- they're supplied at runtime
+# via --extra-vars, sourced from masked/protected GitLab CI/CD variables.
+# See docs/dev.md#vm-deployment for the full list and how to set them.
+
+domain_name: belief-reddit-vm.cloud.ut.ee
+
+# Controller environment lookups keep credentials out of command-line arguments.
+database_url: "{{ lookup('ansible.builtin.env', 'PROD_DATABASE_URL') }}"
+certbot_email: "{{ lookup('ansible.builtin.env', 'CERTBOT_EMAIL') }}"
+
+# SSH deploy user confirmed on the VM (passwordless sudo). Matches
+# inventory.ini's ansible_user.
+app_user: belief
+app_group: belief
+
+# Backend directories.
+app_dir: /opt/belief/app
+venv_dir: /opt/belief/venv
+upload_dir: /var/lib/belief/uploads
+env_file_dir: /etc/belief
+env_file_path: "{{ env_file_dir }}/backend.env"
+
+# FastAPI/uvicorn binds to localhost only; Nginx is the only public entry
+# point (see roles/nginx). Never expose this port directly.
+backend_bind_host: 127.0.0.1
+backend_bind_port: 8000
+
+# Angular build output, served directly by Nginx. Deployed by belief-FE's
+# own pipeline; Ansible preserves the active release on subsequent runs.
+frontend_dir: /var/www/belief
+frontend_releases_dir: /var/www/belief-releases
+frontend_deploy_user: centos
+frontend_deploy_group: centos
+
+# Confirmed via `systemctl status postgresql` on the VM: postgresql18's
+# el10 RPM packaging uses a plain (non-version-suffixed) data directory.
+postgresql_data_dir: /var/lib/pgsql/data
+postgresql_db_name: belief
+postgresql_db_user: belief
+
+# Confirmed present on the VM (CentOS 10's default python3 package).
+python_executable: /usr/bin/python3.12
+
+# Same-origin production deployment (Nginx fronts both the Angular build
+# and the backend under one domain) -- default to no extra CORS origins
+# and relative /uploads/... URLs. Override via --extra-vars if that ever
+# changes (e.g. a separately hosted frontend).
+cors_origins: "https://{{ domain_name }}"
+public_base_url: ""
+
+# TLS is OFF by default. Flip to true via --extra-vars only after HTTP has
+# been confirmed working end-to-end (see docs/dev.md#vm-deployment) --
+# roles/certbot is a complete no-op while this is false.
+enable_tls: false
+
+# Opt-in: set true via --extra-vars to additionally run `certbot renew
+# --dry-run` during a deploy (verifies renewal keeps working without
+# hitting Let's Encrypt's real rate limits on every single deploy).
+certbot_renewal_dry_run: false

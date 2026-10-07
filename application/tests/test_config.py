@@ -1,6 +1,15 @@
 """Unit tests for application configuration (no live database required)."""
 
-from application.config import DEFAULT_LOCAL_DATABASE_URL, get_database_url
+from application.config import (
+    DEFAULT_CORS_ORIGINS,
+    DEFAULT_LOCAL_DATABASE_URL,
+    DEFAULT_PUBLIC_BASE_URL,
+    DEFAULT_UPLOAD_DIR,
+    get_cors_origins,
+    get_database_url,
+    get_public_base_url,
+    get_upload_dir,
+)
 
 
 def test_get_database_url_defaults_to_local_dev_url(monkeypatch) -> None:
@@ -15,3 +24,57 @@ def test_get_database_url_uses_environment_override(monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://example/override")
 
     assert get_database_url() == "postgresql://example/override"
+
+
+def test_get_cors_origins_defaults_to_local_frontend(monkeypatch) -> None:
+    """Without CORS_ORIGINS set, only the local frontend dev server is allowed."""
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+
+    assert get_cors_origins() == [DEFAULT_CORS_ORIGINS]
+
+
+def test_get_cors_origins_parses_comma_separated_override(monkeypatch) -> None:
+    """CORS_ORIGINS, when set, is split on commas with whitespace trimmed."""
+    monkeypatch.setenv(
+        "CORS_ORIGINS", " https://belief-reddit-vm.cloud.ut.ee ,http://localhost:4200"
+    )
+
+    assert get_cors_origins() == [
+        "https://belief-reddit-vm.cloud.ut.ee",
+        "http://localhost:4200",
+    ]
+
+
+def test_get_cors_origins_skips_blank_entries(monkeypatch) -> None:
+    """Empty entries (e.g. a trailing comma) are dropped, not kept as ''."""
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:4200,,")
+
+    assert get_cors_origins() == ["http://localhost:4200"]
+
+
+def test_get_public_base_url_defaults_to_local_backend_origin(monkeypatch) -> None:
+    """Without PUBLIC_BASE_URL set, the historical local-dev origin is used."""
+    monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+
+    assert get_public_base_url() == DEFAULT_PUBLIC_BASE_URL
+
+
+def test_get_public_base_url_uses_environment_override(monkeypatch) -> None:
+    """PUBLIC_BASE_URL, when set (e.g. '' in production), takes precedence."""
+    monkeypatch.setenv("PUBLIC_BASE_URL", "")
+
+    assert get_public_base_url() == ""
+
+
+def test_get_upload_dir_defaults_to_relative_uploads(monkeypatch) -> None:
+    """Without UPLOAD_DIR set, the historical relative path is used."""
+    monkeypatch.delenv("UPLOAD_DIR", raising=False)
+
+    assert get_upload_dir() == DEFAULT_UPLOAD_DIR
+
+
+def test_get_upload_dir_uses_environment_override(monkeypatch) -> None:
+    """UPLOAD_DIR, when set, takes precedence over the default."""
+    monkeypatch.setenv("UPLOAD_DIR", "/var/lib/belief/uploads")
+
+    assert get_upload_dir() == "/var/lib/belief/uploads"
