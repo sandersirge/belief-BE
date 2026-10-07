@@ -1,5 +1,7 @@
 """Usecase: list all posts."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from adapter.db.belief.posts.list_posts_adapter import ListPostsAdapter

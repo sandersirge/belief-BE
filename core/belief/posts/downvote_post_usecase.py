@@ -1,5 +1,7 @@
 """Usecase: downvote a post."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from adapter.db.belief.posts.downvote_post_adapter import DownvotePostAdapter
