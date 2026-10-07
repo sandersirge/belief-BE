@@ -506,7 +506,14 @@ before a real run if you want to validate changes first.
   `enable_tls`). If it fails, install EPEL (or `certbot` itself) manually
   once and re-run, or adjust the role to use pip-installed certbot instead.
 - **SELinux is Enforcing on the VM.** Ansible persistently enables
-  `httpd_can_network_connect` and restores frontend web-content labels.
+  `httpd_can_network_connect`, restores frontend web-content labels, and
+  assigns a persistent `httpd_sys_content_t` context to the complete
+  `/var/www/letsencrypt` webroot. It creates the `.well-known/acme-challenge`
+  directories before Certbot runs. If HTTP-01 still returns 403, inspect
+  `sudo tail -n 50 /var/log/nginx/error.log`, run
+  `sudo ls -ldZ /var/www/letsencrypt /var/www/letsencrypt/.well-known /var/www/letsencrypt/.well-known/acme-challenge`,
+  and check `sudo ausearch -m AVC -ts recent`; the challenge files must be
+  readable by Nginx and have the `httpd_sys_content_t` label.
   If Nginx returns `502 Bad Gateway`
   when proxying to the backend, check `sudo ausearch -m avc -ts recent`
   for denials and enable the `httpd_can_network_connect` boolean
