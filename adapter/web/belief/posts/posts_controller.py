@@ -64,14 +64,19 @@ def _get_or_create_voter_id(
 
 VoterIdDep = Annotated[str, Depends(_get_or_create_voter_id)]
 
-
 _ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 _TITLE_MAX_LENGTH = 75
+_MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024
 
 
 def _save_image(image: UploadFile) -> str:
     if image.content_type not in _ALLOWED_CONTENT_TYPES:
         raise HTTPException(status_code=400, detail="Unsupported image type")
+    image.file.seek(0, 2)
+    image_size = image.file.tell()
+    image.file.seek(0)
+    if image_size > _MAX_IMAGE_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Image must be 10 MiB or smaller")
     upload_dir = Path(get_upload_dir()) / "posts"
     upload_dir.mkdir(parents=True, exist_ok=True)
     extension = Path(image.filename or "").suffix or ".bin"

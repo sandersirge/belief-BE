@@ -85,6 +85,16 @@ def test_create_post_endpoint_with_image_returns_image_url():
     assert response.json()["image_url"].endswith(".png")
 
 
+def test_create_post_endpoint_rejects_image_larger_than_10_mib():
+    response = client.post(
+        "/posts",
+        data={"title": "Title", "content": "Hello"},
+        files={"image": ("large.png", b"x" * (10 * 1024 * 1024 + 1), "image/png")},
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Image must be 10 MiB or smaller"
+
+
 def test_create_post_endpoint_rejects_unsupported_image_type():
     response = client.post(
         "/posts",

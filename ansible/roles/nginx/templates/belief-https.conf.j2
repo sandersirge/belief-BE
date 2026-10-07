@@ -19,6 +19,7 @@ server {
     # Proxies /api/* to the backend's own routes with the /api prefix
     # stripped, e.g. /api/posts -> http://127.0.0.1:8000/posts.
     location /api/ {
+        client_max_body_size 11m;
         proxy_pass http://{{ backend_bind_host }}:{{ backend_bind_port }}/;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
