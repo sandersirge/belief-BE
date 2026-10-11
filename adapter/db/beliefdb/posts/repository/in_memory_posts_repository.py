@@ -19,7 +19,13 @@ class InMemoryPostsRepository(PostsRepository):
         self._votes: dict[tuple[int, str], str] = {}
 
     def create_post(
-        self, title: str, content: str, author: str, image_path: str | None = None
+        self,
+        title: str,
+        content: str,
+        author: str,
+        image_path: str | None = None,
+        owner_id: int | None = None,
+        is_anonymous: bool = False,
     ) -> PostEntity:
         """Persist a new post and return it.
 
@@ -40,6 +46,8 @@ class InMemoryPostsRepository(PostsRepository):
             upvotes=0,
             downvotes=0,
             image_path=image_path,
+            owner_id=owner_id,
+            is_anonymous=is_anonymous,
         )
         self._posts.append(post)
         self._next_id += 1
@@ -55,7 +63,10 @@ class InMemoryPostsRepository(PostsRepository):
             list[PostEntity]: All posts, most recently created first.
         """
         result = []
+        viewer_id = int(voter_id) if voter_id.isdigit() else None
         for post in reversed(self._posts):
+            if post.is_private and post.owner_id != viewer_id:
+                continue
             user_vote = self._votes.get((post.id, voter_id))
             result.append(PostEntity(**{**post.__dict__, "user_vote": user_vote}))
         return result
@@ -73,6 +84,31 @@ class InMemoryPostsRepository(PostsRepository):
             if post.id == post_id:
                 return post
         return None
+
+    def get_for_viewer(self, post_id: int, viewer_id: int | None) -> PostEntity | None:
+        post = self.get(post_id)
+        if post is not None and post.is_private and post.owner_id != viewer_id:
+            return None
+        if post is None:
+            return None
+        user_vote = self._votes.get((post_id, str(viewer_id))) if viewer_id else None
+        return PostEntity(**{**post.__dict__, "user_vote": user_vote})
+
+    def set_privacy(
+        self, post_id: int, owner_id: int, is_private: bool
+    ) -> PostEntity | None:
+        post = self.get(post_id)
+        if post is None or post.owner_id != owner_id:
+            return None
+        post.is_private = is_private
+        return self.get_for_viewer(post_id, owner_id)
+
+    def can_view_image(self, image_path: str, viewer_id: int | None) -> bool:
+        return any(
+            post.image_path == image_path
+            and (not post.is_private or post.owner_id == viewer_id)
+            for post in self._posts
+        )
 
     def upvote(self, post_id: int, voter_id: str) -> PostEntity | None:
         """Register an upvote from `voter_id` and return the updated post.
@@ -108,7 +144,8 @@ class InMemoryPostsRepository(PostsRepository):
         self, post_id: int, voter_id: str, direction: str
     ) -> PostEntity | None:
         post = self.get(post_id)
-        if post is None:
+        viewer_id = int(voter_id) if voter_id.isdigit() else None
+        if post is None or (post.is_private and post.owner_id != viewer_id):
             return None
 
         key = (post_id, voter_id)

@@ -15,13 +15,16 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 - [Branching & Merge Strategy](#branching--merge-strategy)
 - [Code Quality & Tooling](#code-quality--tooling)
 - [CI/CD](#cicd)
-- [Development Workflow](#development-workflow)
+- [Development Workflow](docs/dev.md#development-workflow)
 - [Current Status](#current-status)
 
 ## Tech Stack
 
 - **Language/Framework:** Python
-- **Architecture:** Hexagonal (ports & adapters) — `core`/`adapter`/`application` layout, single monolithic service — see [design.md](docs/design.md) for details.
+- **Architecture:** Hexagonal (ports & adapters) — `core`/`adapter`/`application` layout, single monolithic service — see [design.md](docs/design.md) for details and [conventions.md](docs/conventions.md) for contributor rules.
+  - Auth and post privacy/image authorization use dedicated core usecases,
+    narrow storage adapters, and typed database entities. Auth credentials remain
+    internal; controllers handle validation and HTTP/cookie transport only.
 - **Repo structure:** Multi-repo — this repository contains the backend only.
   - Frontend: `belief-FE`
   - Shared/cross-repo docs: `belief-docs`
@@ -52,24 +55,33 @@ http://127.0.0.1:8000/health
 
 should see `{"status":"ok"}`.
 
-The backend also exposes a posts API (create, list, upvote, downvote) — see [design.md](docs/design.md#api-endpoints) for the full list, or browse the live interactive docs at `http://127.0.0.1:8000/docs` while the app is running.
+The backend exposes health, account, posts, and realtime endpoints. The shared
+[API contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#api-endpoints)
+is the cross-repository contract; see [design.md](docs/design.md#api-endpoints)
+for BE implementation ownership or browse the live docs at
+`http://127.0.0.1:8000/docs`.
 
-CORS is configured to allow requests from the frontend's local dev server (`http://localhost:4200`), so the two can be run and tested together locally. To run both applications together, see [belief-docs/docs/full-stack-setup.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/full-stack-setup.md).
+For local FE/BE integration, CORS/origin settings, and the two-service startup
+sequence, use the shared
+[full-stack setup](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/full-stack-setup.md#ports-urls-and-cors).
 
 ## Documentation
 
 Documentation is split by purpose:
 
-| File                        | Purpose                                                                                                                                                                            |
-|-----------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [README.md](README.md)      | Project overview, quick start, branching workflow, tooling summary, and current status.                                                                                            |
-| [design.md](docs/design.md) | Backend scope and architecture, frontend/backend separation, stack versions, API endpoints, important function signatures, and future extension points.                            |
-| [dev.md](docs/dev.md)       | Step-by-step clone and environment setup, running with hot reload, browser access, tests, coverage, linting, formatting, type checks, pre-commit hooks, CI, and troubleshooting.   |
+| File                                  | Purpose |
+|---------------------------------------|---------|
+| [README.md](README.md)                | Project overview, quick start, BE branch-name examples, and status. |
+| [design.md](docs/design.md)           | BE architecture and implementation ownership, API pointers, stack versions, and extension points. |
+| [dev.md](docs/dev.md)                 | Local setup and commands, tests, CI, VM operations, and troubleshooting. |
+| [conventions.md](docs/conventions.md) | Normative BE code, architecture-boundary, data-safety, and test conventions. |
 
-Start with `docs/dev.md` when setting up a local environment, and `docs/design.md` when learning how
-the backend is structured. Documentation and analysis that spans more than this one repo (branching
-strategy, full-stack local setup, stack/architecture analysis, delivery metrics) lives in the
-separate `belief-docs` repo instead of being duplicated here.
+Use `docs/dev.md` for BE setup and operations, `docs/design.md` for
+implementation structure, and `docs/conventions.md` for contributor rules.
+Cross-repository workflow, local integration, API contracts, and deployment
+topology are maintained in the shared
+[belief-docs](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/tree/main/docs)
+repository.
 
 Optional local docs site for the Python code:
 
@@ -102,73 +114,37 @@ Its general use was as follows:
 
 ## Branching & Merge Strategy
 
-We use a **trunk-based workflow**: only **one feature branch is active at a time**, and it must
-**live for at most one day** before merging back into `main`. Branches are named
-`feature-Belief-BE-{description}` / `fix-Belief-BE-{description}`, commits start with
-`Belief: {description}`, and merge requests are titled `Belief (BE): {task description}`.
-
-The full workflow (review requirements, protected `main`, pipeline gating, and the day-to-day
-pull/branch/commit/push/merge steps) is shared across every BELIEF repo and documented once in
-[belief-docs/docs/branching.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md),
-rather than being duplicated here.
+The shared [BELIEF branching and merge policy](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md)
+is authoritative. BE branch-name examples are
+`feature-Belief-BE-{description}` and `fix-Belief-BE-{description}`.
 
 ## Code Quality & Tooling
 
-> Tools currently in use for the backend, unless marked optional. Local commands are in [dev.md](docs/dev.md).
-
-| Area                             | Tool                            |
-|----------------------------------|---------------------------------|
-| Unit testing                     | `pytest`                        |
-| Smoke testing                    | `pytest` (`@pytest.mark.smoke`) |
-| Linting                          | `Ruff`                          |
-| Formatting                       | `Ruff formatter`                |
-| Type checking                    | `mypy`                          |
-| Code coverage                    | `pytest-cov`                    |
-| Dependency/security scanning     | GitLab (built-in)               |
-| Pre-commit checks                | `pre-commit`                    |
-| CI/CD                            | GitLab CI/CD                    |
-| Code quality (optional)          | SonarQube / SonarCloud          |
+Local checks use pytest/pytest-cov, Ruff, mypy, and pre-commit; SonarQube /
+SonarCloud remains optional and unconfigured. Run commands are maintained in
+[dev.md](docs/dev.md), and language/tooling rules are in
+[conventions.md](docs/conventions.md#tooling-and-python-compatibility).
 
 ## CI/CD
 
-- Pipeline is defined in `.gitlab-ci.yml`.
-- `build`, `lint`, `type-check`, and `test` run on every push, to any branch (no `rules`/`only`/`except`
-  restricting them — GitLab's default pipeline trigger behavior); `deploy` and `smoke` are
-  restricted to the `main` branch only (see below).
-- Active stage(s): all of them (`build`, `lint`, `type-check`, `test`, `deploy`, `smoke`) do real work.
-- `build` installs dependencies and byte-compiles the application (`python -m compileall`) on every
-  push; on `main` it additionally packages a deployable `dist/*.tar.gz` artifact.
-- CI enforces Ruff linting and formatting, runs mypy, and publishes combined unit+integration pytest-cov coverage reports (90% minimum, see [design.md](docs/design.md)). The README badge above reflects the `coverage-report` job's result on `main`, colored green at 50%+ and red below it.
-- `deploy` (manual approval on protected `main` push pipelines, after all earlier
-  stages succeed, serialized via `resource_group: production`) runs `ansible-playbook` over SSH
-  to provision/update `belief-reddit-vm.cloud.ut.ee` — systemd, Nginx, PostgreSQL config, and
-  (optionally) Let's Encrypt TLS, with no containers involved. `smoke` then verifies the deployed
-  app's public `/api/health` endpoint actually responds. See [dev.md](docs/dev.md#vm-deployment) for
-  the full mechanics, required GitLab CI/CD variables, and how to run the playbook manually.
-
-## Development Workflow
-
-Day-to-day steps (pull, branch, develop, test, push, open a Merge Request, merge) are documented in
-[dev.md](docs/dev.md#development-workflow); the underlying branch naming, commit message, and merge
-request title conventions are the shared policy in
-[belief-docs/docs/branching.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md).
+- `.gitlab-ci.yml` runs build, lint, type-check, and test on pushes; the combined
+  unit/integration coverage gate is 90%. GitLab SAST and Secret Detection are
+  enabled; Dependency Scanning is not configured. The badge reports the
+  `coverage-report` job on `main` (green at 50%+).
+- Only protected-`main` push pipelines can deploy: Ansible deployment is manual,
+  serialized, and followed by a public health smoke check. See the
+  [BE runbook](docs/dev.md#vm-deployment) for operator procedures and
+  `.gitlab-ci.yml` for exact job conditions.
 
 ## Current Status
 
-- [x] App running locally (`/health` endpoint via FastAPI + uvicorn)
-- [x] Posts feature (create, list, upvote, downvote, optional title + image) implemented, 90%+ test coverage enforced
-- [x] Persistent storage for posts — PostgreSQL-backed (`PostgresPostsRepository`), survives restarts
-- [x] CORS configured for local frontend integration (`http://localhost:4200`)
-- [x] `requirements.txt` set up
-- [x] Linting (Ruff) set up
-- [x] Type checking (mypy) set up
-- [x] Formatting (Ruff formatter) — local hooks and CI check
-- [x] Code coverage (pytest-cov) — local reports and CI coverage artifact, combined across unit + integration suites
-- [x] Smoke tests (`tests/smoke`) — initial `/health` check in place locally, excluded from default runs; CI's own `smoke-tests` job checks the deployed app's public health endpoint instead
-- [x] Dependency/security scanning (GitLab SAST + Secret Detection) — enabled
-- [x] Pre-commit checks — Ruff lint and format hooks (enable with `python -m pre_commit install`)
-- [x] CI/CD pipeline (`build`, `lint`, `type-check`, `test`, `deploy`, `smoke` stages) — set up
-- [x] VM deployment (Ansible, non-Docker) — `belief-reddit-vm.cloud.ut.ee`: systemd + Nginx + PostgreSQL, HTTP by default, TLS available via `ENABLE_TLS` once ready; see [dev.md](docs/dev.md#vm-deployment)
-- [ ] SonarQube / SonarCloud — optional, not set up
-- [x] FE directory contract provisioned in Ansible: static releases under `/var/www/belief-releases`, an active `/var/www/belief` symlink, and a scoped activation helper.
-- [x] FE activation script uses `sudo -n /usr/local/sbin/belief-activate-frontend "$release"`; keep FE deployment disabled until provisioning and HTTPS are ready.
+- [x] Health, account/session, posts, voting, privacy, authorized images, and
+  viewer-filtered WebSocket updates are implemented; see the
+  [shared API contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md).
+- [x] PostgreSQL-backed persistence, CI quality gates, and Ansible VM deployment
+  are in place; see [dev.md](docs/dev.md#vm-deployment) for current operator
+  procedures and caveats.
+- [x] FE release directories and scoped activation helper are provisioned by
+  Ansible; shared prerequisites are in the
+  [deployment checklist](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#deployment-checklist).
+- [ ] SonarQube / SonarCloud — optional, not configured.

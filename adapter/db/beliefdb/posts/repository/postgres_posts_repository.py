@@ -10,6 +10,9 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.sql import SQL, Identifier
 
+from adapter.db.beliefdb.auth.repository.postgres_auth_repository import (
+    PostgresAuthRepository,
+)
 from adapter.db.beliefdb.connection import get_connection
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
@@ -23,7 +26,10 @@ CREATE TABLE IF NOT EXISTS posts (
     upvotes INTEGER NOT NULL DEFAULT 0,
     downvotes INTEGER NOT NULL DEFAULT 0,
     image_path TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    is_private BOOLEAN NOT NULL DEFAULT false,
+    is_anonymous BOOLEAN NOT NULL DEFAULT false
 )
 """
 
@@ -31,6 +37,7 @@ _CREATE_VOTES_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS votes (
     post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
     voter_id TEXT NOT NULL,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     direction TEXT NOT NULL CHECK (direction IN ('up', 'down')),
     PRIMARY KEY (post_id, voter_id)
 )
@@ -53,6 +60,7 @@ class PostgresPostsRepository(PostsRepository):
         a migration tool, matching this project's current scale and stated
         preference for simplicity.
         """
+        PostgresAuthRepository().ensure_schema()
         with get_connection() as connection, connection.cursor() as cursor:
             cursor.execute(_CREATE_TABLE_SQL)
             cursor.execute(
@@ -60,11 +68,37 @@ class PostgresPostsRepository(PostsRepository):
                 "DEFAULT ''"
             )
             cursor.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_path TEXT")
+            cursor.execute(
+                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS owner_id INTEGER "
+                "REFERENCES users(id) ON DELETE SET NULL"
+            )
+            cursor.execute(
+                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_private BOOLEAN "
+                "NOT NULL DEFAULT false"
+            )
+            cursor.execute(
+                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_anonymous BOOLEAN "
+                "NOT NULL DEFAULT false"
+            )
             cursor.execute(_CREATE_VOTES_TABLE_SQL)
+            cursor.execute(
+                "ALTER TABLE votes ADD COLUMN IF NOT EXISTS user_id INTEGER "
+                "REFERENCES users(id) ON DELETE CASCADE"
+            )
+            cursor.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS votes_post_user_idx "
+                "ON votes (post_id, user_id) WHERE user_id IS NOT NULL"
+            )
             connection.commit()
 
     def create_post(
-        self, title: str, content: str, author: str, image_path: str | None = None
+        self,
+        title: str,
+        content: str,
+        author: str,
+        image_path: str | None = None,
+        owner_id: int | None = None,
+        is_anonymous: bool = False,
     ) -> PostEntity:
         """Persist a new post and return it.
 
@@ -73,6 +107,8 @@ class PostgresPostsRepository(PostsRepository):
             content: The text content of the post.
             author: The already-resolved display name.
             image_path: Relative path of the uploaded image, if any.
+            owner_id: The owning user id, if the post is account-owned.
+            is_anonymous: Whether the display author is hidden as anonymous.
 
         Returns:
             PostEntity: The newly created post, including its assigned id.
@@ -83,11 +119,13 @@ class PostgresPostsRepository(PostsRepository):
         ):
             cursor.execute(
                 """
-                INSERT INTO posts (title, content, author, image_path)
-                VALUES (%s, %s, %s, %s)
-                RETURNING id, title, content, author, upvotes, downvotes, image_path
+                INSERT INTO posts
+                    (title, content, author, image_path, owner_id, is_anonymous)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id, title, content, author, upvotes, downvotes,
+                          image_path, owner_id, is_private, is_anonymous
                 """,
-                (title, content, author, image_path),
+                (title, content, author, image_path, owner_id, is_anonymous),
             )
             row: dict[str, Any] | None = cursor.fetchone()
             connection.commit()
@@ -97,6 +135,7 @@ class PostgresPostsRepository(PostsRepository):
             return PostEntity(**row)
 
     def list_posts(self, voter_id: str) -> list[PostEntity]:
+        viewer_id = int(voter_id) if voter_id.isdigit() else None
         with (
             get_connection() as connection,
             connection.cursor(row_factory=dict_row) as cursor,
@@ -110,13 +149,21 @@ class PostgresPostsRepository(PostsRepository):
                        posts.upvotes,
                        posts.downvotes,
                        posts.image_path,
+                       posts.owner_id,
+                       posts.is_private,
+                       posts.is_anonymous,
                        votes.direction AS user_vote
                 FROM posts
                          LEFT JOIN votes
-                                   ON votes.post_id = posts.id AND votes.voter_id = %s
+                                   ON votes.post_id = posts.id
+                                      AND ((%s::integer IS NOT NULL
+                                            AND votes.user_id = %s)
+                                           OR (%s::integer IS NULL
+                                               AND votes.voter_id = %s))
+                WHERE posts.is_private = false OR posts.owner_id = %s
                 ORDER BY posts.created_at DESC, posts.id DESC
                 """,
-                (voter_id,),
+                (viewer_id, viewer_id, viewer_id, voter_id, viewer_id),
             )
             return [PostEntity(**row) for row in cursor.fetchall()]
 
@@ -134,7 +181,8 @@ class PostgresPostsRepository(PostsRepository):
             connection.cursor(row_factory=dict_row) as cursor,
         ):
             cursor.execute(
-                "SELECT id, title, content, author, upvotes, downvotes, image_path "
+                "SELECT id, title, content, author, upvotes, downvotes, image_path, "
+                "owner_id, is_private, is_anonymous "
                 "FROM posts WHERE id = %s",
                 (post_id,),
             )
@@ -142,6 +190,28 @@ class PostgresPostsRepository(PostsRepository):
             if row is None:
                 return None
             return PostEntity(**row)
+
+    def get_for_viewer(self, post_id: int, viewer_id: int | None) -> PostEntity | None:
+        with (
+            get_connection() as connection,
+            connection.cursor(row_factory=dict_row) as cursor,
+        ):
+            cursor.execute(
+                """
+                SELECT posts.id, posts.title, posts.content, posts.author,
+                       posts.upvotes, posts.downvotes, posts.image_path,
+                       posts.owner_id, posts.is_private, posts.is_anonymous,
+                       votes.direction AS user_vote
+                FROM posts
+                LEFT JOIN votes
+                  ON votes.post_id = posts.id AND votes.user_id = %s
+                WHERE posts.id = %s
+                  AND (posts.is_private = false OR posts.owner_id = %s)
+                """,
+                (viewer_id, post_id, viewer_id),
+            )
+            row: dict[str, Any] | None = cursor.fetchone()
+            return PostEntity(**row) if row else None
 
     def upvote(self, post_id: int, voter_id: str) -> PostEntity | None:
         return self._register_vote(post_id, voter_id, "up", "upvotes")
@@ -152,30 +222,40 @@ class PostgresPostsRepository(PostsRepository):
     def _register_vote(
         self, post_id: int, voter_id: str, direction: str, column: str
     ) -> PostEntity | None:
+        user_id = int(voter_id) if voter_id.isdigit() else None
+        stored_voter_id = f"account:{user_id}" if user_id is not None else voter_id
         with (
             get_connection() as connection,
             connection.cursor(row_factory=dict_row) as cursor,
         ):
             cursor.execute(
-                "SELECT id FROM posts WHERE id = %s FOR UPDATE",
-                (post_id,),
+                "SELECT id FROM posts WHERE id = %s "
+                "AND (is_private = false OR owner_id = %s) FOR UPDATE",
+                (post_id, user_id),
             )
             if cursor.fetchone() is None:
                 return None
 
-            cursor.execute(
-                "SELECT direction FROM votes "
-                "WHERE post_id = %s AND voter_id = %s FOR UPDATE",
-                (post_id, voter_id),
-            )
+            if user_id is not None:
+                cursor.execute(
+                    "SELECT direction FROM votes "
+                    "WHERE post_id = %s AND user_id = %s FOR UPDATE",
+                    (post_id, user_id),
+                )
+            else:
+                cursor.execute(
+                    "SELECT direction FROM votes "
+                    "WHERE post_id = %s AND voter_id = %s FOR UPDATE",
+                    (post_id, stored_voter_id),
+                )
             existing: dict[str, Any] | None = cursor.fetchone()
 
             if existing is None:
                 # No previous vote — register a new one.
                 cursor.execute(
-                    "INSERT INTO votes (post_id, voter_id, direction) "
-                    "VALUES (%s, %s, %s)",
-                    (post_id, voter_id, direction),
+                    "INSERT INTO votes (post_id, voter_id, user_id, direction) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (post_id, stored_voter_id, user_id, direction),
                 )
                 cursor.execute(
                     SQL(
@@ -185,10 +265,16 @@ class PostgresPostsRepository(PostsRepository):
                 )
             elif existing["direction"] == direction:
                 # Same direction clicked again — remove the vote (toggle off).
-                cursor.execute(
-                    "DELETE FROM votes WHERE post_id = %s AND voter_id = %s",
-                    (post_id, voter_id),
-                )
+                if user_id is not None:
+                    cursor.execute(
+                        "DELETE FROM votes WHERE post_id = %s AND user_id = %s",
+                        (post_id, user_id),
+                    )
+                else:
+                    cursor.execute(
+                        "DELETE FROM votes WHERE post_id = %s AND voter_id = %s",
+                        (post_id, stored_voter_id),
+                    )
                 cursor.execute(
                     SQL(
                         "UPDATE posts SET {column} = {column} - 1 WHERE id = %s"
@@ -198,11 +284,18 @@ class PostgresPostsRepository(PostsRepository):
             else:
                 # Opposite direction — switch the vote.
                 old_column = "downvotes" if column == "upvotes" else "upvotes"
-                cursor.execute(
-                    "UPDATE votes SET direction = %s "
-                    "WHERE post_id = %s AND voter_id = %s",
-                    (direction, post_id, voter_id),
-                )
+                if user_id is not None:
+                    cursor.execute(
+                        "UPDATE votes SET direction = %s "
+                        "WHERE post_id = %s AND user_id = %s",
+                        (direction, post_id, user_id),
+                    )
+                else:
+                    cursor.execute(
+                        "UPDATE votes SET direction = %s "
+                        "WHERE post_id = %s AND voter_id = %s",
+                        (direction, post_id, stored_voter_id),
+                    )
                 cursor.execute(
                     SQL(
                         "UPDATE posts SET {column} = {column} + 1, "
@@ -222,16 +315,49 @@ class PostgresPostsRepository(PostsRepository):
                        posts.upvotes,
                        posts.downvotes,
                        posts.image_path,
+                       posts.owner_id,
+                       posts.is_private,
+                       posts.is_anonymous,
                        votes.direction AS user_vote
                 FROM posts
                          LEFT JOIN votes
-                                   ON votes.post_id = posts.id AND votes.voter_id = %s
+                                   ON votes.post_id = posts.id
+                                      AND ((%s::integer IS NOT NULL
+                                            AND votes.user_id = %s)
+                                           OR (%s::integer IS NULL
+                                               AND votes.voter_id = %s))
                 WHERE posts.id = %s
                 """,
-                (voter_id, post_id),
+                (user_id, user_id, user_id, stored_voter_id, post_id),
             )
             row: dict[str, Any] | None = cursor.fetchone()
             connection.commit()
             if row is None:
                 return None
             return PostEntity(**row)
+
+    def set_privacy(
+        self, post_id: int, owner_id: int, is_private: bool
+    ) -> PostEntity | None:
+        with get_connection() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE posts SET is_private = %s WHERE id = %s AND owner_id = %s",
+                (is_private, post_id, owner_id),
+            )
+            if cursor.rowcount != 1:
+                return None
+            connection.commit()
+        return self.get_for_viewer(post_id, owner_id)
+
+    def can_view_image(self, image_path: str, viewer_id: int | None) -> bool:
+        with get_connection() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT 1 FROM posts
+                WHERE image_path = %s
+                  AND (is_private = false OR owner_id = %s)
+                LIMIT 1
+                """,
+                (image_path, viewer_id),
+            )
+            return cursor.fetchone() is not None

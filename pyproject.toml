@@ -56,6 +56,7 @@ branch = true
 omit = [
     "tests/smoke/*",
     "adapter/db/beliefdb/posts/repository/postgres_posts_repository.py",
+    "adapter/db/beliefdb/auth/repository/postgres_auth_repository.py",
     "adapter/db/beliefdb/connection.py",
 ]
 

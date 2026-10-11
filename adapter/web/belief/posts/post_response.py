@@ -19,9 +19,14 @@ class PostResponse(BaseModel):
     downvotes: int
     image_url: str | None = None
     user_vote: str | None = None
+    is_private: bool
+    is_anonymous: bool
+    is_owner: bool
 
     @classmethod
-    def from_entity(cls, entity: PostEntity) -> PostResponse:
+    def from_entity(
+        cls, entity: PostEntity, viewer_id: int | None = None
+    ) -> PostResponse:
         """Build a response DTO from a `PostEntity`.
 
         Args:
@@ -41,4 +46,7 @@ class PostResponse(BaseModel):
             if entity.image_path
             else None,
             user_vote=entity.user_vote,
+            is_private=entity.is_private,
+            is_anonymous=entity.is_anonymous,
+            is_owner=viewer_id is not None and entity.owner_id == viewer_id,
         )

@@ -56,6 +56,9 @@ public_base_url: ""
 # been confirmed working end-to-end (see docs/dev.md#vm-deployment) --
 # roles/certbot is a complete no-op while this is false.
 enable_tls: false
+# Always mark auth cookies Secure in production. Browsers will not use them
+# on the temporary HTTP-only site before HTTPS is enabled.
+session_cookie_secure: true
 
 # Opt-in: set true via --extra-vars to additionally run `certbot renew
 # --dry-run` during a deploy (verifies renewal keeps working without
