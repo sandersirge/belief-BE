@@ -70,3 +70,8 @@ def get_upload_dir() -> str:
         str: Filesystem path to the uploads root directory.
     """
     return os.environ.get("UPLOAD_DIR", DEFAULT_UPLOAD_DIR)
+
+
+def get_session_cookie_secure() -> bool:
+    """Return whether the session cookie must use the Secure attribute."""
+    return os.environ.get("SESSION_COOKIE_SECURE", "false").lower() == "true"

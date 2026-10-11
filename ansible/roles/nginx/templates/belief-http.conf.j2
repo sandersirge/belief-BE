@@ -32,8 +32,17 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # Preserves /uploads/... URLs exactly -- forwarded to the backend's own
-    # /uploads static mount unchanged (persistent storage, not local disk).
+    # Upgrade the feed WebSocket; /api/ws/posts maps to backend /ws/posts.
+    location /api/ws/ {
+        proxy_pass http://{{ backend_bind_host }}:{{ backend_bind_port }}/ws/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 1h;
+    }
+
+    # Image access goes through the backend so private-post authorization applies.
     location /uploads/ {
         proxy_pass http://{{ backend_bind_host }}:{{ backend_bind_port }}/uploads/;
         proxy_set_header Host $host;

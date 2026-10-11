@@ -44,6 +44,14 @@ build:
     paths:
       - dist/
 
+python-3.12-compatibility:
+  stage: build
+  image: python:3.12
+  script:
+    - pip install -r requirements.txt
+    - python -m compileall -q core adapter application main.py
+    - python -c "import application.security; import main"
+
 lint:
   stage: lint
   image: python:3.14

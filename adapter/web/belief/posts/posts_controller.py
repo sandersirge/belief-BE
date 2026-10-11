@@ -11,27 +11,38 @@ from typing import Annotated
 
 from fastapi import (
     APIRouter,
-    Cookie,
     Depends,
     File,
     Form,
     HTTPException,
-    Response,
     UploadFile,
 )
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
+from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
+from adapter.web.belief.auth.auth_dependencies import CurrentUserDep, OptionalUserDep
 from adapter.web.belief.posts.post_response import PostResponse
 from application.composition import (
     get_create_post_usecase,
     get_downvote_post_usecase,
     get_list_posts_usecase,
+    get_posts_repository,
+    get_update_post_privacy_usecase,
     get_upvote_post_usecase,
+    get_view_post_image_usecase,
 )
 from application.config import get_upload_dir
 from core.belief.posts.create_post_usecase import CreatePostUsecase
 from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
 from core.belief.posts.list_posts_usecase import ListPostsUsecase
+from core.belief.posts.update_post_privacy_usecase import (
+    PostNotFoundError,
+    PostOwnershipRequiredError,
+    UpdatePostPrivacyUsecase,
+)
 from core.belief.posts.upvote_post_usecase import UpvotePostUsecase
+from core.belief.posts.view_post_image_usecase import ViewPostImageUsecase
 
 router = APIRouter()
 
@@ -41,28 +52,12 @@ UpvotePostUsecaseDep = Annotated[UpvotePostUsecase, Depends(get_upvote_post_usec
 DownvotePostUsecaseDep = Annotated[
     DownvotePostUsecase, Depends(get_downvote_post_usecase)
 ]
-
-VOTER_ID_COOKIE = "voter_id"
-
-
-def _get_or_create_voter_id(
-    response: Response,
-    voter_id: Annotated[str | None, Cookie(alias=VOTER_ID_COOKIE)] = None,
-) -> str:
-    if voter_id is None:
-        voter_id = str(uuid.uuid4())
-        response.set_cookie(
-            VOTER_ID_COOKIE,
-            voter_id,
-            httponly=True,
-            samesite="lax",
-            max_age=60 * 60 * 24 * 365,
-            path="/",
-        )
-    return voter_id
-
-
-VoterIdDep = Annotated[str, Depends(_get_or_create_voter_id)]
+UpdatePostPrivacyUsecaseDep = Annotated[
+    UpdatePostPrivacyUsecase, Depends(get_update_post_privacy_usecase)
+]
+ViewPostImageUsecaseDep = Annotated[
+    ViewPostImageUsecase, Depends(get_view_post_image_usecase)
+]
 
 _ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 _TITLE_MAX_LENGTH = 75
@@ -106,9 +101,11 @@ def _validate_create_post_input(
 @router.post("/posts", status_code=201)
 def create_post(
     usecase: CreatePostUsecaseDep,
+    user: CurrentUserDep,
+    repository: Annotated[PostsRepository, Depends(get_posts_repository)],
     title: Annotated[str, Form()],
     content: Annotated[str, Form()] = "",
-    author: Annotated[str | None, Form()] = None,
+    is_anonymous: Annotated[bool, Form()] = False,
     image: Annotated[UploadFile | None, File()] = None,
 ) -> PostResponse:
     """Create a new post.
@@ -119,7 +116,8 @@ def create_post(
             75 characters after stripping surrounding whitespace.
         content: The content of the new post. Optional as long as `image`
             is provided; at least one of the two is required.
-        author: Optional display name; defaults to "anonymous" if blank.
+        user: The authenticated post owner.
+        is_anonymous: Whether to display "anonymous" instead of the username.
         image: An optional image file to attach to the post.
 
     Returns:
@@ -127,17 +125,24 @@ def create_post(
     """
     stripped_title = _validate_create_post_input(title, content, image)
     image_path = _save_image(image) if image is not None else None
+    user_id = user.id
     entity = usecase.execute(
         CreatePostUsecase.RequestDto(
-            title=stripped_title, content=content, author=author, image_path=image_path
+            title=stripped_title,
+            content=content,
+            author=user.username,
+            image_path=image_path,
+            owner_id=user_id,
+            is_anonymous=is_anonymous,
         )
     )
-    return PostResponse.from_entity(entity)
+    _publish_post_event("post.created", entity.id, repository)
+    return PostResponse.from_entity(entity, user_id)
 
 
 @router.get("/posts")
 def list_posts(
-    usecase: ListPostsUsecaseDep, voter_id: VoterIdDep
+    usecase: ListPostsUsecaseDep, user: OptionalUserDep
 ) -> list[PostResponse]:
     """List all posts, newest first.
 
@@ -147,13 +152,19 @@ def list_posts(
     Returns:
         list[PostResponse]: All posts.
     """
-    entities = usecase.execute(ListPostsUsecase.RequestDto(voter_id=voter_id))
-    return [PostResponse.from_entity(entity) for entity in entities]
+    viewer_id = user.id if user else None
+    entities = usecase.execute(
+        ListPostsUsecase.RequestDto(voter_id=str(viewer_id) if viewer_id else "")
+    )
+    return [PostResponse.from_entity(entity, viewer_id) for entity in entities]
 
 
 @router.post("/posts/{post_id}/upvote")
 def upvote_post(
-    post_id: int, usecase: UpvotePostUsecaseDep, voter_id: VoterIdDep
+    post_id: int,
+    usecase: UpvotePostUsecaseDep,
+    user: CurrentUserDep,
+    repository: Annotated[PostsRepository, Depends(get_posts_repository)],
 ) -> PostResponse:
     """Upvote a post.
 
@@ -165,16 +176,20 @@ def upvote_post(
         PostResponse: The updated post.
     """
     entity = usecase.execute(
-        UpvotePostUsecase.RequestDto(post_id=post_id, voter_id=voter_id)
+        UpvotePostUsecase.RequestDto(post_id=post_id, voter_id=str(user.id))
     )
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
-    return PostResponse.from_entity(entity)
+    _publish_post_event("post.updated", entity.id, repository)
+    return PostResponse.from_entity(entity, user.id)
 
 
 @router.post("/posts/{post_id}/downvote")
 def downvote_post(
-    post_id: int, usecase: DownvotePostUsecaseDep, voter_id: VoterIdDep
+    post_id: int,
+    usecase: DownvotePostUsecaseDep,
+    user: CurrentUserDep,
+    repository: Annotated[PostsRepository, Depends(get_posts_repository)],
 ) -> PostResponse:
     """Downvote a post.
 
@@ -186,8 +201,68 @@ def downvote_post(
         PostResponse: The updated post.
     """
     entity = usecase.execute(
-        DownvotePostUsecase.RequestDto(post_id=post_id, voter_id=voter_id)
+        DownvotePostUsecase.RequestDto(post_id=post_id, voter_id=str(user.id))
     )
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
-    return PostResponse.from_entity(entity)
+    _publish_post_event("post.updated", entity.id, repository)
+    return PostResponse.from_entity(entity, user.id)
+
+
+class PrivacyRequest(BaseModel):
+    """Requested post visibility."""
+
+    is_private: bool
+
+
+def _publish_post_event(
+    event_type: str, post_id: int, repository: PostsRepository
+) -> None:
+    from adapter.web.belief.posts.posts_realtime import post_events
+
+    post_events.publish(event_type, post_id, repository)
+
+
+@router.patch("/posts/{post_id}/privacy")
+def update_post_privacy(
+    post_id: int,
+    request: PrivacyRequest,
+    user: CurrentUserDep,
+    usecase: UpdatePostPrivacyUsecaseDep,
+    repository: Annotated[PostsRepository, Depends(get_posts_repository)],
+) -> PostResponse:
+    """Change a post's visibility for its owner only."""
+    user_id = user.id
+    try:
+        entity = usecase.execute(
+            UpdatePostPrivacyUsecase.RequestDto(
+                post_id=post_id, owner_id=user_id, is_private=request.is_private
+            )
+        )
+    except PostNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Post not found") from error
+    except PostOwnershipRequiredError as error:
+        raise HTTPException(
+            status_code=403, detail="Only the post owner may change privacy"
+        ) from error
+    _publish_post_event("post.updated", post_id, repository)
+    return PostResponse.from_entity(entity, user_id)
+
+
+@router.get("/uploads/{image_path:path}", include_in_schema=False)
+def get_post_image(
+    image_path: str,
+    user: OptionalUserDep,
+    usecase: ViewPostImageUsecaseDep,
+) -> FileResponse:
+    """Serve an uploaded image only if its post is visible to the viewer."""
+    viewer_id = user.id if user else None
+    if not usecase.execute(
+        ViewPostImageUsecase.RequestDto(image_path=image_path, viewer_id=viewer_id)
+    ):
+        raise HTTPException(status_code=404, detail="Image not found")
+    root = Path(get_upload_dir()).resolve()
+    image_file = (root / image_path).resolve()
+    if root not in image_file.parents or not image_file.is_file():
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(image_file, headers={"Cache-Control": "private, no-store"})

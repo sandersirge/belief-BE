@@ -7,16 +7,21 @@ query actually runs.
 """
 
 from application.composition import (
+    get_auth_repository,
     get_create_post_usecase,
     get_downvote_post_usecase,
     get_list_posts_usecase,
     get_posts_repository,
+    get_update_post_privacy_usecase,
     get_upvote_post_usecase,
+    get_view_post_image_usecase,
 )
 from core.belief.posts.create_post_usecase import CreatePostUsecase
 from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
 from core.belief.posts.list_posts_usecase import ListPostsUsecase
+from core.belief.posts.update_post_privacy_usecase import UpdatePostPrivacyUsecase
 from core.belief.posts.upvote_post_usecase import UpvotePostUsecase
+from core.belief.posts.view_post_image_usecase import ViewPostImageUsecase
 
 
 def test_get_posts_repository_returns_same_instance_when_cached():
@@ -43,3 +48,12 @@ def test_get_upvote_post_usecase_returns_wired_usecase():
 def test_get_downvote_post_usecase_returns_wired_usecase():
     usecase = get_downvote_post_usecase()
     assert isinstance(usecase, DownvotePostUsecase)
+
+
+def test_get_auth_repository_is_cached():
+    assert get_auth_repository() is get_auth_repository()
+
+
+def test_get_visibility_usecases_return_wired_usecases():
+    assert isinstance(get_update_post_privacy_usecase(), UpdatePostPrivacyUsecase)
+    assert isinstance(get_view_post_image_usecase(), ViewPostImageUsecase)

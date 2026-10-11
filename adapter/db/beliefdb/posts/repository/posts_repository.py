@@ -17,7 +17,13 @@ class PostsRepository(Protocol):
     """Storage operations for the `posts` table entity."""
 
     def create_post(
-        self, title: str, content: str, author: str, image_path: str | None = None
+        self,
+        title: str,
+        content: str,
+        author: str,
+        image_path: str | None = None,
+        owner_id: int | None = None,
+        is_anonymous: bool = False,
     ) -> PostEntity:
         """Persist a new post and return it.
 
@@ -57,6 +63,10 @@ class PostsRepository(Protocol):
         """
         ...
 
+    def get_for_viewer(self, post_id: int, viewer_id: int | None) -> PostEntity | None:
+        """Look up a post only when it is visible to the viewer."""
+        ...
+
     def upvote(self, post_id: int, voter_id: str) -> PostEntity | None:
         """Register an upvote from `voter_id` and return the updated post.
 
@@ -89,4 +99,14 @@ class PostsRepository(Protocol):
         Returns:
             PostEntity | None: The updated post, or None if no post has that id.
         """
+        ...
+
+    def set_privacy(
+        self, post_id: int, owner_id: int, is_private: bool
+    ) -> PostEntity | None:
+        """Set a post's privacy when it belongs to the caller."""
+        ...
+
+    def can_view_image(self, image_path: str, viewer_id: int | None) -> bool:
+        """Check whether this viewer may access an uploaded post image."""
         ...

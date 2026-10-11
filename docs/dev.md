@@ -37,6 +37,10 @@
   - [Frontend requests are blocked by the browser (CORS error)](#frontend-requests-are-blocked-by-the-browser-cors-error)
 - [Optional code documentation server](#optional-code-documentation-server)
 
+Code, project-structure, and testing standards are in
+[conventions.md](conventions.md); this guide keeps setup, commands, CI, and
+deployment instructions.
+
 ## Prerequisites
 
 - Python 3.11 or newer
@@ -245,9 +249,16 @@ Expected response:
 
 The posts API (create, list, upvote, downvote) is also available — see [design.md](design.md#api-endpoints) for the full endpoint list, or browse `http://127.0.0.1:8000/docs` for interactive, always-accurate docs generated from the route definitions.
 
+For authentication, private-media and WebSocket behavior, use the
+[shared API contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md).
+Local HTTP uses non-secure session cookies; Ansible enables secure cookies in
+production, where authentication requires HTTPS (see [First-time HTTPS setup](#first-time-https-setup)).
+
 ### Running alongside the frontend
 
-To test against a locally running frontend (`belief-FE`, served at `http://localhost:4200` via `ng serve` / `npm start`), run both applications at the same time in separate terminals. The backend's CORS configuration already allows requests from that origin, so no extra setup is needed on the backend side. For the full cross-repo setup walkthrough, see [belief-docs/docs/full-stack-setup.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/full-stack-setup.md).
+Use the shared [full-stack setup](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/full-stack-setup.md)
+for two-service startup, exact browser Origin, credentialed CORS and integration
+verification. This guide owns the backend environment and database setup.
 
 ## Tooling status
 
@@ -274,16 +285,41 @@ Run the full suite (unit + integration):
 python -m pytest
 ```
 
+For auth/session or post-visibility architecture changes, first run the focused
+core and transport suites (no database required):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest core\tests\belief\auth core\tests\belief\posts application\tests\belief\auth application\tests\belief\posts
+```
+
+Auth unit tests inject a deterministic `AuthSecurity` collaborator; HTTP tests
+use the production Argon2id helpers through `AuthSecurityAdapter`. Override
+`get_auth_repository` to replace auth storage for HTTP and WebSocket handlers.
+Posts integration fixtures override the post usecase providers, including
+privacy/image visibility, and use one shared in-memory repository per test.
+The auth PostgreSQL tests (`application\tests\beliefdb\auth\test_postgres_auth_repository.py`)
+skip before schema creation unless the configured, reachable database name ends
+in `_test`; they remove only their own uniquely named accounts/session rows.
+They verify typed `class_row` mapping, expiry, and atomic password replacement
+with revocation. Use the isolated database setup above, never a production URL.
+
+After focused tests, run the full suite, Ruff checks/format check, mypy and
+byte compilation using the configured interpreter. For the controller/usecase
+boundaries, typed auth entities, per-usecase adapters, and realtime safety
+rules, see
+[conventions.md](conventions.md#transport-and-data-boundaries) and
+[conventions.md](conventions.md#async-and-realtime-behavior).
+
 Run only unit tests (fast, framework-free usecase logic and db-adapter/config/composition unit tests):
 
 ```powershell
 python -m pytest core/tests application/tests/beliefdb/posts/test_in_memory_posts_repository.py application/tests/test_config.py application/tests/test_composition.py
 ```
 
-Run only integration tests (FastAPI endpoints via `TestClient`, and the real-database posts repository tier — point `DATABASE_URL` at `belief_test` first, see step 5 above, or these will just skip themselves):
+Run only integration tests (FastAPI endpoints via `TestClient` and the real-database posts/auth repository tiers — point `DATABASE_URL` at `belief_test` first, see step 5 above, or these will just skip themselves):
 
 ```powershell
-python -m pytest application/tests/belief application/tests/beliefdb/posts/test_postgres_posts_repository.py
+python -m pytest application/tests/belief application/tests/beliefdb/posts/test_postgres_posts_repository.py application/tests/beliefdb/auth/test_postgres_auth_repository.py
 ```
 
 ## Run smoke tests
@@ -354,9 +390,9 @@ If the formatter changes files, review and stage those changes, then retry the c
 
 ## GitLab CI/CD (build, test, deploy, and smoke stages)
 
-`../.gitlab-ci.yml` runs a `build` job in the `build` stage, Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, and `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates). `integration-tests` doesn't run a real database yet, so it explicitly excludes `test_postgres_posts_repository.py`, and `coverage-report` omits the Postgres-only source files (`postgres_posts_repository.py`, `connection.py`) from the CI gate to match — both are still exercised, and enforced at 90%+, when run locally against a real database per the steps above. This is a placeholder until CI runs against a dockerized database, at which point the exclusion/omit should be removed and a real `postgres` service added instead. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+`../.gitlab-ci.yml` runs a `build` job in the `build` stage, a separate Python 3.12 compatibility check, Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, and `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates). `integration-tests` doesn't run a real database yet, so it explicitly excludes `test_postgres_posts_repository.py`, and `coverage-report` omits the Postgres-only source files (`postgres_posts_repository.py`, `connection.py`) from the CI gate to match — both are still exercised, and enforced at 90%+, when run locally against a real database per the steps above. This is a placeholder until CI runs against a dockerized database, at which point the exclusion/omit should be removed and a real `postgres` service added instead. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
 
-The `build` job installs dependencies and byte-compiles the application (`python -m compileall core adapter application main.py`) on every push, to catch syntax/import errors early. On `main` only (i.e. once a change is merged), it additionally packages `core/`, `adapter/`, `application/` (excluding `tests/` and `__pycache__`), `main.py`, and `requirements.txt` into a `dist/belief-be-<short-sha>.tar.gz` pipeline artifact, which the `deploy` job picks up and ships to the production VM (see [VM deployment](#vm-deployment)).
+The `build` job installs dependencies and byte-compiles the application (`python -m compileall -q core adapter application main.py`) on every push, to catch syntax errors early. `python-3.12-compatibility` separately installs production dependencies under Python 3.12, byte-compiles the sources, and imports the application entry point to catch syntax and import incompatibilities with the production runtime; it does not change the deployment interpreter. On `main` only (i.e. once a change is merged), `build` additionally packages `core/`, `adapter/`, `application/` (excluding `tests/` and `__pycache__`), `main.py`, and `requirements.txt` into a `dist/belief-be-<short-sha>.tar.gz` pipeline artifact, which the `deploy` job picks up and ships to the production VM (see [VM deployment](#vm-deployment)).
 
 The README's coverage badge is generated by GitLab from the `coverage-report` job's parsed result on `main`: `https://gitlab.cs.ut.ee/devops/teams/belief/BE/badges/main/coverage.svg?job=coverage-report&min_good=50&min_acceptable=50&min_medium=50`. GitLab's coverage badge normally uses four color bands (good/acceptable/medium/low); passing `min_good=min_acceptable=min_medium=50` collapses that to effectively two colors split at the 50% mark (GitLab auto-corrects the lower two to 49% and 48% since each threshold must sit below the previous one) — green at 50%+, red below it. The same image URL can also be registered as a GitLab **project badge** (Settings → General → Badges → Add badge, using that URL as the "Badge image URL" and `https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/commits/main` as the "Link") to additionally show it on the project's Overview page, not just in the README.
 
@@ -371,9 +407,10 @@ No deployment runs on feature branches or merge-request pipelines.
 
 ## VM deployment
 
-The backend deploys as plain systemd/Nginx/PostgreSQL services on a single
-VM (`belief-reddit-vm.cloud.ut.ee`, CentOS 10) — **no containers**. All
-provisioning lives under `../ansible/`:
+The backend owns native VM provisioning under `../ansible/`. Shared topology,
+proxy/cookie integration, persistence and release responsibilities are canonical
+in the [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md).
+The BE-specific roles and operator procedures follow:
 
 - `inventory.ini` — the one production host, SSH user `centos` (confirmed
   with passwordless sudo on the VM).
@@ -398,18 +435,15 @@ provisioning lives under `../ansible/`:
   makes no changes. Nginx config is always validated with `nginx -t`
   before any reload.
 
-Ports `5432` (PostgreSQL) and `8000` (the backend) are **not** opened in
-firewalld and both services bind to `127.0.0.1`/localhost only — Nginx is
-the sole public entry point, on ports 80/443.
-
-Image uploads are limited to 10 MiB by the posts API. Nginx allows 11 MiB for
-`/api/` requests to leave room for multipart form fields and boundaries; these
-limits are configured in the Ansible-managed HTTP and HTTPS vhosts.
+The playbook enforces the shared
+[network and upload limits](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#proxy-and-session-integration).
+Keep HTTP and HTTPS templates consistent when changing them.
 
 ### Frontend release contract
 
-FE publishes `dist/FE/browser/`, including `index.html`, and calls same-origin
-`/api`. Ansible provisions `/var/www/belief-releases/` as `centos:centos`,
+The shared [deployment ownership contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#deployment-ownership)
+defines FE/BE interoperability; the provisioning behavior owned here is:
+Ansible provisions `/var/www/belief-releases/` as `centos:centos`,
 mode `0755`, and `/var/www/belief` as the active release symlink. A pre-existing
 real document-root directory is moved intact to the reserved `preserved`
 release; a conflicting preserved release fails provisioning rather than
@@ -428,11 +462,10 @@ restores their SELinux web-content labels, and atomically replaces only
 `/var/www/belief`. Its sudoers entry is validated with `visudo`. FE must retain
 its directory/file modes (`0755`/`0644`) for Nginx read access.
 
-Set FE's `SSH_DEPLOY_USER=centos`. Keep `FE_DEPLOY_ENABLED` disabled until
-provisioning and the helper-based FE script are in place, and HTTPS is ready
-for FE's public smoke checks. Both projects use `SSH_PRIVATE_KEY_B64` for
-the encoded key and a protected **File** `SSH_KNOWN_HOSTS` variable containing
-verified VM host keys. Both pipelines enforce strict SSH host verification.
+Set FE's `SSH_DEPLOY_USER=centos` and complete provisioning/HTTPS before FE
+activation. FE trigger and variable rules belong to the
+[FE release runbook](https://gitlab.cs.ut.ee/devops/teams/belief/FE/-/blob/main/docs/dev.md#static-vm-deployment),
+not a duplicated enable-flag instruction here. BE SSH credentials are listed below.
 The BE inventory enables SSH pipelining to avoid remote temporary-module ACL
 chmod incompatibilities when Ansible becomes the unprivileged `belief` user.
 This avoids making temporary files world-readable and preserves privilege
@@ -478,6 +511,10 @@ e.g. the `psql` existence checks — don't support check mode meaningfully)
 before a real run if you want to validate changes first.
 
 ### First-time HTTPS setup
+
+Login and session cookies are suitable for public use only after HTTPS is active;
+the production cookie already has its `Secure` attribute; `ENABLE_TLS=true`
+enables browsers to send it by making the site HTTPS.
 
 1. Merge the MR, let the preceding stages succeed, then explicitly approve
    `deploy` with `ENABLE_TLS` unset or `false`. The HTTP smoke job can pass
@@ -528,13 +565,14 @@ before a real run if you want to validate changes first.
 
 ## Development workflow
 
-This repo follows a **trunk-based workflow** (see [../README.md](../README.md#branching--merge-strategy) for the policy, including branch naming, commit message, and merge request title conventions). Steps to follow day-to-day:
-
-1. Pull the latest changes from `main`.
-2. Create a single short-lived feature branch from `main`, named `feature-Belief-BE-...` or `fix-Belief-BE-...`.
-3. Make code changes locally, committing with messages starting `Belief: ...`.
-4. Run formatting, pre-commit checks, pytest with coverage, and mypy before committing.
-5. Push the branch and open a merge request titled `Belief (BE): ...` the same day, aiming to merge within one day of creating the branch.
+Follow the shared [BELIEF branching and merge policy](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md)
+for workflow requirements. The current BE branch examples are in the
+[README](../README.md#branching--merge-strategy); code and testing standards are
+in [conventions.md](conventions.md). The generic branch/commit/review sequence
+is maintained in the shared [day-to-day workflow](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md#day-to-day-workflow).
+Before BE review, run the affected tests, Ruff lint/format check, mypy and
+coverage; run pre-commit on the intended files. Documentation-only work needs
+content, link and whitespace review rather than a Python test run.
 
 ## Troubleshooting
 
@@ -602,8 +640,12 @@ on `5432`.
 
 If the browser console shows an error mentioning "CORS" or "Cross-Origin Request Blocked" when the frontend calls this backend, check:
 
-1. The frontend is actually running on `http://localhost:4200` — if it's running on a different port, that origin needs to be added to the `allow_origins` list in the `CORSMiddleware` configuration in `application/belief_application.py`.
-2. The backend was restarted after any change to `application/belief_application.py`'s CORS configuration (uvicorn's `--reload` should pick this up automatically, but confirm in the terminal log).
+1. Set `CORS_ORIGINS` to include the exact frontend browser origin; configuration
+   comes from `get_cors_origins()` in `application/config.py`, not a hardcoded
+   middleware list.
+2. Restart the backend after changing environment configuration, then verify
+   credentialed requests and hostname consistency using the shared
+   [CORS guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/full-stack-setup.md#ports-urls-and-cors).
 
 ## Optional code documentation server
 

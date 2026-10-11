@@ -51,3 +51,14 @@ def test_create_post_without_image_path_defaults_to_none():
         CreatePostUsecase.RequestDto(title="Title", content="Hello", author="Ralf")
     )
     assert post.image_path is None
+
+
+def test_explicit_anonymous_creation_hides_author_but_retains_owner():
+    post = _make_usecase().execute(
+        CreatePostUsecase.RequestDto(
+            title="Title", content="Hello", author="Ada", owner_id=1, is_anonymous=True
+        )
+    )
+    assert post.author == "anonymous"
+    assert post.owner_id == 1
+    assert post.is_anonymous

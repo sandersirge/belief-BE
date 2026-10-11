@@ -8,6 +8,7 @@ from application.config import (
     get_cors_origins,
     get_database_url,
     get_public_base_url,
+    get_session_cookie_secure,
     get_upload_dir,
 )
 
@@ -78,3 +79,15 @@ def test_get_upload_dir_uses_environment_override(monkeypatch) -> None:
     monkeypatch.setenv("UPLOAD_DIR", "/var/lib/belief/uploads")
 
     assert get_upload_dir() == "/var/lib/belief/uploads"
+
+
+def test_session_cookie_is_not_secure_by_default_for_local_http(monkeypatch) -> None:
+    monkeypatch.delenv("SESSION_COOKIE_SECURE", raising=False)
+
+    assert get_session_cookie_secure() is False
+
+
+def test_session_cookie_secure_can_be_enabled(monkeypatch) -> None:
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "TRUE")
+
+    assert get_session_cookie_secure() is True

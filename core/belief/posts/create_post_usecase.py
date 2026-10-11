@@ -19,6 +19,8 @@ class CreatePostUsecase:
         content: str
         author: str | None = None
         image_path: str | None = None
+        owner_id: int | None = None
+        is_anonymous: bool = False
 
     def __init__(self, adapter: CreatePostAdapter) -> None:
         """Initialize the usecase with the adapter it stores posts through.
@@ -39,9 +41,13 @@ class CreatePostUsecase:
             PostEntity: The newly created post.
         """
         resolved_author = (request.author or "").strip() or "anonymous"
+        if request.is_anonymous:
+            resolved_author = "anonymous"
         return self._adapter.create_post(
             title=request.title,
             content=request.content,
             author=resolved_author,
             image_path=request.image_path,
+            owner_id=request.owner_id,
+            is_anonymous=request.is_anonymous,
         )

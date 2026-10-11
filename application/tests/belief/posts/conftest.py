@@ -8,28 +8,39 @@ checks for `PostgresPostsRepository` live in
 `docs/dev.md` for how to run them locally).
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
 from adapter.db.belief.posts.create_post_adapter import CreatePostAdapter
 from adapter.db.belief.posts.downvote_post_adapter import DownvotePostAdapter
 from adapter.db.belief.posts.list_posts_adapter import ListPostsAdapter
+from adapter.db.belief.posts.update_post_privacy_adapter import UpdatePostPrivacyAdapter
 from adapter.db.belief.posts.upvote_post_adapter import UpvotePostAdapter
+from adapter.db.belief.posts.view_post_image_adapter import ViewPostImageAdapter
+from adapter.db.beliefdb.auth.repository.in_memory_auth_repository import (
+    InMemoryAuthRepository,
+)
 from adapter.db.beliefdb.posts.repository.in_memory_posts_repository import (
     InMemoryPostsRepository,
 )
 from application.belief_application import app
 from application.composition import (
+    get_auth_repository,
     get_create_post_usecase,
     get_downvote_post_usecase,
     get_list_posts_usecase,
+    get_posts_repository,
+    get_update_post_privacy_usecase,
     get_upvote_post_usecase,
+    get_view_post_image_usecase,
 )
 from core.belief.posts.create_post_usecase import CreatePostUsecase
 from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
 from core.belief.posts.list_posts_usecase import ListPostsUsecase
+from core.belief.posts.update_post_privacy_usecase import UpdatePostPrivacyUsecase
 from core.belief.posts.upvote_post_usecase import UpvotePostUsecase
+from core.belief.posts.view_post_image_usecase import ViewPostImageUsecase
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +52,10 @@ def _fake_posts_usecases() -> Iterator[None]:
     one test are never visible to another.
     """
     repository = InMemoryPostsRepository()
-    overrides = {
+    auth_repository = InMemoryAuthRepository()
+    overrides: dict[Callable[..., object], Callable[..., object]] = {
+        get_auth_repository: lambda: auth_repository,
+        get_posts_repository: lambda: repository,
         get_create_post_usecase: lambda: CreatePostUsecase(
             CreatePostAdapter(repository)
         ),
@@ -51,6 +65,12 @@ def _fake_posts_usecases() -> Iterator[None]:
         ),
         get_downvote_post_usecase: lambda: DownvotePostUsecase(
             DownvotePostAdapter(repository)
+        ),
+        get_update_post_privacy_usecase: lambda: UpdatePostPrivacyUsecase(
+            UpdatePostPrivacyAdapter(repository)
+        ),
+        get_view_post_image_usecase: lambda: ViewPostImageUsecase(
+            ViewPostImageAdapter(repository)
         ),
     }
     app.dependency_overrides.update(overrides)

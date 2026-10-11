@@ -15,3 +15,6 @@ class PostEntity:
     downvotes: int
     image_path: str | None = None
     user_vote: str | None = None
+    owner_id: int | None = None
+    is_private: bool = False
+    is_anonymous: bool = False

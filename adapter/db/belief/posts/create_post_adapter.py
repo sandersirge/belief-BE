@@ -21,7 +21,13 @@ class CreatePostAdapter:
         self._repository = repository
 
     def create_post(
-        self, title: str, content: str, author: str, image_path: str | None = None
+        self,
+        title: str,
+        content: str,
+        author: str,
+        image_path: str | None = None,
+        owner_id: int | None = None,
+        is_anonymous: bool = False,
     ) -> PostEntity:
         """Persist a new post and return it.
 
@@ -35,5 +41,10 @@ class CreatePostAdapter:
             PostEntity: The newly created post, including its assigned id.
         """
         return self._repository.create_post(
-            title=title, content=content, author=author, image_path=image_path
+            title=title,
+            content=content,
+            author=author,
+            image_path=image_path,
+            owner_id=owner_id,
+            is_anonymous=is_anonymous,
         )
