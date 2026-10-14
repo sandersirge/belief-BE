@@ -3,19 +3,16 @@
 import asyncio
 import json
 import threading
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from starlette.types import Message, Scope
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from adapter.db.beliefdb.auth.entity.account_entity import AccountEntity
-from adapter.db.beliefdb.auth.repository.in_memory_auth_repository import (
-    InMemoryAuthRepository,
-)
+from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
-from adapter.db.beliefdb.posts.repository.in_memory_posts_repository import (
-    InMemoryPostsRepository,
-)
+from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 from adapter.web.belief.posts import posts_websocket_controller
 from adapter.web.belief.posts.posts_realtime import PostEvents
 from application.composition import get_resolve_session_usecase
@@ -75,22 +72,21 @@ class _Socket(WebSocket):
         super().__init__(scope, receive, send)
 
 
-class _AuthRepository(InMemoryAuthRepository):
-    def __init__(self, valid: bool = True) -> None:
-        super().__init__()
-        self.valid = valid
-
-    def get_user_for_session(self, token_hash: str) -> AccountEntity | None:
-        return (
-            AccountEntity(id=2, username="viewer")
-            if token_hash and self.valid
-            else None
-        )
+def _auth_repository() -> MagicMock:
+    """An auth repository whose sessions resolve to viewer 2 until revoked."""
+    repository = create_autospec(AuthRepository, instance=True)
+    repository.get_user_for_session.return_value = AccountEntity(2, "viewer")
+    return repository
 
 
-class _PostsRepository(InMemoryPostsRepository):
+class _PostSnapshots:
+    """`get_for_viewer` side effect whose first read can be held open.
+
+    Lets a test interleave a privacy change with an in-flight snapshot read
+    to check that per-connection event ordering survives slow reads.
+    """
+
     def __init__(self, delay_first_read: bool = False) -> None:
-        super().__init__()
         self._lock = threading.Lock()
         self.is_private = False
         self._delay_first_read = delay_first_read
@@ -101,7 +97,7 @@ class _PostsRepository(InMemoryPostsRepository):
         with self._lock:
             self.is_private = True
 
-    def get_for_viewer(self, post_id: int, viewer_id: int | None) -> PostEntity | None:
+    def __call__(self, post_id: int, viewer_id: int | None) -> PostEntity | None:
         with self._lock:
             is_private = self.is_private
             delay_read = self._delay_first_read
@@ -128,6 +124,13 @@ class _PostsRepository(InMemoryPostsRepository):
         return entity
 
 
+def _posts_repository(snapshots: _PostSnapshots | None = None) -> MagicMock:
+    """A posts repository whose viewer reads come from `snapshots`."""
+    repository = create_autospec(PostsRepository, instance=True)
+    repository.get_for_viewer.side_effect = snapshots or _PostSnapshots()
+    return repository
+
+
 async def _wait_for_worker_cleanup(events: PostEvents) -> None:
     for _ in range(20):
         if not events._tasks and not events._connections:
@@ -141,15 +144,16 @@ def test_post_updates_remain_ordered_across_a_delayed_snapshot_and_privacy_remov
     async def run() -> None:
         events = PostEvents()
         websocket = _Socket()
-        repository = _PostsRepository(delay_first_read=True)
-        await events.connect(websocket, 2, None, _AuthRepository())
+        snapshots = _PostSnapshots(delay_first_read=True)
+        repository = _posts_repository(snapshots)
+        await events.connect(websocket, 2, None, _auth_repository())
 
         try:
             events.publish("post.updated", 7, repository)
-            assert await asyncio.to_thread(repository.read_started.wait, 1)
-            repository.make_private()
+            assert await asyncio.to_thread(snapshots.read_started.wait, 1)
+            snapshots.make_private()
             events.publish("post.updated", 7, repository)
-            repository.release_read.set()
+            snapshots.release_read.set()
 
             earlier_vote = await asyncio.wait_for(websocket.messages.get(), timeout=2)
             final_visibility = await asyncio.wait_for(
@@ -162,7 +166,7 @@ def test_post_updates_remain_ordered_across_a_delayed_snapshot_and_privacy_remov
             assert post["upvotes"] == 1
             assert final_visibility == {"type": "post.removed", "post_id": 7}
         finally:
-            repository.release_read.set()
+            snapshots.release_read.set()
             events.disconnect(websocket)
             await _wait_for_worker_cleanup(events)
 
@@ -173,11 +177,11 @@ def test_invalidated_websocket_session_closes_and_cleans_up_worker():
     async def run() -> None:
         events = PostEvents()
         websocket = _Socket()
-        auth_repository = _AuthRepository()
+        auth_repository = _auth_repository()
         await events.connect(websocket, 2, "session-hash", auth_repository)
-        auth_repository.valid = False
+        auth_repository.get_user_for_session.return_value = None
 
-        events.publish("post.updated", 7, _PostsRepository())
+        events.publish("post.updated", 7, _posts_repository())
         await asyncio.wait_for(websocket.closed.wait(), timeout=2)
         await _wait_for_worker_cleanup(events)
 
@@ -191,8 +195,8 @@ def test_disconnected_websocket_transport_is_logged_and_worker_is_removed(caplog
     async def run() -> None:
         events = PostEvents()
         websocket = _Socket(fail_on_send=True)
-        await events.connect(websocket, 2, None, _AuthRepository())
-        events.publish("post.updated", 7, _PostsRepository())
+        await events.connect(websocket, 2, None, _auth_repository())
+        events.publish("post.updated", 7, _posts_repository())
         await asyncio.wait_for(websocket.send_attempted.wait(), timeout=2)
         await _wait_for_worker_cleanup(events)
 
@@ -207,14 +211,13 @@ def test_disconnected_websocket_transport_is_logged_and_worker_is_removed(caplog
 def test_websocket_handshake_does_not_block_event_loop_during_session_lookup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class BlockingAuthRepository(InMemoryAuthRepository):
+    class BlockingSessionLookup:
         def __init__(self) -> None:
-            super().__init__()
             self.lookup_started = threading.Event()
             self.release_lookup = threading.Event()
             self.lookup_finished = threading.Event()
 
-        def get_user_for_session(self, token_hash: str) -> AccountEntity | None:
+        def __call__(self, token_hash: str) -> AccountEntity | None:
             self.lookup_started.set()
             try:
                 if not self.release_lookup.wait(timeout=3):
@@ -224,7 +227,9 @@ def test_websocket_handshake_does_not_block_event_loop_during_session_lookup(
                 self.lookup_finished.set()
 
     async def run() -> None:
-        auth_repository = BlockingAuthRepository()
+        lookup = BlockingSessionLookup()
+        auth_repository = _auth_repository()
+        auth_repository.get_user_for_session.side_effect = lookup
         connected: dict[str, object] = {}
 
         async def connect(
@@ -232,7 +237,7 @@ def test_websocket_handshake_does_not_block_event_loop_during_session_lookup(
             _websocket: WebSocket,
             user_id: int | None,
             session_hash: str | None,
-            repository: InMemoryAuthRepository,
+            repository: AuthRepository,
         ) -> None:
             await _websocket.accept()
             connected.update(
@@ -251,7 +256,7 @@ def test_websocket_handshake_does_not_block_event_loop_during_session_lookup(
             )
         )
         try:
-            assert await asyncio.to_thread(auth_repository.lookup_started.wait, 1)
+            assert await asyncio.to_thread(lookup.lookup_started.wait, 1)
             heartbeat = asyncio.Event()
 
             async def run_heartbeat() -> None:
@@ -260,9 +265,9 @@ def test_websocket_handshake_does_not_block_event_loop_during_session_lookup(
 
             await asyncio.wait_for(run_heartbeat(), timeout=1)
             assert heartbeat.is_set()
-            assert not auth_repository.lookup_finished.is_set()
+            assert not lookup.lookup_finished.is_set()
         finally:
-            auth_repository.release_lookup.set()
+            lookup.release_lookup.set()
             await asyncio.wait_for(handshake, timeout=2)
 
         assert connected["user_id"] == 2

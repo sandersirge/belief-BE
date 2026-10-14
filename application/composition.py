@@ -21,12 +21,7 @@ from adapter.db.belief.posts.update_post_privacy_adapter import UpdatePostPrivac
 from adapter.db.belief.posts.upvote_post_adapter import UpvotePostAdapter
 from adapter.db.belief.posts.view_post_image_adapter import ViewPostImageAdapter
 from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
-from adapter.db.beliefdb.auth.repository.postgres_auth_repository import (
-    PostgresAuthRepository,
-)
-from adapter.db.beliefdb.posts.repository.postgres_posts_repository import (
-    PostgresPostsRepository,
-)
+from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 from adapter.security.auth_security_adapter import AuthSecurityAdapter
 from core.belief.auth.change_password_usecase import ChangePasswordUsecase
 from core.belief.auth.login_usecase import LoginUsecase
@@ -42,22 +37,22 @@ from core.belief.posts.view_post_image_usecase import ViewPostImageUsecase
 
 
 @lru_cache
-def get_posts_repository() -> PostgresPostsRepository:
-    """Return the process-wide `PostgresPostsRepository` instance.
+def get_posts_repository() -> PostsRepository:
+    """Return the process-wide `PostsRepository` instance.
 
     Cached so every call (including each request's `Depends`) shares the same
     repository instance rather than constructing a new one per request.
 
     Returns:
-        PostgresPostsRepository: The shared repository instance.
+        PostsRepository: The shared repository instance.
     """
-    return PostgresPostsRepository()
+    return PostsRepository()
 
 
 @lru_cache
-def get_auth_repository() -> PostgresAuthRepository:
+def get_auth_repository() -> AuthRepository:
     """Return the process-wide PostgreSQL account/session repository."""
-    return PostgresAuthRepository()
+    return AuthRepository()
 
 
 def get_register_usecase(repository: AuthRepository) -> RegisterUsecase:
@@ -94,7 +89,7 @@ def get_create_post_usecase() -> CreatePostUsecase:
 
     Returns:
         CreatePostUsecase: A usecase backed by `CreatePostAdapter`, which in
-        turn delegates to `PostgresPostsRepository`.
+        turn delegates to `PostsRepository`.
     """
     return CreatePostUsecase(CreatePostAdapter(get_posts_repository()))
 
@@ -104,7 +99,7 @@ def get_list_posts_usecase() -> ListPostsUsecase:
 
     Returns:
         ListPostsUsecase: A usecase backed by `ListPostsAdapter`, which in
-        turn delegates to `PostgresPostsRepository`.
+        turn delegates to `PostsRepository`.
     """
     return ListPostsUsecase(ListPostsAdapter(get_posts_repository()))
 
@@ -114,7 +109,7 @@ def get_upvote_post_usecase() -> UpvotePostUsecase:
 
     Returns:
         UpvotePostUsecase: A usecase backed by `UpvotePostAdapter`, which in
-        turn delegates to `PostgresPostsRepository`.
+        turn delegates to `PostsRepository`.
     """
     return UpvotePostUsecase(UpvotePostAdapter(get_posts_repository()))
 
@@ -124,7 +119,7 @@ def get_downvote_post_usecase() -> DownvotePostUsecase:
 
     Returns:
         DownvotePostUsecase: A usecase backed by `DownvotePostAdapter`, which
-        in turn delegates to `PostgresPostsRepository`.
+        in turn delegates to `PostsRepository`.
     """
     return DownvotePostUsecase(DownvotePostAdapter(get_posts_repository()))
 

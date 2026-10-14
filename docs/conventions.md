@@ -13,6 +13,7 @@ for cross-repository workflow requirements.
 - [Transport and data boundaries](#transport-and-data-boundaries)
 - [Testing conventions](#testing-conventions)
 - [Async and realtime behavior](#async-and-realtime-behavior)
+- [Metrics and observability](#metrics-and-observability)
 - [Tooling and Python compatibility](#tooling-and-python-compatibility)
 - [Development and configuration hygiene](#development-and-configuration-hygiene)
 
@@ -27,11 +28,13 @@ and `application/` packages, with the `belief` feature namespace and
   database behavior. Put a structured usecase input in a nested `RequestDto`
   class in that usecase module; there is no separate request-DTO module.
 - `adapter/db/belief/<feature>/` contains one narrow, usecase-specific adapter
-  class per operation. Each wraps the relevant repository `Protocol` and
-  delegates only the storage operation(s) that usecase needs.
-- `adapter/db/beliefdb/<feature>/` contains typed entities, repository
-  `Protocol` ports, and concrete in-memory/PostgreSQL repositories. SQL and
-  storage implementations belong here, not in usecases or web controllers.
+  class per operation. Each wraps the feature's repository and delegates only
+  the storage operation(s) that usecase needs.
+- `adapter/db/beliefdb/<feature>/` contains typed entities and the feature's
+  single PostgreSQL repository (`PostsRepository`, `AuthRepository`). There is
+  no separate `Protocol` port or in-memory copy: tests mock the repository
+  class itself. SQL and storage implementations belong here, not in usecases
+  or web controllers.
 - `adapter/web/belief/<feature>/` contains inbound controllers and response
   DTOs. Controllers translate transport input into usecase requests and map
   usecase outcomes back to transport responses.
@@ -49,7 +52,9 @@ Follow the existing singular, descriptive module naming pattern, including
 describe the operation or role and match the class they contain, for example
 `CreatePostUsecase` in `create_post_usecase.py`,
 `CreatePostAdapter` in `create_post_adapter.py`, and
-`PostgresPostsRepository` in `postgres_posts_repository.py`.
+`PostsRepository` in `posts_repository.py`. Don't prefix modules or classes
+with a storage technology (`postgres_`, `in_memory_`) while there is only one
+implementation.
 
 ## Python code conventions
 
@@ -97,35 +102,42 @@ but must delegate access decisions.
 Keep the test pyramid centered on framework-free usecase unit tests:
 
 - `core/tests/belief/<feature>/` exercises usecases directly with their
-  usecase-specific adapters and in-memory repositories. Inject deterministic
-  security collaborators where appropriate.
+  usecase-specific adapters wrapped around repository mocks. Inject
+  deterministic security collaborators where appropriate.
 - `application/tests/belief/<feature>/` exercises HTTP and WebSocket routing,
-  response behavior, and dependency wiring through FastAPI's `TestClient`.
-  Override dependencies with `app.dependency_overrides` and in-memory
-  repositories so these tests need no running database.
-- `application/tests/beliefdb/<feature>/` tests repository implementations.
-  In-memory tests remain database-independent; PostgreSQL tests require a
-  dedicated local test database.
+  validation, cookies and dependency wiring through FastAPI's `TestClient`.
+  Its `conftest.py` overrides the repository and usecase providers with the
+  same repository mocks, and `sign_in` gives a client a session cookie the
+  mocked `AuthRepository` resolves.
+- `application/tests/beliefdb/<feature>/` tests the repositories' SQL against
+  a mocked psycopg connection (the `db` fixture): issued statements,
+  parameters, commits and row mapping.
 - `tests/smoke/` makes real HTTP requests to an already-running instance. The
   `smoke` marker is excluded from the default pytest run.
 
-The two PostgreSQL repository suites currently check that the selected
-database name ends in `_test` before destructive or fixture-writing work.
-PostgreSQL tests skip when no database is reachable. Still configure
-`DATABASE_URL` only for a dedicated test database such as `belief_test`; never
-point a test command at a development or production database. The posts suite
-truncates its own posts/votes tables, while the auth suite removes only its
-uniquely named test accounts and related sessions.
+No test needs a database. Shared fixtures live in the `testsupport` package
+and are registered by the root `conftest.py`:
+
+- `posts_repository` / `auth_repository` are `create_autospec(...)` mocks of
+  the real repository classes, so calling a method or argument the repository
+  doesn't have fails the test. Configure `return_value`/`side_effect` with the
+  rows the database would return and assert the calls made.
+- `make_post(**overrides)` builds a `PostEntity` with defaults.
+- `db` patches `get_connection()` in both repository modules with a mocked
+  connection; `db.statements()` and `db.params()` return what was executed.
+- `recorded_metrics` swaps the OpenTelemetry instruments for ones backed by an
+  in-memory reader; `value(name, **labels)` and `histogram(name, **labels)`
+  read back what the test recorded.
+
+Import fixture *types* (`MakePost`, `FakeDb`, `SignIn`, `RecordedMetrics`) from `testsupport`,
+never from a `conftest.py`. Mocks can't prove that the SQL itself behaves as
+intended (e.g. vote toggling against real rows); check that manually against
+the local dev database when changing queries.
 
 Coverage is measured with branch coverage over `core/`, `adapter/`,
-`application/`, and `main.py`, with a 90% minimum. The configured exclusions
-are `tests/smoke/*`,
-`adapter/db/beliefdb/posts/repository/postgres_posts_repository.py`,
-`adapter/db/beliefdb/auth/repository/postgres_auth_repository.py`, and
-`adapter/db/beliefdb/connection.py`. CI combines unit and integration coverage
-before enforcing the threshold; its coverage-report command additionally
-omits the posts PostgreSQL repository and shared connection module. Local
-coverage commands and CI behavior are documented in [dev.md](dev.md#run-code-coverage)
+`application/`, and `main.py`, with a 90% minimum. The only exclusion is
+`tests/smoke/*`. CI combines unit and integration coverage before enforcing
+the threshold. Local coverage commands and CI behavior are documented in [dev.md](dev.md#run-code-coverage)
 and [dev.md](dev.md#gitlab-cicd-build-test-deploy-and-smoke-stages).
 
 ## Async and realtime behavior
@@ -137,6 +149,23 @@ connection's session before delivering each event. Fetch the post for that
 viewer and shape it through `PostResponse`; private posts and viewer-specific
 fields must not disclose data to unauthorized connections or expose internal
 owner identifiers.
+
+## Metrics and observability
+
+- Define instruments once in `adapter/observability/belief_metrics.py` with the
+  OpenTelemetry API, and record them from web adapters through
+  `get_metrics()`. Core usecases do not record metrics.
+- Labels must come from a small, fixed set (`direction`, `result`,
+  `content_type`, route *templates*). Never label with usernames, user/post/
+  session ids, raw URLs, error messages or timestamps.
+- Record durations in seconds (`unit="s"`) and sizes in bytes (`unit="By"`),
+  and give every histogram explicit bucket boundaries in that unit.
+- Pick the type from the data: only-increasing totals are counters, values
+  that go up and down are UpDownCounters (gauges), distributions are
+  histograms. Don't add a second HTTP duration histogram: FastAPI already
+  exports `http.server.request.duration`.
+- Add every new instrument to the catalogue in
+  [design.md](design.md#metrics) and cover it with `recorded_metrics`.
 
 ## Tooling and Python compatibility
 
@@ -152,7 +181,7 @@ configured target. A separate Python 3.12 compatibility job installs runtime
 dependencies, byte-compiles the application, and imports the app entry point.
 Production uses Python 3.12 on the VM. The compatibility job checks that
 runtime; it does not upgrade or change the deployment interpreter. The
-development guide lists Python 3.11 or newer as a prerequisite.
+development guide lists Python 3.12 or newer (3.14 recommended) as a prerequisite.
 
 CI also includes GitLab's SAST and Secret Detection templates. SonarQube or
 SonarCloud is optional and not configured. There is no Dependency Scanning

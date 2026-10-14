@@ -9,6 +9,10 @@ ruff==0.17.0
 psycopg[binary]==3.3.6
 python-multipart==0.0.32
 argon2-cffi==25.1.0
+opentelemetry-api==1.45.1
+opentelemetry-sdk==1.45.1
+# Pre-release versioning only: the Python Prometheus exporter has no 1.x yet.
+opentelemetry-exporter-prometheus==0.66b1
 
 
 # --- Pulled in by fastapi ---
@@ -45,3 +49,7 @@ ast_serialize==0.12.1
 
 # --- Pulled in by psycopg ---
 tzdata==2026.5
+
+# --- Pulled in by opentelemetry ---
+opentelemetry-semantic-conventions==0.66b1
+prometheus_client==0.26.0

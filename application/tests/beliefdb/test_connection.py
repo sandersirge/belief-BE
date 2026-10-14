@@ -1,0 +1,27 @@
+"""Unit tests for the shared `get_connection()` helper."""
+
+from unittest.mock import MagicMock
+
+import pytest
+
+from adapter.db.beliefdb import connection as connection_module
+
+
+def test_get_connection_uses_the_configured_url_and_always_closes(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    opened = MagicMock(name="connection")
+    connect = MagicMock(return_value=opened)
+    monkeypatch.setattr(connection_module.psycopg, "connect", connect)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db:5432/app")
+
+    def run_failing_query() -> None:
+        with connection_module.get_connection() as connection:
+            assert connection is opened
+            raise RuntimeError("query failed")
+
+    with pytest.raises(RuntimeError, match="query failed"):
+        run_failing_query()
+
+    connect.assert_called_once_with("postgresql://user:pw@db:5432/app")
+    opened.close.assert_called_once()

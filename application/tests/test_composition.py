@@ -1,9 +1,9 @@
 """Unit tests for the composition root's usecase-wiring functions.
 
-These call the real `get_*_usecase()` factories (not usecases built with
-`InMemoryPostsRepository`), but only construct objects — they never touch a
-live database, since `PostgresPostsRepository()` doesn't connect until a
-query actually runs.
+These call the real `get_*_usecase()` factories (not usecases built around
+repository mocks), but only construct objects — they never touch a live
+database, since `PostsRepository()` doesn't connect until a query actually
+runs.
 """
 
 from application.composition import (

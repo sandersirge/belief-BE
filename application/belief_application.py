@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
+from adapter.observability.belief_metrics import get_metrics
 from adapter.web.belief.auth.auth_controller import router as auth_router
 from adapter.web.belief.health.health_controller import router as health_router
 from adapter.web.belief.posts.posts_controller import router as posts_router
@@ -21,18 +22,33 @@ from adapter.web.belief.posts.posts_websocket_controller import (
     router as posts_ws_router,
 )
 from application.composition import get_posts_repository
-from application.config import get_cors_origins, get_session_cookie_secure
+from application.config import (
+    get_cors_origins,
+    get_metrics_host,
+    get_metrics_port,
+    get_session_cookie_secure,
+)
+from application.telemetry import start_metrics_server
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Ensure account, session, post, and vote tables exist before serving requests.
+    """Prepare storage and metrics before serving requests.
 
-    A plain `CREATE TABLE IF NOT EXISTS`, not a migration tool — see
-    `docs/design.md` for why that's the right amount of tooling for now.
+    Ensures account, session, post, and vote tables exist with a plain
+    `CREATE TABLE IF NOT EXISTS`, not a migration tool — see `docs/design.md`
+    for why that's the right amount of tooling for now. Then serves
+    Prometheus metrics on their own loopback-only port until shutdown.
     """
     get_posts_repository().ensure_schema()  # pragma: no cover
-    yield  # pragma: no cover
+    metrics_server = start_metrics_server(  # pragma: no cover
+        get_metrics_host(), get_metrics_port()
+    )
+    get_metrics().initialize_series()  # pragma: no cover
+    try:  # pragma: no cover
+        yield
+    finally:  # pragma: no cover
+        metrics_server.shutdown()
 
 
 app = FastAPI(
@@ -40,6 +56,15 @@ app = FastAPI(
     version="0.1.0",
     description="BELIEF backend with accounts, posts, and live feed updates.",
     lifespan=lifespan,
+    # FastAPI's built-in OpenTelemetry support records the standard HTTP
+    # duration histogram and active-requests gauge through the global meter
+    # provider installed in `lifespan`. Tracing and log export are not set up.
+    telemetry={
+        "metrics": True,
+        "tracing": False,
+        "logs": False,
+        "operation_spans": False,
+    },
 )
 
 app.add_middleware(

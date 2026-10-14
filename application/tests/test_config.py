@@ -3,10 +3,14 @@
 from application.config import (
     DEFAULT_CORS_ORIGINS,
     DEFAULT_LOCAL_DATABASE_URL,
+    DEFAULT_METRICS_HOST,
+    DEFAULT_METRICS_PORT,
     DEFAULT_PUBLIC_BASE_URL,
     DEFAULT_UPLOAD_DIR,
     get_cors_origins,
     get_database_url,
+    get_metrics_host,
+    get_metrics_port,
     get_public_base_url,
     get_session_cookie_secure,
     get_upload_dir,
@@ -91,3 +95,21 @@ def test_session_cookie_secure_can_be_enabled(monkeypatch) -> None:
     monkeypatch.setenv("SESSION_COOKIE_SECURE", "TRUE")
 
     assert get_session_cookie_secure() is True
+
+
+def test_metrics_endpoint_defaults_to_loopback_port_9464(monkeypatch) -> None:
+    """The metrics port is separate from the app and unreachable off-host."""
+    monkeypatch.delenv("METRICS_HOST", raising=False)
+    monkeypatch.delenv("METRICS_PORT", raising=False)
+
+    assert get_metrics_host() == DEFAULT_METRICS_HOST == "127.0.0.1"
+    assert get_metrics_port() == DEFAULT_METRICS_PORT == 9464
+
+
+def test_metrics_endpoint_uses_environment_overrides(monkeypatch) -> None:
+    """METRICS_HOST/METRICS_PORT, when set, take precedence."""
+    monkeypatch.setenv("METRICS_HOST", "10.0.0.5")
+    monkeypatch.setenv("METRICS_PORT", "9999")
+
+    assert get_metrics_host() == "10.0.0.5"
+    assert get_metrics_port() == 9999

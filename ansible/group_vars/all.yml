@@ -29,6 +29,12 @@ env_file_path: "{{ env_file_dir }}/backend.env"
 backend_bind_host: 127.0.0.1
 backend_bind_port: 8000
 
+# Prometheus /metrics (OpenTelemetry exporter) on its own port, loopback
+# only. It is for the local monitoring agent: Nginx never proxies it and no
+# firewall/security-group rule may open it.
+metrics_bind_host: 127.0.0.1
+metrics_bind_port: 9464
+
 # Angular build output, served directly by Nginx. Deployed by belief-FE's
 # own pipeline; Ansible preserves the active release on subsequent runs.
 frontend_dir: /var/www/belief

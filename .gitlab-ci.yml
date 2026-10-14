@@ -72,7 +72,7 @@ unit-tests:
   image: python:3.14
   script:
     - pip install -r requirements-dev.txt
-    - COVERAGE_FILE=.coverage.unit python -m coverage run -m pytest core/tests application/tests/beliefdb/posts/test_in_memory_posts_repository.py application/tests/test_config.py application/tests/test_composition.py
+    - COVERAGE_FILE=.coverage.unit python -m coverage run -m pytest core/tests application/tests/beliefdb application/tests/test_config.py application/tests/test_composition.py
   artifacts:
     when: always
     paths:
@@ -83,9 +83,7 @@ integration-tests:
   image: python:3.14
   script:
     - pip install -r requirements-dev.txt
-    # Real-database tests are intentionally excluded until CI runs against a
-    # dockerized database (see docs/dev.md#gitlab-cicd-build-test-deploy-and-smoke-stages).
-    - COVERAGE_FILE=.coverage.integration python -m coverage run -m pytest application/tests/belief --ignore=application/tests/beliefdb/posts/test_postgres_posts_repository.py
+    - COVERAGE_FILE=.coverage.integration python -m coverage run -m pytest application/tests/belief
   artifacts:
     when: always
     paths:
@@ -100,10 +98,7 @@ coverage-report:
   script:
     - pip install -r requirements-dev.txt
     - python -m coverage combine .coverage.unit .coverage.integration
-    # Postgres-only code isn't exercised until CI runs against a dockerized
-    # database, so it's excluded from the CI gate (still fully covered when
-    # run locally with a real database, per docs/dev.md).
-    - python -m coverage report --show-missing --omit="adapter/db/beliefdb/posts/repository/postgres_posts_repository.py,adapter/db/beliefdb/connection.py"
+    - python -m coverage report --show-missing
     - python -m coverage xml
   coverage: '/TOTAL\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+(?:\.\d+)?%)/'
   artifacts:

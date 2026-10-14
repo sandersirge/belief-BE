@@ -5,7 +5,7 @@
 - [Prerequisites](#prerequisites)
 - [Clone and set up](#clone-and-set-up)
 - [Set up the local database (PostgreSQL)](#set-up-the-local-database-postgresql)
-  - [1. Install PostgreSQL](#1-install-postgresql)
+  - [1. Install PostgreSQL and start its service](#1-install-postgresql-and-start-its-service)
   - [2. Create the local role and database (one-time)](#2-create-the-local-role-and-database-one-time)
   - [3. Configure the connection string](#3-configure-the-connection-string)
   - [4. Verify the connection](#4-verify-the-connection)
@@ -15,6 +15,7 @@
   - [Running alongside the frontend](#running-alongside-the-frontend)
 - [Tooling status](#tooling-status)
 - [Run tests](#run-tests)
+- [View metrics](#view-metrics)
 - [Run smoke tests](#run-smoke-tests)
 - [Run code coverage](#run-code-coverage)
 - [Run linting](#run-linting)
@@ -34,6 +35,8 @@
   - [Uvicorn starts but the page does not load](#uvicorn-starts-but-the-page-does-not-load)
   - [PowerShell activation script blocked](#powershell-activation-script-blocked)
   - [`psql` not recognized after installing PostgreSQL (Windows)](#psql-not-recognized-after-installing-postgresql-windows)
+  - [Connection refused on port 5432](#connection-refused-on-port-5432)
+  - [Metrics port 9464 already in use](#metrics-port-9464-already-in-use)
   - [Frontend requests are blocked by the browser (CORS error)](#frontend-requests-are-blocked-by-the-browser-cors-error)
 - [Optional code documentation server](#optional-code-documentation-server)
 
@@ -43,29 +46,52 @@ deployment instructions.
 
 ## Prerequisites
 
-- Python 3.11 or newer
-- Git
-- A terminal such as PowerShell, cmd, or bash
+The bare minimum for a fresh machine; each item is installed once:
+
+| Tool       | Version                                                                  | Windows                                                                                                                       | macOS / Linux                                                            |
+|------------|--------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
+| Python     | 3.14 recommended (matches CI); 3.12 is the oldest supported (production) | `winget install Python.Python.3.14`, or the [python.org](https://www.python.org/downloads/) installer with **Add python.exe to PATH** ticked | `brew install python@3.14` / your distribution's Python 3.14 + `venv` packages |
+| PostgreSQL | 18 (another supported major also works locally)                          | see [step 1 below](#1-install-postgresql-and-start-its-service)                                                               | same section                                                             |
+| Git        | any recent                                                               | `winget install Git.Git`                                                                                                      | `brew install git` / `sudo apt install git`                              |
+
+You also need a terminal such as PowerShell, cmd, or bash. Open a **new**
+terminal after installing so the updated `PATH` is picked up, then confirm:
+
+```powershell
+python --version
+git --version
+```
+
+On Windows, if `python` opens the Microsoft Store or prints nothing, use the
+`py` launcher instead (`py -3.14 -m venv .venv` below), or turn off the
+`python.exe` App execution alias in Windows Settings.
 
 ## Clone and set up
 
+Create the project's own virtual environment (`.venv`) so dependencies never
+go into the global Python installation:
+
 ```powershell
-$ cd C:\path\to\workspace
-
-$ git clone <repo-url>
-
-$ cd BE
+cd C:\path\to\workspace
+git clone https://gitlab.cs.ut.ee/devops/teams/belief/BE.git
+cd BE
 
 python -m venv .venv
-
-$ .\.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 
 python -m pip install --upgrade pip
 python -m pip install -r requirements-dev.txt
 python -m pre_commit install
 ```
 
-Run these PowerShell commands from the repository root with the virtual environment active. `../requirements-dev.txt` includes `../requirements.txt` plus coverage and hook tooling. Hook installation is required once per clone; installing the package alone does not enable Git hooks.
+On macOS/Linux, activate with `source .venv/bin/activate` instead. Activation
+only lasts for the current terminal: re-run it in every new terminal before
+running the app, tests or Git commits (the prompt shows `(.venv)` while it is
+active). In PyCharm, select the same interpreter under **Settings → Project →
+Python Interpreter → Add Interpreter → Select existing →
+`.venv\Scripts\python.exe`**.
+
+Run these commands from the repository root. `../requirements-dev.txt` includes `../requirements.txt` plus coverage and hook tooling. Hook installation is required once per clone; installing the package alone does not enable Git hooks.
 
 If your shell blocks activation, call the virtual environment's Python directly instead of installing into a different environment:
 
@@ -87,20 +113,34 @@ Docker/container setup) — this matches production, which also runs
 PostgreSQL as a native systemd service on the target VM rather than in a
 container (see [VM deployment](#vm-deployment)).
 
-### 1. Install PostgreSQL
+### 1. Install PostgreSQL and start its service
+
+PostgreSQL runs as a background service that starts with the machine, so the
+backend can connect without you starting the database by hand.
 
 - **Windows:** `winget install PostgreSQL.PostgreSQL.18` (or the official installer
   from [postgresql.org/download](https://www.postgresql.org/download/)). The
   unversioned `PostgreSQL.PostgreSQL` winget id does not exist — you must pick a
-  major version, e.g. `.18` or `.17`.
+  major version, e.g. `.18` or `.17`. Both installers register a Windows
+  service named `postgresql-x64-<major>` (e.g. `postgresql-x64-18`) set to
+  start automatically.
 - **macOS:** `brew install postgresql@18 && brew services start postgresql@18`
-- **Linux (Debian/Ubuntu):** `sudo apt install postgresql`
+- **Linux (Debian/Ubuntu):** `sudo apt install postgresql`, then
+  `sudo systemctl enable --now postgresql`
 
-Confirm the server is running and `psql` is on your PATH:
+Open a new terminal, then confirm `psql` is on your PATH and the service is
+running:
 
 ```powershell
 psql --version
+Get-Service -Name "postgresql*"
 ```
+
+The service should be `Running`. If it is `Stopped`, start it from an elevated
+PowerShell with `Start-Service postgresql-x64-18` (or from **Services**,
+`services.msc`). On macOS check `brew services list`; on Linux
+`systemctl status postgresql`. If `psql` is not found, see
+[`psql` not recognized](#psql-not-recognized-after-installing-postgresql-windows).
 
 ### 2. Create the local role and database (one-time)
 
@@ -119,40 +159,42 @@ psql -U postgres -h localhost
 > `ALTER ROLE postgres WITH PASSWORD '<new password>';` — this instance is
 > reachable on `localhost:5432` for any local process.
 
-Then run the following once, to create the app's dedicated role and database:
+Then run the following once, to create the app's dedicated `belief` role
+(password `belief`) and the `belief` database it owns:
 
 ```sql
-CREATE ROLE belief WITH LOGIN PASSWORD 'belief' CREATEDB;
+CREATE ROLE belief WITH LOGIN PASSWORD 'belief';
 CREATE DATABASE belief OWNER belief;
 ```
 
-Also create a **separate** database for the real-database integration test
-tier (see step 5): those tests `TRUNCATE` the `posts`/`votes` tables before
-every test, so they must never point at your everyday dev database or you'll
-lose your local data.
+Leave `psql` with `\q`. Alternatively, run the same two statements without an
+interactive session:
 
-```sql
-CREATE DATABASE belief_test OWNER belief;
+```powershell
+psql -U postgres -h localhost -c "CREATE ROLE belief WITH LOGIN PASSWORD 'belief';"
+psql -U postgres -h localhost -c "CREATE DATABASE belief OWNER belief;"
 ```
+
+These credentials are for local development only; production uses its own
+secret `DATABASE_URL` (see [Required GitLab CI/CD variables](#required-gitlab-cicd-variables)).
+No separate test database is needed: the test suite never connects to
+PostgreSQL (see [Run tests](#run-tests)).
 
 ### 3. Configure the connection string
 
-Copy the example env file and adjust it if your local setup differs from the
-defaults above:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-`.env.example` documents the single setting the app reads:
+Nothing to configure if you used the role, password and database above:
+when `DATABASE_URL` isn't set, `application/config.py` falls back to
 
 ```text
 DATABASE_URL=postgresql://belief:belief@localhost:5432/belief
 ```
 
-If `DATABASE_URL` isn't set at all, `application/config.py` falls back to this same
-default, so a fresh clone using the exact commands above works without
-creating `.env`.
+`.env.example` lists the settings the app reads (`DATABASE_URL`,
+`SESSION_COOKIE_SECURE`, `METRICS_HOST`, `METRICS_PORT`). The app reads them from process environment
+variables only; it does not load a `.env` file itself. To override one, set it
+in the terminal before starting the app (`$env:DATABASE_URL = "..."`), or copy
+`.env.example` to `.env` and point your IDE run configuration at it (PyCharm:
+**Run → Edit Configurations → Paths to ".env" files**).
 
 ### 4. Verify the connection
 
@@ -161,10 +203,10 @@ psql "postgresql://belief:belief@localhost:5432/belief" -c "SELECT 1;"
 ```
 
 You should see a single row back. This step only proves connectivity is wired
-up (`adapter/db/beliefdb/connection.py` provides a `get_connection()` helper used
-by the posts persistence code); the `posts` table itself is created
-automatically the first time the app starts (see "Run the application"
-below), not by this step.
+up (`adapter/db/beliefdb/connection.py` provides the `get_connection()` helper
+the repositories use); the `users`, `user_sessions`, `posts` and `votes`
+tables are created automatically the first time the app starts (see "Run the
+application" below), not by this step.
 
 ### 5. Confirm the app-side wiring
 
@@ -186,20 +228,6 @@ with get_connection() as conn:
 ```
 
 Expected output: `(1,)`.
-
-Optionally, run the real-database integration tests for the posts
-repository (these automatically skip themselves if no database is
-reachable, so it's safe to run this even without a local Postgres set up).
-**They must run against `belief_test`, not `belief`** — the fixture that
-resets state between tests refuses to run (and skips instead) against any
-database whose name doesn't end in `_test`, precisely to stop this suite
-from silently wiping your dev data if `DATABASE_URL` happens to still point
-at `belief`:
-
-```powershell
-$env:DATABASE_URL = "******localhost:5432/belief_test"
-python -m pytest application/tests/beliefdb/posts/test_postgres_posts_repository.py -v
-```
 
 ### 6. (Optional) Connect with the JetBrains Database plugin
 
@@ -275,6 +303,7 @@ The following tooling is currently present and usable in local development:
 | pre-commit       | Pinned in `../requirements-dev.txt`; hooks in `../.pre-commit-config.yaml`    | `python -m pre_commit run --all-files`                                                                  |
 | mypy             | Installed in `../requirements.txt`                                            | `python -m mypy core adapter application main.py`                                                       |
 | python-multipart | Installed in `../requirements.txt`                                            | No direct CLI usage — enables FastAPI's `Form`/`File` parsing for `POST /posts`'s optional image upload |
+| OpenTelemetry    | API/SDK and Prometheus exporter in `../requirements.txt`                       | Running app serves `http://127.0.0.1:9464/metrics` — see [View metrics](#view-metrics)                 |
 | GitLab CI/CD     | Configured in `../.gitlab-ci.yml`                                             | CI runs lint/format, type-check, and unit/integration test jobs with combined coverage enforcement      |
 
 ## Run tests
@@ -292,16 +321,15 @@ core and transport suites (no database required):
 .\.venv\Scripts\python.exe -m pytest core\tests\belief\auth core\tests\belief\posts application\tests\belief\auth application\tests\belief\posts
 ```
 
-Auth unit tests inject a deterministic `AuthSecurity` collaborator; HTTP tests
-use the production Argon2id helpers through `AuthSecurityAdapter`. Override
-`get_auth_repository` to replace auth storage for HTTP and WebSocket handlers.
-Posts integration fixtures override the post usecase providers, including
-privacy/image visibility, and use one shared in-memory repository per test.
-The auth PostgreSQL tests (`application\tests\beliefdb\auth\test_postgres_auth_repository.py`)
-skip before schema creation unless the configured, reachable database name ends
-in `_test`; they remove only their own uniquely named accounts/session rows.
-They verify typed `class_row` mapping, expiry, and atomic password replacement
-with revocation. Use the isolated database setup above, never a production URL.
+No test needs PostgreSQL. Usecase and HTTP/WebSocket tests replace the
+repositories with `create_autospec` mocks from the shared fixtures in
+`testsupport/` (registered by the root `conftest.py`); the repository tests in
+`application\tests\beliefdb` check the issued SQL against a mocked psycopg
+connection. Auth unit tests inject a deterministic `AuthSecurity`
+collaborator; HTTP tests use the production Argon2id helpers through
+`AuthSecurityAdapter`. When you change a query, also check its behavior
+manually against your local `belief` database, since mocks can't execute SQL.
+Fixture details are in [conventions.md](conventions.md#testing-conventions).
 
 After focused tests, run the full suite, Ruff checks/format check, mypy and
 byte compilation using the configured interpreter. For the controller/usecase
@@ -310,17 +338,44 @@ rules, see
 [conventions.md](conventions.md#transport-and-data-boundaries) and
 [conventions.md](conventions.md#async-and-realtime-behavior).
 
-Run only unit tests (fast, framework-free usecase logic and db-adapter/config/composition unit tests):
+Run only unit tests (usecases, repository SQL against a mocked connection, config and composition):
 
 ```powershell
-python -m pytest core/tests application/tests/beliefdb/posts/test_in_memory_posts_repository.py application/tests/test_config.py application/tests/test_composition.py
+python -m pytest core/tests application/tests/beliefdb application/tests/test_config.py application/tests/test_composition.py
 ```
 
-Run only integration tests (FastAPI endpoints via `TestClient` and the real-database posts/auth repository tiers — point `DATABASE_URL` at `belief_test` first, see step 5 above, or these will just skip themselves):
+Run only integration tests (FastAPI HTTP and WebSocket endpoints via `TestClient`, with mocked repositories):
 
 ```powershell
-python -m pytest application/tests/belief application/tests/beliefdb/posts/test_postgres_posts_repository.py application/tests/beliefdb/auth/test_postgres_auth_repository.py
+python -m pytest application/tests/belief
 ```
+
+## View metrics
+
+Starting the app (see [Run the application](#run-the-application)) also starts
+the OpenTelemetry Prometheus exporter on a separate, loopback-only port:
+
+```powershell
+curl.exe -s http://127.0.0.1:9464/metrics
+```
+
+Each metric has `# HELP` and `# TYPE` lines. Use the app (load the feed, log in,
+vote, open the page in a second browser), run the command again and check that
+the values change, e.g. only our own metrics:
+
+```powershell
+curl.exe -s http://127.0.0.1:9464/metrics | Select-String "^belief_|^http_server_request_duration_seconds_count"
+```
+
+On the VM run `curl -s localhost:9464/metrics`; from your own computer the port
+must not answer. The metric catalogue, label values and the reasoning behind
+each type are in [design.md](design.md#metrics). Override the address with
+`METRICS_HOST`/`METRICS_PORT` only for local experiments; keep the host on
+loopback everywhere else.
+
+Tests never open the port: `testsupport/metrics.py` provides a
+`recorded_metrics` fixture that records into an in-memory reader, e.g.
+`recorded_metrics.value("belief.votes", direction="up")`.
 
 ## Run smoke tests
 
@@ -390,7 +445,7 @@ If the formatter changes files, review and stage those changes, then retry the c
 
 ## GitLab CI/CD (build, test, deploy, and smoke stages)
 
-`../.gitlab-ci.yml` runs a `build` job in the `build` stage, a separate Python 3.12 compatibility check, Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, and `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates). `integration-tests` doesn't run a real database yet, so it explicitly excludes `test_postgres_posts_repository.py`, and `coverage-report` omits the Postgres-only source files (`postgres_posts_repository.py`, `connection.py`) from the CI gate to match — both are still exercised, and enforced at 90%+, when run locally against a real database per the steps above. This is a placeholder until CI runs against a dockerized database, at which point the exclusion/omit should be removed and a real `postgres` service added instead. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+`../.gitlab-ci.yml` runs a `build` job in the `build` stage, a separate Python 3.12 compatibility check, Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, and `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates). No job needs a database: the repositories and `connection.py` are covered by mocked-connection tests, so CI runs the same suite as local development and nothing is omitted from the coverage gate. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
 
 The `build` job installs dependencies and byte-compiles the application (`python -m compileall -q core adapter application main.py`) on every push, to catch syntax errors early. `python-3.12-compatibility` separately installs production dependencies under Python 3.12, byte-compiles the sources, and imports the application entry point to catch syntax and import incompatibilities with the production runtime; it does not change the deployment interpreter. On `main` only (i.e. once a change is merged), `build` additionally packages `core/`, `adapter/`, `application/` (excluding `tests/` and `__pycache__`), `main.py`, and `requirements.txt` into a `dist/belief-be-<short-sha>.tar.gz` pipeline artifact, which the `deploy` job picks up and ships to the production VM (see [VM deployment](#vm-deployment)).
 
@@ -635,6 +690,23 @@ Then open a new (non-elevated) terminal and try `psql --version` again. If
 you have multiple PostgreSQL versions installed, keep only one Windows
 service running (`Get-Service -Name "*postgres*"`) to avoid a port conflict
 on `5432`.
+
+### Connection refused on port 5432
+
+`connection refused` / `Is the server running on that host and accepting
+TCP/IP connections?` from the app or `psql` means the PostgreSQL service is
+not running. Check it with `Get-Service -Name "postgresql*"` and start it from
+an elevated PowerShell with `Start-Service postgresql-x64-18` (adjust the
+version). `password authentication failed for user "belief"` instead means
+the role from [step 2](#2-create-the-local-role-and-database-one-time) is
+missing or has a different password.
+
+### Metrics port 9464 already in use
+
+`OSError: [Errno 98]` / `[WinError 10048]` at startup means another process,
+usually a second backend instance, already serves metrics on 9464. Stop it, or
+give this instance another loopback port for the session:
+`$env:METRICS_PORT = "9465"`.
 
 ### Frontend requests are blocked by the browser (CORS error)
 

@@ -25,6 +25,8 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
   - Auth and post privacy/image authorization use dedicated core usecases,
     narrow storage adapters, and typed database entities. Auth credentials remain
     internal; controllers handle validation and HTTP/cookie transport only.
+- **Database:** PostgreSQL (users, sessions, posts, votes) — schema and rationale in [design.md](docs/design.md#database).
+- **Metrics:** OpenTelemetry SDK with the Prometheus exporter, served at `http://127.0.0.1:9464/metrics` (loopback only, separate from the app port) — catalogue in [design.md](docs/design.md#metrics).
 - **Repo structure:** Multi-repo — this repository contains the backend only.
   - Frontend: `belief-FE`
   - Shared/cross-repo docs: `belief-docs`
@@ -36,16 +38,31 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 
 ### Getting Started
 
+Prerequisites: Python 3.14 (3.12 minimum), Git, and a running PostgreSQL
+service — see [dev.md](docs/dev.md#prerequisites) for installing each from
+scratch.
+
 ```powershell
+# Create and activate the project virtual environment (once per clone)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
 # Install application and development dependencies
 python -m pip install -r requirements-dev.txt
 
 # Enable local Git hooks (once per clone)
 python -m pre_commit install
 
+# Create the local database role and database (once per machine)
+psql -U postgres -h localhost -c "CREATE ROLE belief WITH LOGIN PASSWORD 'belief';"
+psql -U postgres -h localhost -c "CREATE DATABASE belief OWNER belief;"
+
 # Run the app locally
 python -m uvicorn main:app --reload
 ```
+
+The full walkthrough, including installing PostgreSQL as a service and
+troubleshooting, is in [dev.md](docs/dev.md#clone-and-set-up).
 
 The app will be running at `http://127.0.0.1:8000`. Check it's working by visiting:
 
