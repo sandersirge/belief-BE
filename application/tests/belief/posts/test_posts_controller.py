@@ -97,7 +97,7 @@ def test_private_posts_are_visible_only_to_their_owner_and_owner_can_change_priv
         other_client.patch(
             f"/posts/{owner_post['id']}/privacy", json={"is_private": False}
         ).status_code
-        == 403
+        == 404
     )
     assert other_client.post(f"/posts/{owner_post['id']}/upvote").status_code == 404
     assert client.get("/posts").json()[0]["author"] == "anonymous"
@@ -110,6 +110,27 @@ def test_private_posts_are_visible_only_to_their_owner_and_owner_can_change_priv
     assert any(
         post["id"] == owner_post["id"] for post in other_client.get("/posts").json()
     )
+
+
+def test_non_owner_cannot_change_privacy_of_a_public_post():
+    created = client.post("/posts", data={"title": "Title", "content": "Public"}).json()
+
+    other_client = TestClient(app)
+    registration = other_client.post(
+        "/auth/register",
+        json={"username": "other_user", "password": "OtherPass1!"},
+    )
+    assert registration.status_code == 201
+
+    response = other_client.patch(
+        f"/posts/{created['id']}/privacy", json={"is_private": True}
+    )
+    assert response.status_code == 403
+
+    stored = next(
+        post for post in client.get("/posts").json() if post["id"] == created["id"]
+    )
+    assert stored["is_private"] is False
 
 
 def test_vote_toggle_and_direction_switch_are_account_based():
