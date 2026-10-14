@@ -15,7 +15,7 @@ class ListPostsAdapter:
         """Initialize the adapter with the repository it delegates to.
 
         Args:
-            repository: Storage implementation satisfying `PostsRepository`.
+            repository: The shared `PostsRepository` it delegates to.
         """
         self._repository = repository
 

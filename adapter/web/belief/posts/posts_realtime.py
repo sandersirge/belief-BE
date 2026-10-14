@@ -11,6 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
+from adapter.observability.belief_metrics import get_metrics
 from adapter.web.belief.posts.post_response import PostResponse
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ class PostEvents:
         with self._lock:
             self._connections[websocket] = connection
             self._tasks.add(task)
+        get_metrics().websocket_opened()
         task.add_done_callback(partial(self._task_done, websocket, connection))
 
     def disconnect(self, websocket: WebSocket) -> None:
@@ -81,6 +83,7 @@ class PostEvents:
             ):
                 return
             del self._connections[websocket]
+        get_metrics().websocket_closed()
 
         task = connection.task
         if cancel_task and task is not None and not task.done():

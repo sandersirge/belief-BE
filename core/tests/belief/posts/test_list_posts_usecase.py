@@ -1,17 +1,18 @@
+from unittest.mock import MagicMock
+
 from adapter.db.belief.posts.list_posts_adapter import ListPostsAdapter
-from adapter.db.beliefdb.posts.repository.in_memory_posts_repository import (
-    InMemoryPostsRepository,
-)
 from core.belief.posts.list_posts_usecase import ListPostsUsecase
+from testsupport.repositories import MakePost
 
 
-def test_list_posts_returns_newest_first():
-    repository = InMemoryPostsRepository()
-    repository.create_post(title="First title", content="First", author="anonymous")
-    repository.create_post(title="Second title", content="Second", author="anonymous")
-    usecase = ListPostsUsecase(ListPostsAdapter(repository))
+def test_list_posts_returns_the_repository_order_for_the_voter(
+    posts_repository: MagicMock, make_post: MakePost
+):
+    posts = [make_post(id=2, content="Second"), make_post(id=1, content="First")]
+    posts_repository.list_posts.return_value = posts
+    usecase = ListPostsUsecase(ListPostsAdapter(posts_repository))
 
-    posts = usecase.execute(ListPostsUsecase.RequestDto(voter_id="voter-1"))
+    result = usecase.execute(ListPostsUsecase.RequestDto(voter_id="7"))
 
-    assert posts[0].content == "Second"
-    assert posts[1].content == "First"
+    assert result == posts
+    posts_repository.list_posts.assert_called_once_with("7")

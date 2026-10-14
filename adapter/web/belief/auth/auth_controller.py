@@ -5,6 +5,7 @@ import re
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from adapter.observability.belief_metrics import get_metrics
 from adapter.web.belief.auth.account_response import AccountResponse
 from adapter.web.belief.auth.auth_dependencies import (
     SESSION_COOKIE,
@@ -115,9 +116,11 @@ def login(
             )
         )
     except InvalidCredentialsError as error:
+        get_metrics().record_login("failure")
         raise HTTPException(
             status_code=401, detail="Invalid username or password"
         ) from error
+    get_metrics().record_login("success")
     _set_session_cookie(response, result.token)
     return AccountResponse.from_entity(result.account)
 

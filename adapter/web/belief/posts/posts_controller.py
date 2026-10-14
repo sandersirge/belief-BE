@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
+from adapter.observability.belief_metrics import get_metrics
 from adapter.web.belief.auth.auth_dependencies import CurrentUserDep, OptionalUserDep
 from adapter.web.belief.posts.post_response import PostResponse
 from application.composition import (
@@ -77,6 +78,7 @@ def _save_image(image: UploadFile) -> str:
     extension = Path(image.filename or "").suffix or ".bin"
     filename = f"{uuid.uuid4().hex}{extension}"
     (upload_dir / filename).write_bytes(image.file.read())
+    get_metrics().record_image_upload(image_size, image.content_type)
     return f"posts/{filename}"
 
 
@@ -180,6 +182,7 @@ def upvote_post(
     )
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
+    get_metrics().record_vote("up")
     _publish_post_event("post.updated", entity.id, repository)
     return PostResponse.from_entity(entity, user.id)
 
@@ -205,6 +208,7 @@ def downvote_post(
     )
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
+    get_metrics().record_vote("down")
     _publish_post_event("post.updated", entity.id, repository)
     return PostResponse.from_entity(entity, user.id)
 

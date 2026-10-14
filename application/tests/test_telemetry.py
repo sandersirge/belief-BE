@@ -1,0 +1,71 @@
+"""Tests for the Prometheus `/metrics` endpoint served on its own port."""
+
+import urllib.request
+from collections.abc import Iterator
+from unittest.mock import MagicMock
+
+import pytest
+
+from adapter.observability.belief_metrics import METER_NAME, BeliefMetrics
+from application import telemetry
+from application.telemetry import MetricsServer, start_metrics_server
+
+
+@pytest.fixture
+def metrics_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[MetricsServer]:
+    """A loopback metrics server on a free port, without touching global state."""
+    set_meter_provider = MagicMock()
+    monkeypatch.setattr(telemetry.metrics, "set_meter_provider", set_meter_provider)
+    server = start_metrics_server("127.0.0.1", 0)
+    set_meter_provider.assert_called_once_with(server.provider)
+    yield server
+    server.shutdown()
+
+
+def _scrape(server: MetricsServer) -> str:
+    url = f"http://127.0.0.1:{server.port}/metrics"
+    with urllib.request.urlopen(url, timeout=5) as response:
+        return response.read().decode("utf-8")
+
+
+def test_metrics_are_served_in_prometheus_text_format(metrics_server: MetricsServer):
+    metrics = BeliefMetrics(metrics_server.provider.get_meter(METER_NAME))
+    metrics.record_vote("up")
+    metrics.record_login("failure")
+    metrics.websocket_opened()
+    metrics.record_image_upload(2048, "image/jpeg")
+
+    body = _scrape(metrics_server)
+
+    for family, kind in [
+        ("belief_votes_total", "counter"),
+        ("belief_logins_total", "counter"),
+        ("belief_websocket_connections", "gauge"),
+        ("belief_post_image_size_bytes", "histogram"),
+    ]:
+        assert f"# HELP {family} " in body
+        assert f"# TYPE {family} {kind}" in body
+    assert 'belief_votes_total{direction="up"' in body
+    assert 'service_name="belief-backend"' in body
+
+
+def test_values_change_between_scrapes(metrics_server: MetricsServer):
+    metrics = BeliefMetrics(metrics_server.provider.get_meter(METER_NAME))
+    metrics.record_vote("down")
+    first = _scrape(metrics_server)
+    metrics.record_vote("down")
+    second = _scrape(metrics_server)
+
+    def votes(body: str) -> float:
+        line = next(
+            line
+            for line in body.splitlines()
+            if line.startswith('belief_votes_total{direction="down"')
+        )
+        return float(line.rsplit(" ", 1)[1])
+
+    assert (votes(first), votes(second)) == (1.0, 2.0)
+
+
+def test_server_binds_only_the_requested_interface(metrics_server: MetricsServer):
+    assert metrics_server.server.server_address[0] == "127.0.0.1"

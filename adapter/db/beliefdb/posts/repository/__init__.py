@@ -1,2 +1,1 @@
-"""The `PostsRepository` port and its concrete implementations
-(`PostgresPostsRepository`, `InMemoryPostsRepository`)."""
+"""The PostgreSQL-backed `PostsRepository` for the `posts` and `votes` tables."""

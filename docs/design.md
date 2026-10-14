@@ -16,6 +16,8 @@
   - [POST /posts/{post_id}/downvote](#post-postspost_iddownvote)
   - [PATCH /posts/{post_id}/privacy](#patch-postspost_idprivacy)
   - [WebSocket /ws/posts](#websocket-wsposts)
+- [Database](#database)
+- [Metrics](#metrics)
 - [Important functions and signatures](#important-functions-and-signatures)
 - [Tech stack and versions](#tech-stack-and-versions)
 - [Future extension points](#future-extension-points)
@@ -44,8 +46,8 @@ contributor boundaries live in [conventions.md](conventions.md).
 - **`adapter/`** contains the transport and persistence edges. `adapter/web/`
   holds FastAPI controllers and response DTOs; `adapter/db/belief/` holds the
   usecase-specific storage adapters; and `adapter/db/beliefdb/` holds typed
-  entities, repository `Protocol`s, PostgreSQL/in-memory implementations, and
-  the shared connection helper.
+  entities, one PostgreSQL repository class per feature, and the shared
+  connection helper.
 - **`application/`** composes repositories, adapters, and usecases. The app
   module creates FastAPI, configures middleware/lifespan, and registers routers;
   root `main.py` re-exports `app` for `uvicorn main:app`.
@@ -66,8 +68,8 @@ Auth storage uses immutable dataclasses under `beliefdb/auth/entity/`:
 `UserEntity` holds the internal credential hash, `AccountEntity` is an explicitly
 non-secret projection, and `SessionEntity` holds a token digest and expiry.
 `created_at` remains database-managed and is not needed in these projections.
-PostgreSQL maps selected columns directly with psycopg's typed `class_row`;
-the in-memory implementation uses the same entities. Only `AccountEntity`
+PostgreSQL maps selected columns directly with psycopg's typed `class_row`.
+Only `AccountEntity`
 crosses the current-user dependency into posts/response mapping. API responses
 use safe account/post projections rather than `UserEntity` or the raw token in
 `SessionResult`. Database tables,
@@ -96,23 +98,28 @@ application/
   composition.py                 # per-usecase DI provider functions + the cached repository provider
   config.py                      # get_database_url() — reads DATABASE_URL, with a local dev default
   security.py                    # existing password and opaque-session cryptographic helpers
+  telemetry.py                   # OpenTelemetry SDK + Prometheus exporter, /metrics on port 9464
   tests/
     belief/
+      conftest.py                # autouse fixture wiring endpoints to repository mocks; `client`, `sign_in`
       auth/
         test_auth_controller.py
       posts/                     # integration tests through the posts controller (HTTP), via FastAPI TestClient
         test_posts_controller.py
         test_posts_realtime.py     # ordered transport delivery and non-blocking session lookup
-        conftest.py               # autouse fixture overriding usecase dependencies with an in-memory repository
       health/
         test_health_controller.py
-    beliefdb/
+    beliefdb/                    # repository SQL against a mocked psycopg connection (no database)
       auth/
-        test_postgres_auth_repository.py # typed row mapping, expiry/revocation; isolated *_test DB only
+        test_auth_repository.py
       posts/
-        test_in_memory_posts_repository.py   # unit test of in-memory storage behavior
-        test_postgres_posts_repository.py    # real-DB tier, self-skips if no DB reachable
+        test_posts_repository.py
+      test_connection.py
+    observability/
+      test_belief_metrics.py     # instruments, bounded labels, histogram buckets
     test_composition.py            # tests the DI provider functions in composition.py
+    test_security.py               # Argon2id hashing/verification and session-token helpers
+    test_telemetry.py              # /metrics served in Prometheus text format on its own port
     test_config.py
 
 core/                             # usecases — framework-free business logic
@@ -142,13 +149,14 @@ core/                             # usecases — framework-free business logic
       posts/
         test_create_post_usecase.py
         test_list_posts_usecase.py
-        test_upvote_post_usecase.py
-        test_downvote_post_usecase.py
+        test_vote_post_usecases.py
         test_post_visibility_usecases.py
       health/
         test_health_check_usecase.py
 
 adapter/
+  observability/
+    belief_metrics.py              # OpenTelemetry instruments (API only), recorded by web adapters
   security/
     auth_security_adapter.py       # AuthSecurity implementation using existing helpers
   web/
@@ -180,27 +188,26 @@ adapter/
         downvote_post_adapter.py  # DownvotePostAdapter — wraps PostsRepository.downvote
         update_post_privacy_adapter.py # ownership-guarded update + missing-post lookup
         view_post_image_adapter.py # ViewPostImageAdapter — wraps can_view_image
-    beliefdb/                      # db table entities, repository ports, AND their implementations
+    beliefdb/                      # db table entities and their PostgreSQL repositories
       auth/
         entity/
           account_entity.py        # non-secret AccountEntity projection
           user_entity.py           # immutable internal UserEntity with password hash
           session_entity.py        # immutable SessionEntity digest/user/expiry
         repository/
-          auth_repository.py       # AuthRepository Protocol port
-          postgres_auth_repository.py
-          in_memory_auth_repository.py
+          auth_repository.py       # AuthRepository — accounts and sessions in PostgreSQL
       posts/
         entity/
           post_entity.py           # PostEntity dataclass, mirrors the posts table row
         repository/
-          posts_repository.py      # PostsRepository Protocol port
-          postgres_posts_repository.py   # PostgresPostsRepository — real PostgreSQL implementation
-          in_memory_posts_repository.py  # InMemoryPostsRepository — in-memory test double
+          posts_repository.py      # PostsRepository — posts and votes in PostgreSQL
       connection.py                # get_connection() — psycopg connection helper (not subdomain-specific)
 
 tests/
   smoke/                           # external HTTP checks; see conventions.md
+
+conftest.py                        # registers the shared testsupport fixtures
+testsupport/                       # repository mocks, PostEntity factory, mocked DB connection, in-memory metrics
 ```
 
 For the feature-addition checklist and test-folder conventions, see
@@ -241,6 +248,18 @@ operations to the auth usecases; `auth_dependencies.py` resolves the current
 account for HTTP and WebSocket handlers. Credential, cookie, validation, and
 status semantics are defined by the shared
 [session and authentication contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#session-and-authentication).
+
+Passwords are hashed with **Argon2id** (`argon2-cffi`'s `PasswordHasher`
+defaults, a random salt per hash) in `application/security.py`. Argon2id is
+memory-hard, so offline guessing on GPUs/ASICs is far more expensive than with
+fast hashes such as SHA-256 or MD5; it won the Password Hashing Competition and
+is OWASP's first recommendation. The per-hash salt makes identical passwords
+hash differently and defeats rainbow tables. Sessions are server-side: the
+browser holds a random 256-bit token in an `HttpOnly` cookie, and the database
+stores only its SHA-256 digest with a 14-day expiry, so a leaked `user_sessions`
+table cannot be replayed. Ownership is the post's `owner_id`, set from the
+session for every post; `is_anonymous` only hides the display name, so
+anonymous posts stay manageable (and can be made private) by their owner.
 
 ### POST /posts
 
@@ -287,6 +306,119 @@ Local CORS and production proxy topology are documented in the shared
 [cross-origin requirements](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#cross-origin-and-deployment-requirements)
 and [BE runbook](dev.md#vm-deployment).
 
+## Database
+
+**PostgreSQL** (18 locally and on the VM, as a native service). Users, posts
+and votes are relational: a vote references both a user and a post, and the
+"one vote per user per post" rule, owner-only privacy changes and the vote
+toggle all need constraints and row locks inside one transaction
+(`SELECT ... FOR UPDATE` in `PostsRepository._register_vote`). A relational
+database enforces those with primary/foreign keys and unique indexes instead of
+application code; PostgreSQL is the team's most familiar one and needs no
+extra service to run. Access is plain parameterized SQL through psycopg (no
+ORM, see the shared [stack analysis](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/01-stack-and-architecture.md)).
+
+The schema is created on startup by `ensure_schema()` in the repositories:
+
+| Table           | Columns                                                                                                                                                  | Keys and indexes                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `users`         | `id SERIAL`, `username TEXT`, `password_hash TEXT` (Argon2id), `created_at TIMESTAMPTZ`                                                                   | PK `id`; unique index on `lower(username)` (case-insensitive usernames)               |
+| `user_sessions` | `token_hash TEXT` (SHA-256 of the cookie token), `user_id INTEGER`, `expires_at TIMESTAMPTZ`, `created_at TIMESTAMPTZ`                                    | PK `token_hash`; FK `user_id → users` `ON DELETE CASCADE`; index on `expires_at`       |
+| `posts`         | `id SERIAL`, `title`, `content`, `author TEXT` (display name or `anonymous`), `upvotes`, `downvotes INTEGER`, `image_path TEXT`, `owner_id INTEGER`, `is_private`, `is_anonymous BOOLEAN`, `created_at TIMESTAMPTZ` | PK `id`; FK `owner_id → users` `ON DELETE SET NULL`                                   |
+| `votes`         | `post_id INTEGER`, `voter_id TEXT`, `user_id INTEGER`, `direction TEXT` (`up`/`down`)                                                                     | PK `(post_id, voter_id)`; unique `(post_id, user_id)` where `user_id` is set; FKs cascade on delete |
+
+`upvotes`/`downvotes` are denormalized counters kept in step with `votes` in the
+same transaction, so listing posts needs no aggregation. `voter_id` remains for
+legacy anonymous-era vote rows; account votes are unique per `(post_id, user_id)`.
+Private posts are filtered in SQL (`is_private = false OR owner_id = <viewer>`)
+for listing, voting, single-post reads and image access, and privacy updates
+only match `WHERE id = <post> AND owner_id = <caller>`, so another user's
+request changes nothing and is reported as 404/403 by
+`UpdatePostPrivacyUsecase`.
+
+## Metrics
+
+The backend is instrumented with the **OpenTelemetry SDK** and exposes the
+results in the Prometheus text format at **`/metrics` on port 9464**, separate
+from the application port (8000). This section is the canonical metrics
+catalogue; shared VM-level monitoring (port exposure, scraping/pushing) is in the
+shared [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
+
+| Prometheus name                        | OTel instrument (type)                             | Measures                                                         | Labels                                                                                                                   |
+| -------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `belief_votes_total`                   | `belief.votes` (Counter)                           | Accepted upvote/downvote actions (including toggles and switches) | `direction` = `up` \| `down`                                                                                            |
+| `belief_logins_total`                  | `belief.logins` (Counter)                          | Login attempts                                                   | `result` = `success` \| `failure`                                                                                       |
+| `belief_websocket_connections`         | `belief.websocket.connections` (UpDownCounter → gauge) | Currently open `/ws/posts` connections                           | none                                                                                                                     |
+| `belief_post_image_size_bytes`         | `belief.post.image.size` (Histogram, bytes)        | Size of each image accepted with a new post                      | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif`                                           |
+| `http_server_request_duration_seconds` | `http.server.request.duration` (Histogram, seconds) | Duration of every HTTP request (FastAPI built-in)                | `http_request_method`, `http_route` (route template, e.g. `/posts/{post_id}/upvote`; empty if unmatched), `http_response_status_code`, `url_scheme`, `network_protocol_version` |
+| `http_server_active_requests`          | `http.server.active_requests` (UpDownCounter → gauge) | In-flight HTTP requests (FastAPI built-in)                       | `http_request_method`, `url_scheme`                                                                                      |
+
+Every series also carries `otel_scope_name` (`belief` for our instruments,
+`fastapi` for the built-in ones), and `target_info{service_name="belief-backend"}`
+names the service. The registry also includes the standard `process_*` and
+`python_*` collectors.
+
+**Why these types.** Votes and logins only ever increase, so they are counters:
+after a restart Prometheus' `rate()`/`increase()` treat the drop to 0 as a reset
+instead of a negative rate. Open WebSocket connections go up and down, so they
+are a gauge (an OTel UpDownCounter incremented on connect and decremented once
+on disconnect). Request duration and image size are distributions where
+averages hide outliers, so they are histograms: `histogram_quantile()` gives p95
+latency or upload size. Durations are recorded in seconds and sizes in bytes;
+both histograms use explicit boundaries (FastAPI: 0.005 … 10 s; images: 10 kB …
+10 MiB, the upload limit) because the SDK's millisecond-style defaults
+(0, 5, 10, 25 … 10000) would put every observation in one bucket.
+
+**Bounded labels only.** Each label takes values from a small fixed set; route
+labels are templates, never raw paths. Usernames, user/post ids, session ids
+and URLs are never labels. FastAPI's own HTTP histogram is used instead of a
+custom one, so there is exactly one `http_server_request_duration_seconds`
+family (two would make the scrape invalid).
+
+**Where it is recorded.** Instruments are defined once in
+`adapter/observability/belief_metrics.py` using only the OpenTelemetry API and
+recorded by the web adapters (`posts_controller.py`, `auth_controller.py`,
+`posts_realtime.py`); core usecases stay metric-free. `application/telemetry.py`
+installs the SDK `MeterProvider` with the Prometheus exporter on a dedicated
+registry and serves it from FastAPI's lifespan. Counter and gauge series are
+initialized at 0 on startup so they appear before the first event.
+
+**Port and protection.** The listener binds `METRICS_HOST:METRICS_PORT`, default
+`127.0.0.1:9464`, so it is only reachable from the VM itself even if a firewall
+rule were wrong. Nginx forwards only `/api/` (including `/api/ws/`) and
+`/uploads/` to the backend's port 8000; nothing routes to 9464. Never open 9464
+in the VM's security group. The Ansible playbook sets both values explicitly and
+fails the deploy if `/metrics` is not answering on the VM or **is** reachable
+from the controller.
+
+Excerpt of `curl -s localhost:9464/metrics` after two feed loads and one failed
+login (`otel_scope_*` labels shortened):
+
+```text
+# HELP belief_votes_total Accepted vote actions on posts, by direction.
+# TYPE belief_votes_total counter
+belief_votes_total{direction="up",otel_scope_name="belief"} 0.0
+belief_votes_total{direction="down",otel_scope_name="belief"} 0.0
+# HELP belief_logins_total Login attempts, by result.
+# TYPE belief_logins_total counter
+belief_logins_total{otel_scope_name="belief",result="success"} 0.0
+belief_logins_total{otel_scope_name="belief",result="failure"} 1.0
+# HELP belief_websocket_connections Currently open post-feed WebSocket connections.
+# TYPE belief_websocket_connections gauge
+belief_websocket_connections{otel_scope_name="belief"} 0.0
+# HELP http_server_request_duration_seconds Duration of HTTP server requests.
+# TYPE http_server_request_duration_seconds histogram
+http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.05",otel_scope_name="fastapi"} 0.0
+http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.1",otel_scope_name="fastapi"} 2.0
+http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="+Inf",otel_scope_name="fastapi"} 2.0
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/posts",otel_scope_name="fastapi"} 2.0
+http_server_request_duration_seconds_sum{http_request_method="GET",http_response_status_code="200",http_route="/posts",otel_scope_name="fastapi"} 0.117
+```
+
+`belief_post_image_size_bytes` appears after the first image upload (histograms
+cannot be pre-initialized). How to view metrics locally and on the VM is in
+[dev.md](dev.md#view-metrics).
+
 ## Important functions and signatures
 
 ### Authentication and visibility entry points
@@ -299,7 +431,7 @@ repository. `SessionResult` carries the safe `AccountEntity` plus a raw token
 only for cookie transport. Persistence stores only the token digest in
 `SessionEntity`; `UserEntity` carries the password hash, while
 `AccountEntity` is the non-secret projection. PostgreSQL maps selected columns
-with psycopg `class_row`, matching the in-memory implementation. Password
+with psycopg `class_row`. Password
 replacement retains the current session digest and atomically revokes the
 account's other sessions. The schema, indexes, existing rows and 14-day expiry
 remain unchanged; no migration is required.
@@ -330,11 +462,11 @@ def health(usecase: HealthCheckUsecaseDep) -> HealthResponse:
     """Return the service health state."""
 ```
 
-`PostEntity` mirrors the persisted post row. `PostsRepository` is the storage
-port implemented by `PostgresPostsRepository` and `InMemoryPostsRepository`;
-each operation-specific adapter exposes only the methods its usecase needs.
-Composition providers wire each adapter to the process-wide repository.
-`PostgresPostsRepository.ensure_schema()` is called in FastAPI's lifespan and
+`PostEntity` mirrors the persisted post row. `PostsRepository` is the single
+PostgreSQL-backed storage class; each operation-specific adapter exposes only
+the methods its usecase needs, and tests replace it with an autospec mock
+rather than an in-memory copy. Composition providers wire each adapter to the
+process-wide repository. `PostsRepository.ensure_schema()` is called in FastAPI's lifespan and
 creates account/session/posts/votes tables while adding ownership/privacy
 columns to existing schemas. Repository SQL is parameterized through
 `adapter/db/beliefdb/connection.py`. Votes are one row per account/post and
@@ -342,7 +474,7 @@ toggle, switch, or remove; legacy anonymous voter rows remain countable. The
 repository argument name `voter_id` remains for compatibility, though routes
 pass authenticated account IDs; visitors can list but cannot vote.
 
-Test tiers, dependency overrides and isolated-database safeguards are maintained
+Test tiers, repository mocks and dependency overrides are maintained
 in [testing conventions](conventions.md#testing-conventions); runnable commands
 are in [dev.md](dev.md#run-tests).
 
@@ -350,18 +482,22 @@ are in [dev.md](dev.md#run-tests).
 
 The repo pins the following versions in `../requirements.txt`:
 
-- Python: development prerequisite 3.11+; CI/Ruff target 3.14; production
+- Python: development prerequisite 3.12+ (3.14 recommended); CI/Ruff target 3.14; production
   runtime 3.12, checked by the CI compatibility job (see
   [conventions.md](conventions.md#tooling-and-python-compatibility))
-- Password hashing: Argon2id (`argon2-cffi`)
-- FastAPI: 0.141.1
-- Uvicorn: 0.52.4
-- psycopg (with the `binary` extra): 3.3.5
+- Password hashing: Argon2id (`argon2-cffi` 25.1.0)
+- FastAPI: 0.143.0
+- Uvicorn: 0.54.0
+- websockets: 17.2
+- psycopg (with the `binary` extra): 3.3.6
 - pytest: 9.1.1
 - httpx: 0.28.1
-- mypy: 2.3.1
-- Ruff: 0.16.6
-- python-multipart: (pinned in `../requirements.txt`) — required by FastAPI for parsing `multipart/form-data`, used by `POST /posts`'s optional image upload
+- mypy: 2.4.0
+- Ruff: 0.17.0
+- python-multipart: 0.0.32 — required by FastAPI for parsing `multipart/form-data`, used by `POST /posts`'s optional image upload
+- OpenTelemetry API/SDK: 1.45.1, with `opentelemetry-exporter-prometheus` 0.66b1
+  (the Python Prometheus exporter is only published with pre-release `b`
+  versions) and `prometheus_client` 0.26.0 — see [Metrics](#metrics)
 
 Development-only tooling (`../requirements-dev.txt`): pytest-cov 7.1.0, pre-commit 4.6.2.
 
@@ -370,8 +506,8 @@ Development-only tooling (`../requirements-dev.txt`): pytest-cov 7.1.0, pre-comm
 Once the project grows, this repo will likely add:
 
 - additional subdomain modules mirroring `posts` (e.g. comments) under `core/belief/`, `adapter/db/belief/` (per-usecase adapters) + `adapter/db/beliefdb/` (entities/ports/implementations), and `adapter/web/belief/`
-- a real migration tool (e.g. Alembic) if the `CREATE TABLE IF NOT EXISTS` bootstrap in `PostgresPostsRepository.ensure_schema()` stops being enough
-- a Postgres service in CI so `application/tests/beliefdb/posts/test_postgres_posts_repository.py` runs there too, instead of only locally
+- a real migration tool (e.g. Alembic) if the `CREATE TABLE IF NOT EXISTS` bootstrap in `PostsRepository.ensure_schema()` stops being enough
+- a Postgres service in CI for a small real-database tier, if mocked-connection tests stop being enough to trust query changes
 - shared publish/subscribe infrastructure for WebSocket events if the backend ever scales beyond the current single-process deployment
 - moving uploaded post images from local/VM disk (`{{ upload_dir }}`) to object storage (e.g. MinIO/S3) if the app ever needs to scale beyond the single production VM (the current deployment — see [VM deployment](dev.md#vm-deployment) — uses a persistent directory on that VM, which is sufficient for a single-instance deployment but wouldn't be shared across multiple app instances)
 

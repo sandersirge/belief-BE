@@ -12,6 +12,10 @@ DEFAULT_LOCAL_DATABASE_URL = "postgresql://belief:belief@localhost:5432/belief"
 DEFAULT_CORS_ORIGINS = "http://localhost:4200"
 DEFAULT_PUBLIC_BASE_URL = "http://127.0.0.1:8000"
 DEFAULT_UPLOAD_DIR = "uploads"
+# Metrics are for the local monitoring agent only: loopback by default, so the
+# port is unreachable from other hosts even if a firewall rule is missing.
+DEFAULT_METRICS_HOST = "127.0.0.1"
+DEFAULT_METRICS_PORT = 9464
 
 
 def get_database_url() -> str:
@@ -75,3 +79,21 @@ def get_upload_dir() -> str:
 def get_session_cookie_secure() -> bool:
     """Return whether the session cookie must use the Secure attribute."""
     return os.environ.get("SESSION_COOKIE_SECURE", "false").lower() == "true"
+
+
+def get_metrics_host() -> str:
+    """Return the interface the Prometheus `/metrics` endpoint binds to.
+
+    Reads `METRICS_HOST`; defaults to loopback so the metrics port is never
+    exposed to the internet (see `docs/design.md#metrics`).
+    """
+    return os.environ.get("METRICS_HOST", DEFAULT_METRICS_HOST)
+
+
+def get_metrics_port() -> int:
+    """Return the port of the Prometheus `/metrics` endpoint.
+
+    Reads `METRICS_PORT`; defaults to 9464, kept separate from the
+    application port.
+    """
+    return int(os.environ.get("METRICS_PORT", str(DEFAULT_METRICS_PORT)))

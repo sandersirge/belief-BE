@@ -83,6 +83,25 @@
       delay: 2
       until: health_check.status == 200
 
+    - name: Verify the metrics endpoint answers on the VM's loopback interface
+      ansible.builtin.uri:
+        url: "http://{{ metrics_bind_host }}:{{ metrics_bind_port }}/metrics"
+        status_code: 200
+        return_content: true
+      register: metrics_check
+      retries: 5
+      delay: 2
+      until: metrics_check.status == 200 and 'target_info' in metrics_check.content
+
+    - name: Verify the metrics port is not reachable from outside the VM
+      ansible.builtin.uri:
+        url: "http://{{ domain_name }}:{{ metrics_bind_port }}/metrics"
+        timeout: 5
+      delegate_to: localhost
+      become: false
+      register: public_metrics_check
+      failed_when: public_metrics_check.status | default(-1) == 200
+
     - name: Verify the backend is reachable through Nginx from the controller
       ansible.builtin.uri:
         url: "http://{{ domain_name }}/api/health"

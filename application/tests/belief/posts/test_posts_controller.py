@@ -1,363 +1,434 @@
+"""HTTP integration tests for the posts endpoints and the live post feed."""
+
+import time
+from typing import Any
+from unittest.mock import MagicMock
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from adapter.db.beliefdb.auth.entity.account_entity import AccountEntity
+from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 from application.belief_application import app
+from testsupport.http import SignIn
+from testsupport.metrics import RecordedMetrics
+from testsupport.repositories import MakePost
 
-client = TestClient(app)
+OWNER = AccountEntity(id=1, username="test_user")
+OTHER = AccountEntity(id=2, username="other_user")
+ORIGIN = {"Origin": "http://localhost:4200"}
 
 
-@pytest.fixture(autouse=True)
-def _authenticated_client(_fake_posts_usecases):
-    client.cookies.clear()
-    response = client.post(
-        "/auth/register",
-        json={"username": "test_user", "password": "GoodPass1!"},
+@pytest.fixture
+def owner(client: TestClient, sign_in: SignIn) -> TestClient:
+    """The signed-in post owner's client."""
+    sign_in(client, OWNER)
+    return client
+
+
+@pytest.fixture
+def other(sign_in: SignIn) -> TestClient:
+    """A second, independently signed-in browser."""
+    other_client = TestClient(app)
+    sign_in(other_client, OTHER)
+    return other_client
+
+
+@pytest.fixture
+def echo_create(posts_repository: MagicMock) -> None:
+    """Make `create_post` return a row built from exactly what it was given."""
+
+    def create_post(**fields: Any) -> PostEntity:
+        return PostEntity(id=1, upvotes=0, downvotes=0, **fields)
+
+    posts_repository.create_post.side_effect = create_post
+
+
+@pytest.mark.usefixtures("echo_create")
+def test_create_post_stores_the_account_as_owner_and_author(
+    owner: TestClient, posts_repository: MagicMock
+):
+    response = owner.post(
+        "/posts", data={"title": "  Title  ", "content": "Hello", "author": "Ralf"}
     )
+
     assert response.status_code == 201
-
-
-def test_create_post_endpoint_returns_created_post():
-    response = client.post(
-        "/posts",
-        data={"title": "Title", "content": "Hello", "author": "Ralf"},
+    body = response.json()
+    assert (body["title"], body["author"], body["is_owner"]) == (
+        "Title",
+        "test_user",
+        True,
     )
-    assert response.status_code == 201
-    assert response.json()["title"] == "Title"
-    assert response.json()["content"] == "Hello"
-    assert response.json()["author"] == "test_user"
-    assert response.json()["is_owner"] is True
-    assert response.json()["image_url"] is None
+    assert body["image_url"] is None
+    posts_repository.create_post.assert_called_once_with(
+        title="Title",
+        content="Hello",
+        author="test_user",
+        image_path=None,
+        owner_id=1,
+        is_anonymous=False,
+    )
 
 
-def test_create_post_endpoint_defaults_to_account_username():
-    response = client.post("/posts", data={"title": "Title", "content": "Hello"})
-    assert response.status_code == 201
-    assert response.json()["author"] == "test_user"
-
-
-def test_create_post_endpoint_can_hide_the_account_username():
-    response = client.post(
+@pytest.mark.usefixtures("echo_create")
+def test_create_post_can_hide_the_account_username(
+    owner: TestClient, posts_repository: MagicMock
+):
+    response = owner.post(
         "/posts",
         data={"title": "Title", "content": "Hello", "is_anonymous": "true"},
     )
+
     assert response.status_code == 201
     assert response.json()["author"] == "anonymous"
     assert response.json()["is_anonymous"] is True
+    assert posts_repository.create_post.call_args.kwargs["owner_id"] == 1
 
 
-def test_list_posts_endpoint_returns_created_posts():
-    client.post("/posts", data={"title": "Title", "content": "List me"})
+def test_visitors_can_browse_without_owner_or_vote_data(
+    client: TestClient, posts_repository: MagicMock, make_post: MakePost
+):
+    posts_repository.list_posts.return_value = [make_post(owner_id=1)]
+
     response = client.get("/posts")
+
     assert response.status_code == 200
-    assert isinstance(response.json(), list)
-    assert any(post["content"] == "List me" for post in response.json())
+    assert [(post["is_owner"], post["user_vote"]) for post in response.json()] == [
+        (False, None)
+    ]
+    posts_repository.list_posts.assert_called_once_with("")
 
 
-def test_public_posts_remain_browsable_but_mutations_require_login():
-    created = client.post("/posts", data={"title": "Title", "content": "Public"}).json()
-    client.cookies.clear()
+def test_signed_in_feed_is_listed_for_the_account(
+    owner: TestClient, posts_repository: MagicMock, make_post: MakePost
+):
+    posts_repository.list_posts.return_value = [
+        make_post(id=2, owner_id=1, is_private=True, user_vote="up"),
+        make_post(id=1, owner_id=2),
+    ]
 
-    visitor_feed = client.get("/posts")
-    assert visitor_feed.status_code == 200
-    visitor_post = next(
-        post for post in visitor_feed.json() if post["id"] == created["id"]
-    )
-    assert visitor_post["is_owner"] is False
-    assert visitor_post["user_vote"] is None
-    assert client.post(f"/posts/{created['id']}/upvote").status_code == 401
-    assert (
-        client.post(
-            "/posts", data={"title": "Title", "content": "Visitor post"}
-        ).status_code
-        == 401
-    )
+    feed = owner.get("/posts").json()
+
+    assert [(post["id"], post["is_owner"]) for post in feed] == [(2, True), (1, False)]
+    assert feed[0]["user_vote"] == "up"
+    posts_repository.list_posts.assert_called_once_with("1")
 
 
-def test_private_posts_are_visible_only_to_their_owner_and_owner_can_change_privacy():
-    owner_post = client.post(
-        "/posts",
-        data={"title": "Title", "content": "Private thoughts", "is_anonymous": "true"},
-    ).json()
-    made_private = client.patch(
-        f"/posts/{owner_post['id']}/privacy", json={"is_private": True}
-    )
-    assert made_private.status_code == 200
-    assert made_private.json()["is_private"] is True
-
-    other_client = TestClient(app)
-    registration = other_client.post(
-        "/auth/register",
-        json={"username": "other_user", "password": "OtherPass1!"},
-    )
-    assert registration.status_code == 201
-    other_feed = other_client.get("/posts").json()
-    assert all(post["id"] != owner_post["id"] for post in other_feed)
-    assert (
-        other_client.patch(
-            f"/posts/{owner_post['id']}/privacy", json={"is_private": False}
-        ).status_code
-        == 404
-    )
-    assert other_client.post(f"/posts/{owner_post['id']}/upvote").status_code == 404
-    assert client.get("/posts").json()[0]["author"] == "anonymous"
-    assert client.get("/posts").json()[0]["is_owner"] is True
-
-    public_again = client.patch(
-        f"/posts/{owner_post['id']}/privacy", json={"is_private": False}
-    )
-    assert public_again.status_code == 200
-    assert any(
-        post["id"] == owner_post["id"] for post in other_client.get("/posts").json()
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("post", "/posts"),
+        ("post", "/posts/1/upvote"),
+        ("post", "/posts/1/downvote"),
+        ("patch", "/posts/1/privacy"),
+    ],
+)
+def test_mutations_require_login(
+    client: TestClient, posts_repository: MagicMock, method: str, path: str
+):
+    kwargs: dict[str, Any] = (
+        {"json": {"is_private": True}}
+        if method == "patch"
+        else {"data": {"title": "Title", "content": "Visitor post"}}
     )
 
-
-def test_non_owner_cannot_change_privacy_of_a_public_post():
-    created = client.post("/posts", data={"title": "Title", "content": "Public"}).json()
-
-    other_client = TestClient(app)
-    registration = other_client.post(
-        "/auth/register",
-        json={"username": "other_user", "password": "OtherPass1!"},
-    )
-    assert registration.status_code == 201
-
-    response = other_client.patch(
-        f"/posts/{created['id']}/privacy", json={"is_private": True}
-    )
-    assert response.status_code == 403
-
-    stored = next(
-        post for post in client.get("/posts").json() if post["id"] == created["id"]
-    )
-    assert stored["is_private"] is False
+    assert getattr(client, method)(path, **kwargs).status_code == 401
+    assert not posts_repository.method_calls
 
 
-def test_vote_toggle_and_direction_switch_are_account_based():
-    created = client.post(
-        "/posts", data={"title": "Title", "content": "Vote me"}
-    ).json()
-    up = client.post(f"/posts/{created['id']}/upvote").json()
-    assert (up["upvotes"], up["downvotes"], up["user_vote"]) == (1, 0, "up")
-
-    switched = client.post(f"/posts/{created['id']}/downvote").json()
-    assert (switched["upvotes"], switched["downvotes"], switched["user_vote"]) == (
-        0,
-        1,
-        "down",
-    )
-
-    removed = client.post(f"/posts/{created['id']}/downvote").json()
-    assert (removed["upvotes"], removed["downvotes"], removed["user_vote"]) == (
-        0,
-        0,
-        None,
-    )
-
-
-def test_untrusted_origin_is_rejected_for_cookie_authenticated_mutations():
-    response = client.post(
+def test_untrusted_origin_is_rejected_for_cookie_authenticated_mutations(
+    owner: TestClient, posts_repository: MagicMock
+):
+    response = owner.post(
         "/posts",
         data={"title": "Title", "content": "Cross-origin"},
         headers={"Origin": "https://attacker.example"},
     )
+
     assert response.status_code == 403
+    posts_repository.create_post.assert_not_called()
 
 
-def test_websocket_receives_new_posts_without_exposing_private_posts():
-    other_client = TestClient(app)
-    other_client.post(
-        "/auth/register",
-        json={"username": "other_user", "password": "OtherPass1!"},
+@pytest.mark.parametrize(
+    ("direction", "counts"), [("upvote", (1, 0)), ("downvote", (0, 1))]
+)
+def test_vote_returns_the_voters_own_vote_without_a_refetch(
+    owner: TestClient,
+    posts_repository: MagicMock,
+    make_post: MakePost,
+    recorded_metrics: RecordedMetrics,
+    direction: str,
+    counts: tuple[int, int],
+):
+    user_vote = "up" if direction == "upvote" else "down"
+    getattr(posts_repository, direction).return_value = make_post(
+        upvotes=counts[0], downvotes=counts[1], user_vote=user_vote
     )
-    with (
-        client.websocket_connect(
-            "/ws/posts", headers={"Origin": "http://localhost:4200"}
-        ) as owner_socket,
-        other_client.websocket_connect(
-            "/ws/posts", headers={"Origin": "http://localhost:4200"}
-        ) as other_socket,
-    ):
-        public = client.post(
-            "/posts", data={"title": "Title", "content": "Live post"}
-        ).json()
-        owner_event = owner_socket.receive_json()
-        other_event = other_socket.receive_json()
-        assert owner_event["type"] == other_event["type"] == "post.created"
-        assert owner_event["post"]["id"] == other_event["post"]["id"] == public["id"]
-        assert owner_event["post"]["is_owner"] is True
-        assert other_event["post"]["is_owner"] is False
-        client.post(f"/posts/{public['id']}/upvote")
-        owner_vote = owner_socket.receive_json()
-        other_vote = other_socket.receive_json()
-        assert owner_vote["type"] == other_vote["type"] == "post.updated"
-        assert owner_vote["post"]["upvotes"] == other_vote["post"]["upvotes"] == 1
-        assert owner_vote["post"]["user_vote"] == "up"
-        assert other_vote["post"]["user_vote"] is None
 
-        private = client.post(
-            "/posts", data={"title": "Title", "content": "Private live post"}
-        ).json()
-        assert owner_socket.receive_json()["post"]["id"] == private["id"]
-        assert other_socket.receive_json()["post"]["id"] == private["id"]
-        assert (
-            client.patch(
-                f"/posts/{private['id']}/privacy", json={"is_private": True}
-            ).status_code
-            == 200
-        )
-        owner_event = owner_socket.receive_json()
-        other_event = other_socket.receive_json()
-        assert owner_event["type"] == "post.updated"
-        assert owner_event["post"]["is_private"] is True
-        assert other_event == {
-            "type": "post.removed",
-            "post_id": private["id"],
-        }
+    response = owner.post(f"/posts/1/{direction}")
 
-
-def test_private_post_image_is_not_publicly_accessible():
-    created = client.post(
-        "/posts",
-        data={"title": "Title", "content": "Private image"},
-        files={"image": ("private.png", b"image-bytes", "image/png")},
-    ).json()
-    assert (
-        client.patch(
-            f"/posts/{created['id']}/privacy", json={"is_private": True}
-        ).status_code
-        == 200
-    )
-    image_path = created["image_url"].split("/uploads/", maxsplit=1)[1]
-
-    other_client = TestClient(app)
-    other_client.post(
-        "/auth/register",
-        json={"username": "other_user", "password": "OtherPass1!"},
-    )
-    assert other_client.get(f"/uploads/{image_path}").status_code == 404
-    assert client.get(f"/uploads/{image_path}").status_code == 200
-
-
-def test_websocket_is_closed_after_its_session_is_revoked():
-    other_client = TestClient(app)
-    other_client.post(
-        "/auth/register",
-        json={"username": "other_user", "password": "OtherPass1!"},
-    )
-    with client.websocket_connect(
-        "/ws/posts", headers={"Origin": "http://localhost:4200"}
-    ) as websocket:
-        assert client.post("/auth/logout").status_code == 204
-        other_client.post("/posts", data={"title": "Title", "content": "Update"})
-        with pytest.raises(WebSocketDisconnect):
-            websocket.receive_json()
-
-
-def test_upvote_endpoint_increments_upvotes():
-    created = client.post(
-        "/posts", data={"title": "Title", "content": "Upvote me"}
-    ).json()
-    response = client.post(f"/posts/{created['id']}/upvote")
     assert response.status_code == 200
-    assert response.json()["upvotes"] == 1
+    body = response.json()
+    assert (body["upvotes"], body["downvotes"], body["user_vote"]) == (
+        *counts,
+        user_vote,
+    )
+    getattr(posts_repository, direction).assert_called_once_with(1, "1")
+    posts_repository.list_posts.assert_not_called()
+    assert recorded_metrics.value("belief.votes", direction=user_vote) == 1
 
 
-def test_upvote_endpoint_returns_the_voters_own_vote_without_a_refetch():
-    created = client.post(
-        "/posts", data={"title": "Title", "content": "Upvote me"}
-    ).json()
-    response = client.post(f"/posts/{created['id']}/upvote")
-    assert response.json()["user_vote"] == "up"
+@pytest.mark.parametrize("direction", ["upvote", "downvote"])
+def test_vote_on_a_missing_or_hidden_post_returns_404(
+    owner: TestClient,
+    posts_repository: MagicMock,
+    recorded_metrics: RecordedMetrics,
+    direction: str,
+):
+    getattr(posts_repository, direction).return_value = None
+
+    assert owner.post(f"/posts/999999/{direction}").status_code == 404
+    assert recorded_metrics.value("belief.votes", direction=direction[:-4]) == 0
 
 
-def test_upvote_endpoint_missing_post_returns_404():
-    response = client.post("/posts/999999/upvote")
+def test_owner_can_change_privacy(
+    owner: TestClient, posts_repository: MagicMock, make_post: MakePost
+):
+    posts_repository.set_privacy.return_value = make_post(owner_id=1, is_private=True)
+
+    response = owner.patch("/posts/1/privacy", json={"is_private": True})
+
+    assert response.status_code == 200
+    assert response.json()["is_private"] is True
+    posts_repository.set_privacy.assert_called_once_with(1, 1, True)
+
+
+def test_privacy_change_on_a_post_hidden_from_the_caller_is_404(
+    other: TestClient, posts_repository: MagicMock
+):
+    posts_repository.set_privacy.return_value = None
+    posts_repository.get_for_viewer.return_value = None
+
+    response = other.patch("/posts/1/privacy", json={"is_private": False})
+
     assert response.status_code == 404
 
 
-def test_downvote_endpoint_increments_downvotes():
-    created = client.post(
-        "/posts", data={"title": "Title", "content": "Downvote me"}
-    ).json()
-    response = client.post(f"/posts/{created['id']}/downvote")
-    assert response.status_code == 200
-    assert response.json()["downvotes"] == 1
+def test_non_owner_cannot_change_privacy_of_a_public_post(
+    other: TestClient, posts_repository: MagicMock, make_post: MakePost
+):
+    posts_repository.set_privacy.return_value = None
+    posts_repository.get_for_viewer.return_value = make_post(owner_id=1)
+
+    response = other.patch("/posts/1/privacy", json={"is_private": True})
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Only the post owner may change privacy"
 
 
-def test_downvote_endpoint_returns_the_voters_own_vote_without_a_refetch():
-    created = client.post(
-        "/posts", data={"title": "Title", "content": "Downvote me"}
-    ).json()
-    response = client.post(f"/posts/{created['id']}/downvote")
-    assert response.json()["user_vote"] == "down"
-
-
-def test_downvote_endpoint_missing_post_returns_404():
-    response = client.post("/posts/999999/downvote")
-    assert response.status_code == 404
-
-
-def test_create_post_endpoint_with_image_returns_image_url():
-    response = client.post(
+@pytest.mark.usefixtures("echo_create")
+def test_create_post_with_image_saves_it_and_returns_its_url(
+    owner: TestClient,
+    posts_repository: MagicMock,
+    recorded_metrics: RecordedMetrics,
+    tmp_path,
+):
+    response = owner.post(
         "/posts",
-        data={"title": "Title", "content": "Hello", "author": "Ralf"},
+        data={"title": "Title", "content": "Hello"},
         files={"image": ("test.png", b"fake-image-bytes", "image/png")},
     )
+
     assert response.status_code == 201
-    assert response.json()["image_url"] is not None
     assert response.json()["image_url"].endswith(".png")
-
-
-def test_create_post_endpoint_rejects_image_larger_than_10_mib():
-    response = client.post(
-        "/posts",
-        data={"title": "Title", "content": "Hello"},
-        files={"image": ("large.png", b"x" * (10 * 1024 * 1024 + 1), "image/png")},
+    image_path = posts_repository.create_post.call_args.kwargs["image_path"]
+    assert (tmp_path / image_path).read_bytes() == b"fake-image-bytes"
+    size = recorded_metrics.histogram(
+        "belief.post.image.size", content_type="image/png"
     )
-    assert response.status_code == 413
-    assert response.json()["detail"] == "Image must be 10 MiB or smaller"
+    assert size is not None
+    assert (size.count, size.sum) == (1, len(b"fake-image-bytes"))
 
 
-def test_create_post_endpoint_rejects_unsupported_image_type():
-    response = client.post(
-        "/posts",
-        data={"title": "Title", "content": "Hello"},
-        files={"image": ("test.txt", b"not an image", "text/plain")},
-    )
-    assert response.status_code == 400
-
-
-def test_create_post_endpoint_rejects_missing_title():
-    response = client.post("/posts", data={"title": "   ", "content": "Hello"})
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Title is required"
-
-
-def test_create_post_endpoint_rejects_title_over_max_length():
-    response = client.post("/posts", data={"title": "a" * 76, "content": "Hello"})
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Title must be at most 75 characters"
-
-
-def test_create_post_endpoint_allows_title_at_max_length():
-    response = client.post("/posts", data={"title": "a" * 75, "content": "Hello"})
-    assert response.status_code == 201
-    assert response.json()["title"] == "a" * 75
-
-
-def test_create_post_endpoint_rejects_missing_content_and_image():
-    response = client.post("/posts", data={"title": "Title"})
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Either content or an image is required"
-
-
-def test_create_post_endpoint_allows_image_only():
-    response = client.post(
+@pytest.mark.usefixtures("echo_create")
+def test_create_post_allows_image_only(owner: TestClient):
+    response = owner.post(
         "/posts",
         data={"title": "Title"},
         files={"image": ("test.png", b"fake-image-bytes", "image/png")},
     )
+
     assert response.status_code == 201
     assert response.json()["content"] == ""
     assert response.json()["image_url"] is not None
+
+
+@pytest.mark.usefixtures("echo_create")
+def test_create_post_allows_title_at_max_length(owner: TestClient):
+    response = owner.post("/posts", data={"title": "a" * 75, "content": "Hello"})
+
+    assert response.status_code == 201
+    assert response.json()["title"] == "a" * 75
+
+
+@pytest.mark.parametrize(
+    ("data", "files", "status", "detail"),
+    [
+        ({"title": "   ", "content": "Hello"}, None, 400, "Title is required"),
+        (
+            {"title": "a" * 76, "content": "Hello"},
+            None,
+            400,
+            "Title must be at most 75 characters",
+        ),
+        ({"title": "Title"}, None, 400, "Either content or an image is required"),
+        (
+            {"title": "Title", "content": "Hello"},
+            {"image": ("test.txt", b"not an image", "text/plain")},
+            400,
+            "Unsupported image type",
+        ),
+        (
+            {"title": "Title", "content": "Hello"},
+            {"image": ("large.png", b"x" * (10 * 1024 * 1024 + 1), "image/png")},
+            413,
+            "Image must be 10 MiB or smaller",
+        ),
+    ],
+)
+def test_create_post_rejects_invalid_input_before_storing_anything(
+    owner: TestClient,
+    posts_repository: MagicMock,
+    data: dict[str, str],
+    files: dict[str, tuple[str, bytes, str]] | None,
+    status: int,
+    detail: str,
+):
+    response = owner.post("/posts", data=data, files=files)
+
+    assert response.status_code == status
+    assert response.json()["detail"] == detail
+    posts_repository.create_post.assert_not_called()
+
+
+def test_post_images_are_served_only_when_their_post_is_visible(
+    owner: TestClient, posts_repository: MagicMock, tmp_path
+):
+    (tmp_path / "posts").mkdir()
+    (tmp_path / "posts" / "private.png").write_bytes(b"image-bytes")
+
+    posts_repository.can_view_image.return_value = False
+    assert owner.get("/uploads/posts/private.png").status_code == 404
+
+    posts_repository.can_view_image.return_value = True
+    response = owner.get("/uploads/posts/private.png")
+    assert response.status_code == 200
+    assert response.content == b"image-bytes"
+    assert response.headers["cache-control"] == "private, no-store"
+    posts_repository.can_view_image.assert_called_with("posts/private.png", 1)
+
+
+def test_visible_image_without_a_file_on_disk_is_404(
+    client: TestClient, posts_repository: MagicMock
+):
+    posts_repository.can_view_image.return_value = True
+
+    assert client.get("/uploads/posts/missing.png").status_code == 404
+    posts_repository.can_view_image.assert_called_once_with("posts/missing.png", None)
+
+
+@pytest.mark.usefixtures("echo_create")
+def test_websocket_shapes_each_event_for_its_viewer(
+    owner: TestClient,
+    other: TestClient,
+    posts_repository: MagicMock,
+    make_post: MakePost,
+):
+    post = {"current": make_post(owner_id=1)}
+
+    def get_for_viewer(_post_id: int, viewer_id: int | None) -> PostEntity | None:
+        entity = post["current"]
+        if entity.is_private and viewer_id != entity.owner_id:
+            return None
+        return entity
+
+    posts_repository.get_for_viewer.side_effect = get_for_viewer
+    posts_repository.upvote.return_value = make_post(owner_id=1, upvotes=1)
+    posts_repository.set_privacy.return_value = make_post(owner_id=1, is_private=True)
+
+    with (
+        owner.websocket_connect("/ws/posts", headers=ORIGIN) as owner_socket,
+        other.websocket_connect("/ws/posts", headers=ORIGIN) as other_socket,
+    ):
+        owner.post("/posts", data={"title": "Title", "content": "Live post"})
+        owner_event = owner_socket.receive_json()
+        other_event = other_socket.receive_json()
+        assert owner_event["type"] == other_event["type"] == "post.created"
+        assert owner_event["post"]["is_owner"] is True
+        assert other_event["post"]["is_owner"] is False
+
+        post["current"] = make_post(owner_id=1, upvotes=1)
+        owner.post("/posts/1/upvote")
+        owner_vote = owner_socket.receive_json()
+        other_vote = other_socket.receive_json()
+        assert owner_vote["type"] == other_vote["type"] == "post.updated"
+        assert owner_vote["post"]["upvotes"] == other_vote["post"]["upvotes"] == 1
+
+        post["current"] = make_post(owner_id=1, is_private=True)
+        assert (
+            owner.patch("/posts/1/privacy", json={"is_private": True}).status_code
+            == 200
+        )
+        owner_event = owner_socket.receive_json()
+        assert owner_event["type"] == "post.updated"
+        assert owner_event["post"]["is_private"] is True
+        assert other_socket.receive_json() == {"type": "post.removed", "post_id": 1}
+
+
+def test_open_websocket_gauge_tracks_connects_and_disconnects(
+    owner: TestClient, other: TestClient, recorded_metrics: RecordedMetrics
+):
+    gauge = "belief.websocket.connections"
+    with (
+        owner.websocket_connect("/ws/posts", headers=ORIGIN),
+        other.websocket_connect("/ws/posts", headers=ORIGIN),
+    ):
+        assert recorded_metrics.value(gauge) == 2
+
+    for _ in range(50):
+        if recorded_metrics.value(gauge) == 0:
+            break
+        time.sleep(0.01)
+    assert recorded_metrics.value(gauge) == 0
+
+
+def test_websocket_rejects_untrusted_origins(
+    client: TestClient, recorded_metrics: RecordedMetrics
+):
+    with (
+        pytest.raises(WebSocketDisconnect) as closed,
+        client.websocket_connect(
+            "/ws/posts", headers={"Origin": "https://attacker.example"}
+        ) as websocket,
+    ):
+        websocket.receive_json()
+
+    assert closed.value.code == 1008
+    assert recorded_metrics.value("belief.websocket.connections") == 0
+
+
+@pytest.mark.usefixtures("echo_create")
+def test_websocket_is_closed_after_its_session_is_revoked(
+    owner: TestClient,
+    other: TestClient,
+    posts_repository: MagicMock,
+    make_post: MakePost,
+):
+    posts_repository.get_for_viewer.return_value = make_post()
+
+    with owner.websocket_connect("/ws/posts", headers=ORIGIN) as websocket:
+        assert owner.post("/auth/logout").status_code == 204
+        other.post("/posts", data={"title": "Title", "content": "Update"})
+        with pytest.raises(WebSocketDisconnect):
+            websocket.receive_json()
