@@ -9,11 +9,11 @@ from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 
 
 class PostNotFoundError(Exception):
-    """The requested post does not exist."""
+    """The requested post does not exist or is not visible to the caller."""
 
 
 class PostOwnershipRequiredError(Exception):
-    """Only the owner may change a post's privacy."""
+    """The post is visible to the caller, but only its owner may change privacy."""
 
 
 class UpdatePostPrivacyUsecase:
@@ -28,20 +28,38 @@ class UpdatePostPrivacyUsecase:
         is_private: bool
 
     def __init__(self, adapter: UpdatePostPrivacyAdapter) -> None:
+        """Initialize the usecase with its storage adapter.
+
+        Args:
+            adapter: Usecase-specific adapter wrapping the posts repository's
+                ownership-guarded privacy update and viewer-aware lookup.
+        """
         self._adapter = adapter
 
     def execute(self, request: UpdatePostPrivacyUsecase.RequestDto) -> PostEntity:
         """Change visibility through the repository's atomic ownership guard.
 
+        A post that is private to another user is reported as not found, so
+        callers cannot learn that it exists.
+
+        Args:
+            request: The post id, the authenticated caller, and the requested
+                visibility.
+
+        Returns:
+            PostEntity: The updated post as seen by its owner.
+
         Raises:
-            PostNotFoundError: No post exists for the requested id.
-            PostOwnershipRequiredError: The caller does not own the existing post.
+            PostNotFoundError: No post exists for the id, or it is private to
+                another user.
+            PostOwnershipRequiredError: The post is visible to the caller but
+                owned by someone else.
         """
         entity = self._adapter.set_privacy(
             request.post_id, request.owner_id, request.is_private
         )
         if entity is None:
-            if self._adapter.get(request.post_id) is None:
+            if self._adapter.get_for_viewer(request.post_id, request.owner_id) is None:
                 raise PostNotFoundError
             raise PostOwnershipRequiredError
         return entity
