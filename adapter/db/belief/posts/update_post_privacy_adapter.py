@@ -17,3 +17,16 @@ class UpdatePostPrivacyAdapter:
 
     def get(self, post_id: int) -> PostEntity | None:
         return self._repository.get(post_id)
+
+    def get_for_viewer(self, post_id: int, viewer_id: int | None) -> PostEntity | None:
+        """Look up a post only if it is visible to the viewer.
+
+        Args:
+            post_id: The id of the post to find.
+            viewer_id: The authenticated caller's account id, if any.
+
+        Returns:
+            PostEntity | None: The post, or None if it is missing or private to
+                someone else.
+        """
+        return self._repository.get_for_viewer(post_id, viewer_id)
