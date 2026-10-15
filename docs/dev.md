@@ -16,6 +16,7 @@
 - [Tooling status](#tooling-status)
 - [Run tests](#run-tests)
 - [View metrics](#view-metrics)
+- [Update dependencies](#update-dependencies)
 - [Run smoke tests](#run-smoke-tests)
 - [Run code coverage](#run-code-coverage)
 - [Run linting](#run-linting)
@@ -91,7 +92,7 @@ active). In PyCharm, select the same interpreter under **Settings → Project �
 Python Interpreter → Add Interpreter → Select existing →
 `.venv\Scripts\python.exe`**.
 
-Run these commands from the repository root. `../requirements-dev.txt` includes `../requirements.txt` plus coverage and hook tooling. Hook installation is required once per clone; installing the package alone does not enable Git hooks.
+Run these commands from the repository root. `../requirements-dev.txt` contains every runtime dependency from `../requirements.txt` plus coverage, hook and `uv` tooling; both are generated lock files (see [Update dependencies](#update-dependencies)). Hook installation is required once per clone; installing the package alone does not enable Git hooks.
 
 If your shell blocks activation, call the virtual environment's Python directly instead of installing into a different environment:
 
@@ -298,9 +299,9 @@ The following tooling is currently present and usable in local development:
 | pytest           | Installed in `../requirements.txt`                                            | `python -m pytest`                                                                                      |
 | Ruff             | Installed in `../requirements.txt`                                            | `python -m ruff check .`                                                                                |
 | Ruff formatter   | Included in Ruff; configured in `../pyproject.toml`                           | `python -m ruff format .`                                                                               |
-| pytest-cov       | Pinned in `../requirements-dev.txt`                                           | `python -m pytest --cov`                                                                                |
+| pytest-cov       | Pinned in `../requirements-dev.in`                                            | `python -m pytest --cov`                                                                                |
 | pytest (smoke)   | Uses `httpx`, already in `../requirements.txt`; marker in `../pyproject.toml` | `python -m pytest tests/smoke -m smoke` (app must be running)                                           |
-| pre-commit       | Pinned in `../requirements-dev.txt`; hooks in `../.pre-commit-config.yaml`    | `python -m pre_commit run --all-files`                                                                  |
+| pre-commit       | Pinned in `../requirements-dev.in`; hooks in `../.pre-commit-config.yaml`     | `python -m pre_commit run --all-files`                                                                  |
 | mypy             | Installed in `../requirements.txt`                                            | `python -m mypy core adapter application main.py`                                                       |
 | python-multipart | Installed in `../requirements.txt`                                            | No direct CLI usage — enables FastAPI's `Form`/`File` parsing for `POST /posts`'s optional image upload |
 | OpenTelemetry    | API/SDK and Prometheus exporter in `../requirements.txt`                       | Running app serves `http://127.0.0.1:9464/metrics` — see [View metrics](#view-metrics)                 |
@@ -377,6 +378,40 @@ Tests never open the port: `testsupport/metrics.py` provides a
 `recorded_metrics` fixture that records into an in-memory reader, e.g.
 `recorded_metrics.value("belief.votes", direction="up")`.
 
+## Update dependencies
+
+Direct dependencies are pinned by hand in two small source files; the
+`requirements*.txt` files that pip installs are **generated** lock files and
+must not be edited directly:
+
+| Source file             | Generated lock file      | Contents                                              |
+|-------------------------|--------------------------|-------------------------------------------------------|
+| `requirements.in`       | `requirements.txt`       | Runtime dependencies (installed on the VM and in CI)  |
+| `requirements-dev.in`   | `requirements-dev.txt`   | Runtime + dev tools (`pytest-cov`, `pre-commit`, `uv`) |
+
+The locks pin every indirect dependency too and are resolved for **Python
+3.12** (the production runtime) with platform markers (`--universal`), so the
+same files install on the VM, in CI (3.14) and on Windows/macOS.
+
+To add or change a dependency, edit the `.in` file, then regenerate both locks
+(the exact commands are also in each lock file's header):
+
+```powershell
+python -m uv pip compile --universal --python-version=3.12 --output-file=requirements.txt requirements.in
+python -m uv pip compile --universal --python-version=3.12 --output-file=requirements-dev.txt requirements.in requirements-dev.in
+python -m pip install -r requirements-dev.txt
+```
+
+Keep the `--option=value` form: the Renovate bot reads these headers and only
+accepts options written with `=`. Commit the `.in` and `.txt` changes together.
+
+Routine version bumps come from the self-hosted **Renovate** bot: a weekly
+`Belief (BE): Update all non-major dependencies` MR (plus a monthly lock
+refresh), with major updates waiting for approval on the Dependency Dashboard
+issue. Its rules are in `../renovate.json`; the runner, token and review
+checklist are documented in the shared
+[dependency updates guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/dependency-updates.md).
+
 ## Run smoke tests
 
 Smoke tests hit a real, already-running instance over HTTP — they are not run by the commands above (excluded via the `smoke` pytest marker and `addopts = "-m 'not smoke'"` in `../pyproject.toml`). Start the app first (see "Run the application" above), then in a separate terminal:
@@ -441,7 +476,7 @@ python -m pre_commit run --all-files
 
 Once installed, Git runs trailing-whitespace/end-of-file hygiene checks on all staged files, plus Ruff linting and formatting on staged Python files, before each commit. The hygiene hooks come from the `pre-commit/pre-commit-hooks` repo (downloaded on first run); Ruff hooks use the current Python environment and the Ruff version in `../requirements.txt`; keep the project virtual environment active when committing. Tests, coverage, and mypy run separately and in CI.
 
-If the formatter changes files, review and stage those changes, then retry the commit. Lint errors must be resolved before committing. After changing dependencies, rerun `python -m pip install -r requirements-dev.txt`.
+If the formatter changes files, review and stage those changes, then retry the commit. Lint errors must be resolved before committing. After changing dependencies (see [Update dependencies](#update-dependencies)), rerun `python -m pip install -r requirements-dev.txt`.
 
 ## GitLab CI/CD (build, test, deploy, and smoke stages)
 

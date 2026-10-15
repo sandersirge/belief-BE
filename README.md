@@ -164,4 +164,7 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
 - [x] FE release directories and scoped activation helper are provisioned by
   Ansible; shared prerequisites are in the
   [deployment checklist](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#deployment-checklist).
+- [x] OpenTelemetry metrics (counters, gauges, histograms) served in Prometheus
+  format on loopback-only port 9464 and verified on the VM; see
+  [design.md](docs/design.md#metrics).
 - [ ] SonarQube / SonarCloud — optional, not configured.

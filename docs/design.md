@@ -391,10 +391,19 @@ in the VM's security group. The Ansible playbook sets both values explicitly and
 fails the deploy if `/metrics` is not answering on the VM or **is** reachable
 from the controller.
 
-Excerpt of `curl -s localhost:9464/metrics` after two feed loads and one failed
-login (`otel_scope_*` labels shortened):
+Excerpt of `curl -s localhost:9464/metrics` on the production VM
+(`belief-reddit-vm`, Python 3.12) with one browser connected. Repeated
+`otel_scope_schema_url`/`otel_scope_version`/`network_protocol_version` labels
+and most buckets are omitted for brevity:
 
 ```text
+[centos@belief-reddit-vm ~]$ curl -s localhost:9464/metrics
+# HELP process_resident_memory_bytes Resident memory size in bytes.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 7.0127616e+07
+# HELP target_info Target metadata
+# TYPE target_info gauge
+target_info{service_name="belief-backend",telemetry_sdk_language="python",telemetry_sdk_name="opentelemetry",telemetry_sdk_version="1.45.1"} 1.0
 # HELP belief_votes_total Accepted vote actions on posts, by direction.
 # TYPE belief_votes_total counter
 belief_votes_total{direction="up",otel_scope_name="belief"} 0.0
@@ -402,18 +411,28 @@ belief_votes_total{direction="down",otel_scope_name="belief"} 0.0
 # HELP belief_logins_total Login attempts, by result.
 # TYPE belief_logins_total counter
 belief_logins_total{otel_scope_name="belief",result="success"} 0.0
-belief_logins_total{otel_scope_name="belief",result="failure"} 1.0
+belief_logins_total{otel_scope_name="belief",result="failure"} 0.0
 # HELP belief_websocket_connections Currently open post-feed WebSocket connections.
 # TYPE belief_websocket_connections gauge
-belief_websocket_connections{otel_scope_name="belief"} 0.0
+belief_websocket_connections{otel_scope_name="belief"} 1.0
 # HELP http_server_request_duration_seconds Duration of HTTP server requests.
 # TYPE http_server_request_duration_seconds histogram
-http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.05",otel_scope_name="fastapi"} 0.0
-http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.1",otel_scope_name="fastapi"} 2.0
-http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="+Inf",otel_scope_name="fastapi"} 2.0
-http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/posts",otel_scope_name="fastapi"} 2.0
-http_server_request_duration_seconds_sum{http_request_method="GET",http_response_status_code="200",http_route="/posts",otel_scope_name="fastapi"} 0.117
+http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.005",otel_scope_name="fastapi",url_scheme="https"} 0.0
+http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.01",otel_scope_name="fastapi",url_scheme="https"} 6.0
+http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.025",otel_scope_name="fastapi",url_scheme="https"} 9.0
+http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="+Inf",otel_scope_name="fastapi",url_scheme="https"} 9.0
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/posts",otel_scope_name="fastapi",url_scheme="https"} 9.0
+http_server_request_duration_seconds_sum{http_request_method="GET",http_response_status_code="200",http_route="/posts",otel_scope_name="fastapi",url_scheme="https"} 0.08449104498140514
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="401",http_route="/auth/me",otel_scope_name="fastapi",url_scheme="https"} 4.0
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/uploads/{image_path}",otel_scope_name="fastapi",url_scheme="https"} 21.0
 ```
+
+Reading it: the open browser tab holds one WebSocket connection; nine feed
+loads averaged about 9 ms (`_sum / _count`), six of them under 10 ms; images
+are labelled by the route template `/uploads/{image_path}`, never by file name;
+and the counters are exported at 0 before anyone has voted or logged in.
+`url_scheme="https"` comes from Nginx's forwarded protocol, while the deploy
+playbook's own loopback health check shows up as `url_scheme="http"`.
 
 `belief_post_image_size_bytes` appears after the first image upload (histograms
 cannot be pre-initialized). How to view metrics locally and on the VM is in
@@ -480,7 +499,10 @@ are in [dev.md](dev.md#run-tests).
 
 ## Tech stack and versions
 
-The repo pins the following versions in `../requirements.txt`:
+Direct dependencies are pinned in `../requirements.in` (runtime) and
+`../requirements-dev.in` (tooling); `../requirements.txt` and
+`../requirements-dev.txt` are generated lock files (see
+[dev.md](dev.md#update-dependencies)). Current direct pins:
 
 - Python: development prerequisite 3.12+ (3.14 recommended); CI/Ruff target 3.14; production
   runtime 3.12, checked by the CI compatibility job (see
@@ -499,7 +521,10 @@ The repo pins the following versions in `../requirements.txt`:
   (the Python Prometheus exporter is only published with pre-release `b`
   versions) and `prometheus_client` 0.26.0 — see [Metrics](#metrics)
 
-Development-only tooling (`../requirements-dev.txt`): pytest-cov 7.1.0, pre-commit 4.6.2.
+Development-only tooling (`../requirements-dev.in`): pytest-cov 7.1.0, pre-commit 4.6.2, uv 0.13.1 (generates the lock files).
+
+Version bumps arrive as weekly Renovate merge requests (`../renovate.json`), so
+update this list when merging one that changes a direct pin.
 
 ## Future extension points
 

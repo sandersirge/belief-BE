@@ -1,0 +1,47 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Weekly dependency MR for belief-BE. Runner and token: belief-docs docs/dependency-updates.md.",
+  "extends": ["config:recommended", "group:allNonMajor", ":dependencyDashboard"],
+  "timezone": "Europe/Tallinn",
+  "schedule": ["before 9am on monday"],
+  "branchPrefix": "feature-Belief-BE-renovate-",
+  "commitMessagePrefix": "Belief (BE):",
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 1,
+  "branchConcurrentLimit": 1,
+  "prHourlyLimit": 0,
+  "major": {
+    "dependencyDashboardApproval": true
+  },
+  "pip_requirements": {
+    "enabled": false
+  },
+  "pip_setup": {
+    "enabled": false
+  },
+  "pip-compile": {
+    "managerFilePatterns": ["/(^|/)requirements(-dev)?\\.txt$/"],
+    "lockFileMaintenance": {
+      "enabled": true,
+      "schedule": ["before 9am on the first day of the month"]
+    }
+  },
+  "pre-commit": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "OpenTelemetry API/SDK (1.x) and the Prometheus exporter (0.x beta) are released in lockstep and must move together.",
+      "matchPackageNames": ["opentelemetry-api", "opentelemetry-sdk", "opentelemetry-exporter-prometheus"],
+      "groupName": "OpenTelemetry",
+      "dependencyDashboardApproval": false
+    },
+    {
+      "description": "Python CI images: 3.14 is the CI runtime and 3.12 mirrors production; changing either is a deliberate decision, not a routine bump.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["python"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    }
+  ]
+}
