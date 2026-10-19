@@ -355,6 +355,9 @@ shared [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-doc
 | `belief_post_image_size_bytes`         | `belief.post.image.size` (Histogram, bytes)        | Size of each image accepted with a new post                      | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif`                                           |
 | `http_server_request_duration_seconds` | `http.server.request.duration` (Histogram, seconds) | Duration of every HTTP request (FastAPI built-in)                | `http_request_method`, `http_route` (route template, e.g. `/posts/{post_id}/upvote`; empty if unmatched), `http_response_status_code`, `url_scheme`, `network_protocol_version` |
 | `http_server_active_requests`          | `http.server.active_requests` (UpDownCounter → gauge) | In-flight HTTP requests (FastAPI built-in)                       | `http_request_method`, `url_scheme`                                                                                      |
+| `app_build_info`                       | `app.build.info` (Gauge)                           | Always 1; names the running build                                | `version` = the deployed commit's short SHA (one value per deploy)                                                       |
+| `app_deploy_timestamp_seconds`         | `app.deploy.timestamp` (Gauge, seconds)            | Unix time the running version was deployed                       | none                                                                                                                     |
+| `app_commit_timestamp_seconds`         | `app.commit.timestamp` (Gauge, seconds)            | Unix time of the deployed commit                                 | none                                                                                                                     |
 
 Every series also carries `otel_scope_name` (`belief` for our instruments,
 `fastapi` for the built-in ones), and `target_info{service_name="belief-backend"}`
@@ -371,6 +374,20 @@ latency or upload size. Durations are recorded in seconds and sizes in bytes;
 both histograms use explicit boundaries (FastAPI: 0.005 … 10 s; images: 10 kB …
 10 MiB, the upload limit) because the SDK's millisecond-style defaults
 (0, 5, 10, 25 … 10000) would put every observation in one bucket.
+
+**Build and delivery metrics.** `app_build_info` is the course's mandatory
+build metric; the two timestamps exist for the delivery-metrics analysis. All
+three are set once at startup from `APP_VERSION`, `APP_DEPLOYED_AT` and
+`APP_COMMIT_TIMESTAMP`, which the deploy job writes into
+`/etc/belief/backend.env` (`unknown`/0 locally). The deploy time comes from the
+pipeline, not from process start, so a `systemctl restart belief-be` does not
+look like a deployment: a deployment is a change of
+`app_deploy_timestamp_seconds` (or of the `version` label), and its lead time
+for changes is `app_deploy_timestamp_seconds - app_commit_timestamp_seconds`.
+`app_build_info` carries no commit time because a timestamp label would create
+a new series on every deploy for no extra information. Gauges fit because each
+value is a current state that a later deploy replaces, not an accumulating
+total.
 
 **Bounded labels only.** Each label takes values from a small fixed set; route
 labels are templates, never raw paths. Usernames, user/post ids, session ids
@@ -397,7 +414,8 @@ from the controller.
 Excerpt of `curl -s localhost:9464/metrics` on the production VM
 (`belief-reddit-vm`, Python 3.12) with one browser connected. Repeated
 `otel_scope_schema_url`/`otel_scope_version`/`network_protocol_version` labels
-and most buckets are omitted for brevity:
+and most buckets are omitted for brevity; the `app_*` values are shown as
+placeholders because they change with every deploy:
 
 ```text
 [centos@belief-reddit-vm ~]$ curl -s localhost:9464/metrics
@@ -407,6 +425,15 @@ process_resident_memory_bytes 7.0127616e+07
 # HELP target_info Target metadata
 # TYPE target_info gauge
 target_info{service_name="belief-backend",telemetry_sdk_language="python",telemetry_sdk_name="opentelemetry",telemetry_sdk_version="1.45.1"} 1.0
+# HELP app_build_info Always 1; the version label names the deployed build.
+# TYPE app_build_info gauge
+app_build_info{otel_scope_name="belief",version="<short SHA>"} 1.0
+# HELP app_deploy_timestamp_seconds Unix time the running version was deployed.
+# TYPE app_deploy_timestamp_seconds gauge
+app_deploy_timestamp_seconds{otel_scope_name="belief"} <deploy time>
+# HELP app_commit_timestamp_seconds Unix time of the deployed commit.
+# TYPE app_commit_timestamp_seconds gauge
+app_commit_timestamp_seconds{otel_scope_name="belief"} <commit time>
 # HELP belief_votes_total Accepted vote actions on posts, by direction.
 # TYPE belief_votes_total counter
 belief_votes_total{direction="up",otel_scope_name="belief"} 0.0

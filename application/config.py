@@ -16,6 +16,7 @@ DEFAULT_UPLOAD_DIR = "uploads"
 # port is unreachable from other hosts even if a firewall rule is missing.
 DEFAULT_METRICS_HOST = "127.0.0.1"
 DEFAULT_METRICS_PORT = 9464
+DEFAULT_APP_VERSION = "unknown"
 
 
 def get_database_url() -> str:
@@ -97,3 +98,38 @@ def get_metrics_port() -> int:
     application port.
     """
     return int(os.environ.get("METRICS_PORT", str(DEFAULT_METRICS_PORT)))
+
+
+def get_app_version() -> str:
+    """Return the deployed application version for `app_build_info`.
+
+    Reads `APP_VERSION`, which the deploy sets to the commit's short SHA;
+    defaults to `unknown` for local development.
+    """
+    return os.environ.get("APP_VERSION") or DEFAULT_APP_VERSION
+
+
+def get_app_deployed_at() -> float:
+    """Return when this version was deployed, as Unix seconds.
+
+    Reads `APP_DEPLOYED_AT`, written once per deploy by the pipeline, so a
+    plain service restart keeps the same value. Defaults to 0 (unknown).
+    """
+    return _read_unix_seconds("APP_DEPLOYED_AT")
+
+
+def get_app_commit_timestamp() -> float:
+    """Return when the deployed commit was made, as Unix seconds.
+
+    Reads `APP_COMMIT_TIMESTAMP`, taken from GitLab's `CI_COMMIT_TIMESTAMP`.
+    Defaults to 0 (unknown).
+    """
+    return _read_unix_seconds("APP_COMMIT_TIMESTAMP")
+
+
+def _read_unix_seconds(name: str) -> float:
+    raw = os.environ.get(name, "")
+    try:
+        return float(raw)
+    except ValueError:
+        return 0.0

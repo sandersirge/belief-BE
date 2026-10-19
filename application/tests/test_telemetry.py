@@ -49,6 +49,24 @@ def test_metrics_are_served_in_prometheus_text_format(metrics_server: MetricsSer
     assert 'service_name="belief-backend"' in body
 
 
+def test_build_info_is_exported_under_its_prometheus_names(
+    metrics_server: MetricsServer,
+):
+    metrics = BeliefMetrics(metrics_server.provider.get_meter(METER_NAME))
+    metrics.record_build("e6451a4", 1_760_900_000, 1_760_890_000)
+
+    body = _scrape(metrics_server)
+
+    for family in (
+        "app_build_info",
+        "app_deploy_timestamp_seconds",
+        "app_commit_timestamp_seconds",
+    ):
+        assert f"# TYPE {family} gauge" in body
+    assert 'app_build_info{otel_scope_name="belief"' in body
+    assert 'version="e6451a4"' in body
+
+
 def test_values_change_between_scrapes(metrics_server: MetricsServer):
     metrics = BeliefMetrics(metrics_server.provider.get_meter(METER_NAME))
     metrics.record_vote("down")

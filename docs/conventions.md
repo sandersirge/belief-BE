@@ -173,8 +173,8 @@ Ruff is configured in `pyproject.toml` with an explicit, curated rule set:
 `E`, `W`, `F`, `I`, `UP`, `B`, `C4`, `SIM`, `N`, `RUF`, `PTH`, `PT`, `S`,
 `ARG`, and `PERF`. `TRY003` is ignored; Bandit's `S101` is allowed in tests.
 The formatter uses double quotes, spaces, an 88-character line length, and
-`target-version = "py314"`. Pre-commit runs whitespace/end-of-file checks and
-Ruff lint/format hooks on staged files.
+`target-version = "py314"`. Pre-commit runs whitespace/end-of-file checks, a
+gitleaks secret scan and Ruff lint/format hooks on staged files.
 
 CI runs build, lint, type-check, and test jobs on Python 3.14, matching Ruff's
 configured target. A separate Python 3.12 compatibility job installs runtime
@@ -183,7 +183,8 @@ Production uses Python 3.12 on the VM. The compatibility job checks that
 runtime; it does not upgrade or change the deployment interpreter. The
 development guide lists Python 3.12 or newer (3.14 recommended) as a prerequisite.
 
-CI also includes GitLab's SAST and Secret Detection templates. SonarQube or
+CI also includes GitLab's SAST and Secret Detection templates, and a blocking
+gitleaks `secrets-scan` job; pre-commit runs gitleaks on staged files. SonarQube or
 SonarCloud is optional and not configured. There is no Dependency Scanning
 job configured in this repository.
 

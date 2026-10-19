@@ -12,5 +12,11 @@ coverage.xml
 .env
 uploads/
 
-# Local AI-assistant (Codex) configuration: machine-specific, never commit
+# Personal editor, AI assistant and MCP configuration (kept local, never shared)
+.claude/
 .codex/
+.cursor/
+.gemini/
+.vscode/
+.mcp.json
+*.tmp

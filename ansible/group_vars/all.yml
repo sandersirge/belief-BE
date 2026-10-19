@@ -35,6 +35,13 @@ backend_bind_port: 8000
 metrics_bind_host: 127.0.0.1
 metrics_bind_port: 9464
 
+# Grafana Alloy (roles/alloy) scrapes that port over loopback and pushes to
+# the course monitoring system. The team slug is the ETAIS project name
+# (lowercase, no spaces) and is also the remote-write path segment.
+alloy_team: belife
+alloy_scrape_interval: 60s
+alloy_remote_write_url: "https://metrics.kubernetes.devops.cs.ut.ee/{{ alloy_team }}/prometheus/api/v1/write"
+
 # Angular build output, served directly by Nginx. Deployed by belief-FE's
 # own pipeline; Ansible preserves the active release on subsequent runs.
 frontend_dir: /var/www/belief
