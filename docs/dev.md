@@ -529,52 +529,48 @@ The playbook enforces the shared
 [network and upload limits](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#proxy-and-session-integration).
 Keep HTTP and HTTPS templates consistent when changing them.
 
-### Browser security headers and CSP review
+### Browser security headers and CSP
 
 The Nginx vhost templates managed by this repository are
 `ansible/roles/nginx/templates/belief-http.conf.j2` and
-`ansible/roles/nginx/templates/belief-https.conf.j2`. They add
-`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and
-`Referrer-Policy: strict-origin-when-cross-origin`. The CSP is deliberately
-sent as `Content-Security-Policy-Report-Only`; it does not block resources:
+`ansible/roles/nginx/templates/belief-https.conf.j2`. They enforce
+`Content-Security-Policy` and add `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`.
+The HTTPS policy value is:
 
 ```text
-default-src 'self'; base-uri 'self'; object-src 'none';
-frame-ancestors 'none'; form-action 'self'; script-src 'self';
-style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:;
-connect-src 'self' wss://<production-host>
+default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{{ domain_name }}
 ```
 
-For the configured `belief-reddit-vm.cloud.ut.ee` host, the WebSocket source is
-`wss://belief-reddit-vm.cloud.ut.ee`. The temporary HTTP-serving vhost
-substitutes `ws://belief-reddit-vm.cloud.ut.ee`. Same-origin `/api` requests
-and `/uploads` images are covered by `'self'`; the explicit WebSocket source
-allows the live feed. No `unsafe-inline` or `unsafe-eval` source is granted. In
-report-only mode Angular style/script requirements and any other unexpected
-dependencies can be assessed before the policy is enforced.
+The HTTP-serving template differs only in the WebSocket scheme, using
+`ws://{{ domain_name }}` in place of `wss://{{ domain_name }}`. Same-origin
+`/api` requests and `/uploads` images are covered by `'self'`; the explicit
+WebSocket source allows the live feed. Angular inserts component styles into
+runtime `<style>` elements, so `style-src` permits `'unsafe-inline'`; inline
+CSS cannot execute code. `script-src` remains strict (`'self'` only), with no
+`'unsafe-inline'` or `'unsafe-eval'`. The FE production build disables
+critical-CSS inlining, preventing Beasties from adding inline `<script>` and
+`<style>` elements to `index.html`.
 
-Before enforcing CSP, an infrastructure/frontend reviewer should deploy this
-report-only configuration to a non-production environment and:
+Check after deployment in a clean browser: in DevTools Network, inspect the
+document response and confirm `Content-Security-Policy` is present with no
+alternate CSP header. Then test sign-in and
+registration, password change, post creation with and without an image, voting,
+the privacy toggle, live updates in a second tab, and reloading a deep link.
+Confirm the application is styled and functional and the Console has no CSP
+messages.
 
-1. Open the application in a clean browser session and inspect DevTools Console
-   for CSP report-only violations across sign-in, post creation, voting,
-   privacy changes, image display, and client-side navigation.
-2. In Network, confirm the expected same-origin `/api` calls, `/uploads`
-   resources, and `/api/ws/posts` WebSocket handshake work. Check that images,
-   fonts, and Angular styles/scripts load without unexpected external origins.
-3. Investigate each violation at its source. If inline Angular styles are
-   genuinely required, prefer nonces or hashes; do not add `unsafe-inline` or
-   `unsafe-eval` without demonstrating why safer alternatives are not viable.
-4. Repeat after frontend changes, then review and approve a separate change to
-   enforce `Content-Security-Policy`. Do not deploy an enforcement change
-   without infrastructure approval.
+### Changing the CSP
 
-This initial policy has no report collector endpoint, so violations are visible
-in the browser developer console during testing rather than centrally
-aggregated. Normal deployment review remains the Ansible playbook's
-`nginx -t` validation; that syntax check does not prove the policy is compatible
-with the production frontend. No production deployment is performed by this
-change.
+Get infrastructure approval before changing the policy. To assess a proposed
+policy safely, temporarily rename the `Content-Security-Policy` header to
+`Content-Security-Policy-Report-Only`, deploy it, and complete the browser
+walkthrough above with DevTools Console open. Resolve all CSP messages, then
+restore `Content-Security-Policy` before merging and deploying the policy
+change. Keep the FE `styles.inlineCritical` setting disabled; deploy that
+frontend change before or together with any policy that disallows inline
+scripts. The policy has no report collector, so violations are visible only in
+the browser console.
 
 ### Frontend release contract
 
