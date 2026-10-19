@@ -269,8 +269,11 @@ transport, then delegates post creation to
 session; anonymous display does not discard internal ownership. The shared
 [posts and permissions contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#posts-and-permissions)
 defines the wire behavior. The BE upload implementation accepts up to 10 MiB and
-serves `/uploads/...` through an authorization-aware route, not a public static
-mount; deployment proxy details are in [dev.md](dev.md#vm-deployment).
+checks image signatures against the declared PNG, JPEG, WebP, or GIF type. Stored
+extensions are selected by the server, and `/uploads/...` is served with an
+explicit image media type, `nosniff`, and restrictive content security policy
+through an authorization-aware route, not a public static mount. Deployment
+proxy details are in [dev.md](dev.md#vm-deployment).
 
 ### GET /posts
 

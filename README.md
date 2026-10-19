@@ -148,9 +148,10 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
   unit/integration coverage gate is 90%. GitLab SAST and Secret Detection are
   enabled; Dependency Scanning is not configured. The badge reports the
   `coverage-report` job on `main` (green at 50%+).
-- Only protected-`main` push pipelines can deploy: Ansible deployment is manual,
-  serialized, and followed by a public health smoke check. See the
-  [BE runbook](docs/dev.md#vm-deployment) for operator procedures and
+- Only protected-`main` push pipelines can deploy: after all earlier pipeline
+  stages succeed, Ansible deployment runs automatically, is serialized, and is
+  followed by a public health smoke check. See the
+  [BE runbook](docs/dev.md#vm-deployment) for deployment details and
   `.gitlab-ci.yml` for exact job conditions.
 
 ## Current Status

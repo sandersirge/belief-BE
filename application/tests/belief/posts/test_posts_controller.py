@@ -18,6 +18,7 @@ from testsupport.repositories import MakePost
 OWNER = AccountEntity(id=1, username="test_user")
 OTHER = AccountEntity(id=2, username="other_user")
 ORIGIN = {"Origin": "http://localhost:4200"}
+PNG_BYTES = b"\x89PNG\r\n\x1a\nfake-image-bytes"
 
 
 @pytest.fixture
@@ -84,6 +85,36 @@ def test_create_post_can_hide_the_account_username(
     assert response.json()["author"] == "anonymous"
     assert response.json()["is_anonymous"] is True
     assert posts_repository.create_post.call_args.kwargs["owner_id"] == 1
+
+
+@pytest.mark.usefixtures("echo_create")
+def test_post_markup_like_text_is_returned_as_plain_json_text(
+    owner: TestClient, posts_repository: MagicMock
+):
+    title = "<script>alert(1)</script>"
+    content = '<img src=x onerror="alert(1)">'
+    posts_repository.get_for_viewer.return_value = PostEntity(
+        id=1,
+        title=title,
+        content=content,
+        author=OWNER.username,
+        upvotes=0,
+        downvotes=0,
+        owner_id=OWNER.id,
+    )
+
+    with owner.websocket_connect("/ws/posts", headers=ORIGIN) as websocket:
+        response = owner.post("/posts", data={"title": title, "content": content})
+        event = websocket.receive_json()
+
+    assert response.status_code == 201
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.json()["title"] == title
+    assert response.json()["content"] == content
+    assert event["type"] == "post.created"
+    assert event["post"]["title"] == title
+    assert event["post"]["content"] == content
 
 
 def test_visitors_can_browse_without_owner_or_vote_data(
@@ -237,18 +268,18 @@ def test_create_post_with_image_saves_it_and_returns_its_url(
     response = owner.post(
         "/posts",
         data={"title": "Title", "content": "Hello"},
-        files={"image": ("test.png", b"fake-image-bytes", "image/png")},
+        files={"image": ("untrusted.html", PNG_BYTES, "image/png")},
     )
 
     assert response.status_code == 201
     assert response.json()["image_url"].endswith(".png")
     image_path = posts_repository.create_post.call_args.kwargs["image_path"]
-    assert (tmp_path / image_path).read_bytes() == b"fake-image-bytes"
+    assert (tmp_path / image_path).read_bytes() == PNG_BYTES
     size = recorded_metrics.histogram(
         "belief.post.image.size", content_type="image/png"
     )
     assert size is not None
-    assert (size.count, size.sum) == (1, len(b"fake-image-bytes"))
+    assert (size.count, size.sum) == (1, len(PNG_BYTES))
 
 
 @pytest.mark.usefixtures("echo_create")
@@ -256,7 +287,7 @@ def test_create_post_allows_image_only(owner: TestClient):
     response = owner.post(
         "/posts",
         data={"title": "Title"},
-        files={"image": ("test.png", b"fake-image-bytes", "image/png")},
+        files={"image": ("test.png", PNG_BYTES, "image/png")},
     )
 
     assert response.status_code == 201
@@ -288,6 +319,12 @@ def test_create_post_allows_title_at_max_length(owner: TestClient):
             {"image": ("test.txt", b"not an image", "text/plain")},
             400,
             "Unsupported image type",
+        ),
+        (
+            {"title": "Title", "content": "Hello"},
+            {"image": ("attack.png", b"<script>alert(1)</script>", "image/png")},
+            400,
+            "Image content does not match its declared type",
         ),
         (
             {"title": "Title", "content": "Hello"},
@@ -326,7 +363,25 @@ def test_post_images_are_served_only_when_their_post_is_visible(
     assert response.status_code == 200
     assert response.content == b"image-bytes"
     assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["content-type"] == "image/png"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["content-security-policy"] == "default-src 'none'; sandbox"
     posts_repository.can_view_image.assert_called_with("posts/private.png", 1)
+
+
+def test_legacy_html_upload_is_not_served_as_html(
+    owner: TestClient, posts_repository: MagicMock, tmp_path
+):
+    (tmp_path / "posts").mkdir()
+    (tmp_path / "posts" / "legacy.html").write_text(
+        "<script>alert(1)</script>", encoding="utf-8"
+    )
+    posts_repository.can_view_image.return_value = True
+
+    response = owner.get("/uploads/posts/legacy.html")
+
+    assert response.status_code == 404
+    assert "text/html" not in response.headers.get("content-type", "")
 
 
 def test_visible_image_without_a_file_on_disk_is_404(
