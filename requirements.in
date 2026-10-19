@@ -1,13 +1,13 @@
 # Direct runtime dependencies, pinned. requirements.txt is generated from this
 # file; edit here, then regenerate (see docs/dev.md#update-dependencies):
 #   uv pip compile --universal --python-version=3.12 --output-file=requirements.txt requirements.in
-fastapi==0.143.0
+fastapi==0.146.0
 uvicorn==0.54.0
 websockets==17.2
 pytest==9.1.1
 httpx==0.28.1
 mypy==2.4.0
-ruff==0.17.0
+ruff==0.17.1
 psycopg[binary]==3.3.6
 python-multipart==0.0.32
 argon2-cffi==25.1.0

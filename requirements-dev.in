@@ -2,5 +2,5 @@
 # file together with requirements.in (see docs/dev.md#update-dependencies):
 #   uv pip compile --universal --python-version=3.12 --output-file=requirements-dev.txt requirements.in requirements-dev.in
 pytest-cov==7.1.0
-pre-commit==4.6.2
+pre-commit==4.7.0
 uv==0.13.1

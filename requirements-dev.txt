@@ -30,7 +30,7 @@ coverage==7.16.2
     # via pytest-cov
 distlib==0.4.3
     # via virtualenv
-fastapi==0.143.0
+fastapi==0.146.0
     # via -r requirements.in
 filelock==4.2.0
     # via
@@ -87,7 +87,7 @@ pluggy==1.6.0
     # via
     #   pytest
     #   pytest-cov
-pre-commit==4.6.2
+pre-commit==4.7.0
     # via -r requirements-dev.in
 prometheus-client==0.26.0
     # via opentelemetry-exporter-prometheus
@@ -115,7 +115,7 @@ python-multipart==0.0.32
     # via -r requirements.in
 pyyaml==6.0.3
     # via pre-commit
-ruff==0.17.0
+ruff==0.17.1
     # via -r requirements.in
 starlette==1.7.0
     # via fastapi
