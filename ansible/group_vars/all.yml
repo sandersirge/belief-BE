@@ -62,7 +62,7 @@ python_executable: /usr/bin/python3.12
 # and the backend under one domain) -- default to no extra CORS origins
 # and relative /uploads/... URLs. Override via --extra-vars if that ever
 # changes (e.g. a separately hosted frontend).
-cors_origins: "https://www.{{ domain_name }}"
+cors_origins: "https://{{ domain_name }}"
 public_base_url: ""
 
 # TLS is OFF by default. Flip to true via --extra-vars only after HTTP has
