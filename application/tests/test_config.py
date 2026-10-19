@@ -1,12 +1,16 @@
 """Unit tests for application configuration (no live database required)."""
 
 from application.config import (
+    DEFAULT_APP_VERSION,
     DEFAULT_CORS_ORIGINS,
     DEFAULT_LOCAL_DATABASE_URL,
     DEFAULT_METRICS_HOST,
     DEFAULT_METRICS_PORT,
     DEFAULT_PUBLIC_BASE_URL,
     DEFAULT_UPLOAD_DIR,
+    get_app_commit_timestamp,
+    get_app_deployed_at,
+    get_app_version,
     get_cors_origins,
     get_database_url,
     get_metrics_host,
@@ -113,3 +117,35 @@ def test_metrics_endpoint_uses_environment_overrides(monkeypatch) -> None:
 
     assert get_metrics_host() == "10.0.0.5"
     assert get_metrics_port() == 9999
+
+
+def test_build_info_defaults_to_unknown_for_local_dev(monkeypatch) -> None:
+    """Without pipeline values the build is unknown and timestamps are 0."""
+    for name in ("APP_VERSION", "APP_DEPLOYED_AT", "APP_COMMIT_TIMESTAMP"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert get_app_version() == DEFAULT_APP_VERSION == "unknown"
+    assert get_app_deployed_at() == 0
+    assert get_app_commit_timestamp() == 0
+
+
+def test_build_info_reads_pipeline_values(monkeypatch) -> None:
+    """The deploy writes the short SHA and Unix-second timestamps."""
+    monkeypatch.setenv("APP_VERSION", "e6451a4")
+    monkeypatch.setenv("APP_DEPLOYED_AT", "1760900000")
+    monkeypatch.setenv("APP_COMMIT_TIMESTAMP", "1760890000")
+
+    assert get_app_version() == "e6451a4"
+    assert get_app_deployed_at() == 1_760_900_000
+    assert get_app_commit_timestamp() == 1_760_890_000
+
+
+def test_build_info_ignores_blank_or_malformed_values(monkeypatch) -> None:
+    """A missing pipeline value must not stop the backend from starting."""
+    monkeypatch.setenv("APP_VERSION", "")
+    monkeypatch.setenv("APP_DEPLOYED_AT", "not-a-number")
+    monkeypatch.setenv("APP_COMMIT_TIMESTAMP", "")
+
+    assert get_app_version() == "unknown"
+    assert get_app_deployed_at() == 0
+    assert get_app_commit_timestamp() == 0

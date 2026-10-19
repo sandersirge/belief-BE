@@ -1,0 +1,5 @@
+---
+- name: Reload alloy
+  ansible.builtin.systemd:
+    name: alloy
+    state: reloaded

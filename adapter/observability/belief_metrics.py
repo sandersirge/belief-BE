@@ -10,6 +10,9 @@ built-in OpenTelemetry support records the standard
 `http.server.request.duration` histogram and `http.server.active_requests`
 gauge, labelled by route template, once the SDK is installed.
 
+`app_build_info` and the deploy/commit timestamps describe the running build
+for the delivery metrics; they are set once at startup.
+
 Every attribute is bounded to a small, known set of values (see
 `docs/design.md#metrics`). Never attach usernames, user/post ids or raw URLs:
 each distinct value becomes its own Prometheus time series.
@@ -72,6 +75,20 @@ class BeliefMetrics:
             description="Size of images accepted with new posts.",
             explicit_bucket_boundaries_advisory=list(IMAGE_SIZE_BUCKETS_BYTES),
         )
+        self.build_info = meter.create_gauge(
+            "app.build.info",
+            description="Always 1; the version label names the deployed build.",
+        )
+        self.deploy_timestamp = meter.create_gauge(
+            "app.deploy.timestamp",
+            unit="s",
+            description="Unix time the running version was deployed.",
+        )
+        self.commit_timestamp = meter.create_gauge(
+            "app.commit.timestamp",
+            unit="s",
+            description="Unix time of the deployed commit.",
+        )
 
     def record_vote(self, direction: VoteDirection) -> None:
         """Count one accepted upvote or downvote action."""
@@ -111,6 +128,25 @@ class BeliefMetrics:
                 label stays bounded.
         """
         self.image_upload_size.record(size_bytes, {"content_type": content_type})
+
+    def record_build(
+        self, version: str, deployed_at: float, committed_at: float
+    ) -> None:
+        """Publish which build is running, once at startup.
+
+        The deploy and commit times come from the pipeline, not the process,
+        so a service restart does not look like a new deployment. Their
+        difference is the deployment's lead time for changes.
+
+        Args:
+            version: The deployed commit's short SHA; one value per deploy,
+                so the label stays bounded.
+            deployed_at: Unix seconds the deploy job ran (0 if unknown).
+            committed_at: Unix seconds of the deployed commit (0 if unknown).
+        """
+        self.build_info.set(1, {"version": version})
+        self.deploy_timestamp.set(deployed_at)
+        self.commit_timestamp.set(committed_at)
 
 
 _metrics = BeliefMetrics(metrics.get_meter(METER_NAME))

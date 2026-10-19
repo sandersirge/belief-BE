@@ -56,3 +56,13 @@ def test_image_sizes_use_explicit_byte_buckets(recorded_metrics: RecordedMetrics
     assert tuple(point.explicit_bounds) == IMAGE_SIZE_BUCKETS_BYTES
     # 123 456 B falls in the (100 000, 250 000] bucket, not the overflow bucket.
     assert point.bucket_counts[IMAGE_SIZE_BUCKETS_BYTES.index(250_000)] == 1
+
+
+def test_build_info_names_the_version_and_its_pipeline_timestamps(
+    recorded_metrics: RecordedMetrics,
+):
+    get_metrics().record_build("e6451a4", 1_760_900_000, 1_760_890_000)
+
+    assert recorded_metrics.value("app.build.info", version="e6451a4") == 1
+    assert recorded_metrics.value("app.deploy.timestamp") == 1_760_900_000
+    assert recorded_metrics.value("app.commit.timestamp") == 1_760_890_000

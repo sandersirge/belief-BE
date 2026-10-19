@@ -146,7 +146,7 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
 
 - `.gitlab-ci.yml` runs build, lint, type-check, and test on pushes; the combined
   unit/integration coverage gate is 90%. GitLab SAST and Secret Detection are
-  enabled; Dependency Scanning is not configured. The badge reports the
+  enabled, and a gitleaks `secrets-scan` job fails the pipeline on any secret; Dependency Scanning is not configured. The badge reports the
   `coverage-report` job on `main` (green at 50%+).
 - Only protected-`main` push pipelines can deploy: after all earlier pipeline
   stages succeed, Ansible deployment runs automatically, is serialized, and is

@@ -23,6 +23,9 @@ from adapter.web.belief.posts.posts_websocket_controller import (
 )
 from application.composition import get_posts_repository
 from application.config import (
+    get_app_commit_timestamp,
+    get_app_deployed_at,
+    get_app_version,
     get_cors_origins,
     get_metrics_host,
     get_metrics_port,
@@ -45,6 +48,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         get_metrics_host(), get_metrics_port()
     )
     get_metrics().initialize_series()  # pragma: no cover
+    get_metrics().record_build(  # pragma: no cover
+        get_app_version(), get_app_deployed_at(), get_app_commit_timestamp()
+    )
     try:  # pragma: no cover
         yield
     finally:  # pragma: no cover

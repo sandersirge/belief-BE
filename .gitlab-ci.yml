@@ -24,6 +24,20 @@ sast:
 secret_detection:
   stage: test
 
+# Blocking secret scan: GitLab's secret_detection job above reports findings
+# but always succeeds. This one fails the pipeline (and so blocks deploy) on
+# any finding in the checked-out tree; --redact keeps the secret out of the log.
+secrets-scan:
+  stage: test
+  image:
+    name: zricethezav/gitleaks:v8.30.1
+    entrypoint: [""]
+  dependencies: []
+  needs: []
+  script:
+    - gitleaks dir --no-banner --redact --verbose --exit-code 1 .
+  allow_failure: false
+
 build:
   stage: build
   image: python:3.14
@@ -169,6 +183,8 @@ deploy:
       /tmp/ansible-venv/bin/ansible-playbook -i ansible/inventory.ini ansible/site.yml \
         --extra-vars "artifact_path=$(pwd)/dist/belief-be-${CI_COMMIT_SHORT_SHA}.tar.gz" \
         --extra-vars "app_version=${CI_COMMIT_SHORT_SHA}" \
+        --extra-vars "app_commit_timestamp=$(date -u -d "$CI_COMMIT_TIMESTAMP" +%s)" \
+        --extra-vars "app_deployed_at=$(date -u +%s)" \
         --extra-vars "$tls_vars"
 
 smoke-tests:

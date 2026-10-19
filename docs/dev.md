@@ -24,11 +24,13 @@
 - [Run type checks](#run-type-checks)
 - [Run pre-commit checks](#run-pre-commit-checks)
 - [GitLab CI/CD (build, test, deploy, and smoke stages)](#gitlab-cicd-build-test-deploy-and-smoke-stages)
+  - [Secrets detection](#secrets-detection)
 - [VM deployment](#vm-deployment)
   - [Frontend release contract](#frontend-release-contract)
   - [Required GitLab CI/CD variables](#required-gitlab-cicd-variables)
   - [Running the playbook manually](#running-the-playbook-manually)
   - [First-time HTTPS setup](#first-time-https-setup)
+  - [Metrics push with Grafana Alloy](#metrics-push-with-grafana-alloy)
   - [Troubleshooting a VM deploy](#troubleshooting-a-vm-deploy)
 - [Development workflow](#development-workflow)
 - [Troubleshooting](#troubleshooting)
@@ -374,6 +376,16 @@ each type are in [design.md](design.md#metrics). Override the address with
 `METRICS_HOST`/`METRICS_PORT` only for local experiments; keep the host on
 loopback everywhere else.
 
+`app_build_info{version="<short SHA>"}` names the running build, and
+`app_deploy_timestamp_seconds` / `app_commit_timestamp_seconds` give the
+deploy and commit times. Locally they report `unknown` and 0; on the VM the
+deploy job writes `APP_VERSION`, `APP_DEPLOYED_AT` and `APP_COMMIT_TIMESTAMP`
+into `/etc/belief/backend.env`:
+
+```bash
+curl -s localhost:9464/metrics | grep -E "^app_"
+```
+
 Tests never open the port: `testsupport/metrics.py` provides a
 `recorded_metrics` fixture that records into an in-memory reader, e.g.
 `recorded_metrics.value("belief.votes", direction="up")`.
@@ -474,13 +486,45 @@ python -m pre_commit install
 python -m pre_commit run --all-files
 ```
 
-Once installed, Git runs trailing-whitespace/end-of-file hygiene checks on all staged files, plus Ruff linting and formatting on staged Python files, before each commit. The hygiene hooks come from the `pre-commit/pre-commit-hooks` repo (downloaded on first run); Ruff hooks use the current Python environment and the Ruff version in `../requirements.txt`; keep the project virtual environment active when committing. Tests, coverage, and mypy run separately and in CI.
+Once installed, Git runs trailing-whitespace/end-of-file hygiene checks and a [gitleaks](https://github.com/gitleaks/gitleaks) secret scan on all staged files, plus Ruff linting and formatting on staged Python files, before each commit. The hygiene hooks come from the `pre-commit/pre-commit-hooks` repo (downloaded on first run); the gitleaks hook scans the staged changes with the `gitleaks` binary on your `PATH` (install it once with `winget install Gitleaks.Gitleaks`, or `brew install gitleaks` on macOS); Ruff hooks use the current Python environment and the Ruff version in `../requirements.txt`; keep the project virtual environment active when committing. Tests, coverage, and mypy run separately and in CI.
 
 If the formatter changes files, review and stage those changes, then retry the commit. Lint errors must be resolved before committing. After changing dependencies (see [Update dependencies](#update-dependencies)), rerun `python -m pip install -r requirements-dev.txt`.
 
 ## GitLab CI/CD (build, test, deploy, and smoke stages)
 
-`../.gitlab-ci.yml` runs a `build` job in the `build` stage, a separate Python 3.12 compatibility check, Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, and `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates). No job needs a database: the repositories and `connection.py` are covered by mocked-connection tests, so CI runs the same suite as local development and nothing is omitted from the coverage gate. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+`../.gitlab-ci.yml` runs a `build` job in the `build` stage, a separate Python 3.12 compatibility check, Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates), and `secrets-scan` runs gitleaks as a blocking check (see [Secrets detection](#secrets-detection)). No job needs a database: the repositories and `connection.py` are covered by mocked-connection tests, so CI runs the same suite as local development and nothing is omitted from the coverage gate. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+
+### Secrets detection
+
+Secrets never live in the repository or in job output:
+
+- **Storage.** Production secrets are GitLab CI/CD variables (Settings →
+  CI/CD → Variables): `SSH_PRIVATE_KEY_B64` and `PROD_DATABASE_URL` are
+  protected, masked and hidden, so only protected `main` pipelines receive
+  them and GitLab replaces their values with `[MASKED]` if they are ever
+  printed. `SSH_KNOWN_HOSTS` is a file variable holding public host keys only.
+  The full list is in [Required GitLab CI/CD variables](#required-gitlab-cicd-variables).
+- **Use.** The `deploy` job decodes the SSH key into a `umask 077` temporary
+  file, loads it into `ssh-agent` and deletes the file immediately; the
+  database URL reaches Ansible through the controller environment, never a
+  command-line argument, and the task that writes it uses `no_log: true`. No
+  job runs `set -x`, `env` or `printenv`, or echoes a secret.
+- **Before a commit.** The gitleaks pre-commit hook (see
+  [Run pre-commit checks](#run-pre-commit-checks)) rejects a commit whose
+  staged changes contain a key, token or password pattern.
+- **In the pipeline.** `secrets-scan` (test stage, image
+  `zricethezav/gitleaks:v8.30.1`, `needs: []` so it starts immediately) runs
+  `gitleaks dir --redact --exit-code 1 .` over the checked-out tree and fails
+  the pipeline on any finding, so `deploy` never runs; `--redact` prints the
+  file and rule but not the secret.
+  `secret_detection` additionally feeds GitLab's security report but never
+  fails a pipeline on its own.
+
+A false positive (for example a deliberately fake password in a test) is
+allowed with an inline `gitleaks:allow` comment on that line, which both the
+pre-commit hook and `secrets-scan` respect. Use a `.gitleaksignore`
+fingerprint only for content that cannot carry a comment. A real leak is never
+ignored: rotate the secret first, then remove it.
 
 The `build` job installs dependencies and byte-compiles the application (`python -m compileall -q core adapter application main.py`) on every push, to catch syntax errors early. `python-3.12-compatibility` separately installs production dependencies under Python 3.12, byte-compiles the sources, and imports the application entry point to catch syntax and import incompatibilities with the production runtime; it does not change the deployment interpreter. On `main` only (i.e. once a change is merged), `build` additionally packages `core/`, `adapter/`, `application/` (excluding `tests/` and `__pycache__`), `main.py`, and `requirements.txt` into a `dist/belief-be-<short-sha>.tar.gz` pipeline artifact, which the `deploy` job picks up and ships to the production VM (see [VM deployment](#vm-deployment)).
 
@@ -508,13 +552,15 @@ The BE-specific roles and operator procedures follow:
   PostgreSQL data directory, CORS/public-base-URL defaults, etc.) in one
   place. No secrets are ever stored here.
 - `site.yml` — the playbook: creates the dedicated `belief` system
-  user/group, then runs six roles in order — `python_runtime` (installs
+  user/group, then runs seven roles in order — `python_runtime` (installs
   Python 3.12 + venv), `app` (deploys the CI build artifact, installs
   dependencies into the venv, writes `/etc/belief/backend.env`), `postgresql`
   (verifies the existing database/role and configures local access before
   the service starts), `systemd`
   (templates and enables the `belief-be.service` unit running
-  `uvicorn main:app` on `127.0.0.1:8000`), `nginx` (serves
+  `uvicorn main:app` on `127.0.0.1:8000`), `alloy` (installs Grafana Alloy
+  from Grafana's dnf repository and templates `/etc/alloy/config.alloy`, see
+  [Metrics push with Grafana Alloy](#metrics-push-with-grafana-alloy)), `nginx` (serves
   `/var/www/belief`, proxies `/api/` with the prefix stripped and
   `/uploads/` preserved, supports Angular client-side routing),
   and `certbot` (a complete no-op unless `enable_tls=true`; otherwise
@@ -635,9 +681,13 @@ printf '\n'
 export PROD_DATABASE_URL
 ansible-playbook -i ansible/inventory.ini ansible/site.yml \
   --extra-vars "artifact_path=/path/to/belief-be-<sha>.tar.gz" \
-  --extra-vars "app_version=manual-$(date +%s)"
+  --extra-vars "app_version=manual-$(date +%s)"   --extra-vars "app_deployed_at=$(date -u +%s)"
 unset PROD_DATABASE_URL
 ```
+
+CI also passes `app_commit_timestamp` (from `CI_COMMIT_TIMESTAMP`). Leaving it
+out of a manual run exports 0, which the delivery-metrics panels treat as
+unknown rather than as a commit.
 
 Add `--syntax-check` (or `--check` for a dry run, though several tasks —
 e.g. the `psql` existence checks — don't support check mode meaningfully)
@@ -667,6 +717,33 @@ enables browsers to send it by making the site HTTPS.
    Set `certbot_renewal_dry_run: true`
    (via `--extra-vars`) on an occasional deploy to verify renewal still
    works without touching Let's Encrypt's real rate limits.
+
+### Metrics push with Grafana Alloy
+
+The course Prometheus cannot reach the VM, so Grafana Alloy runs on the VM as
+the `alloy` systemd service and pushes metrics out; no inbound port is opened
+and 9464 stays loopback-only. The `alloy` role adds Grafana's dnf repository
+(`/etc/yum.repos.d/grafana.repo`), installs the `alloy` package, renders
+`roles/alloy/templates/config.alloy.j2` to `/etc/alloy/config.alloy`
+(validated with `alloy fmt` before it is installed) and reloads the service
+when the file changes. Settings live in `group_vars/all.yml`:
+
+| Setting                  | Value                                                                       |
+|--------------------------|-----------------------------------------------------------------------------|
+| Scrape target            | `metrics_bind_host:metrics_bind_port` (`127.0.0.1:9464`), path `/metrics` |
+| `alloy_scrape_interval`  | `60s`                                                                       |
+| Labels                   | `job="backend"`, `instance` = the VM hostname (`constants.hostname`)        |
+| `alloy_team`             | `belife` (the ETAIS project slug), added as the `team` external label       |
+| `alloy_remote_write_url` | `https://metrics.kubernetes.devops.cs.ut.ee/belife/prometheus/api/v1/write` |
+
+To check it: `systemctl status alloy` on the VM should be active, and
+`sudo journalctl -u alloy --since today | grep -iE "error|fail"` should be
+empty. In Grafana (`monitoring.kubernetes.devops.cs.ut.ee`, **Sign in with
+OIDC-Keycloak** → University of Tartu) open **Drilldown → Metrics**, filter
+`team = belife`, and look for `belief_votes_total` and
+`app_build_info`. Samples arrive about one scrape interval after a change.
+After editing the template by hand on a branch, run `alloy fmt` on the
+rendered file before deploying; the role refuses to install an invalid one.
 
 ### Troubleshooting a VM deploy
 
