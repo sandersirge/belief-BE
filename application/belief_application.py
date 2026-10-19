@@ -86,17 +86,21 @@ async def validate_mutation_origin(
         and get_session_cookie_secure()
         and request.headers.get("x-forwarded-proto", "").lower() != "https"
     ):
-        return JSONResponse(
+        response: Response = JSONResponse(
             status_code=403, content={"detail": "HTTPS is required for authentication"}
         )
-    origin = request.headers.get("origin")
-    if (
+    elif (
         request.method in {"POST", "PUT", "PATCH", "DELETE"}
-        and origin is not None
+        and (origin := request.headers.get("origin")) is not None
         and origin not in get_cors_origins()
     ):
-        return JSONResponse(status_code=403, content={"detail": "Origin not allowed"})
-    return await call_next(request)
+        response = JSONResponse(
+            status_code=403, content={"detail": "Origin not allowed"}
+        )
+    else:
+        response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 app.include_router(auth_router)

@@ -60,25 +60,56 @@ ViewPostImageUsecaseDep = Annotated[
     ViewPostImageUsecase, Depends(get_view_post_image_usecase)
 ]
 
-_ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+_IMAGE_EXTENSIONS = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+_IMAGE_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
 _TITLE_MAX_LENGTH = 75
 _MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024
 
 
+def _image_signature_matches(content_type: str, header: bytes) -> bool:
+    if content_type == "image/png":
+        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/jpeg":
+        return header.startswith(b"\xff\xd8\xff")
+    if content_type == "image/webp":
+        return header.startswith(b"RIFF") and header[8:12] == b"WEBP"
+    if content_type == "image/gif":
+        return header.startswith((b"GIF87a", b"GIF89a"))
+    return False
+
+
 def _save_image(image: UploadFile) -> str:
-    if image.content_type not in _ALLOWED_CONTENT_TYPES:
+    content_type = image.content_type or ""
+    extension = _IMAGE_EXTENSIONS.get(content_type)
+    if extension is None:
         raise HTTPException(status_code=400, detail="Unsupported image type")
     image.file.seek(0, 2)
     image_size = image.file.tell()
     image.file.seek(0)
     if image_size > _MAX_IMAGE_SIZE_BYTES:
         raise HTTPException(status_code=413, detail="Image must be 10 MiB or smaller")
+    header = image.file.read(12)
+    image.file.seek(0)
+    if not _image_signature_matches(content_type, header):
+        raise HTTPException(
+            status_code=400, detail="Image content does not match its declared type"
+        )
     upload_dir = Path(get_upload_dir()) / "posts"
     upload_dir.mkdir(parents=True, exist_ok=True)
-    extension = Path(image.filename or "").suffix or ".bin"
     filename = f"{uuid.uuid4().hex}{extension}"
     (upload_dir / filename).write_bytes(image.file.read())
-    get_metrics().record_image_upload(image_size, image.content_type)
+    get_metrics().record_image_upload(image_size, content_type)
     return f"posts/{filename}"
 
 
@@ -269,4 +300,15 @@ def get_post_image(
     image_file = (root / image_path).resolve()
     if root not in image_file.parents or not image_file.is_file():
         raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(image_file, headers={"Cache-Control": "private, no-store"})
+    media_type = _IMAGE_MEDIA_TYPES.get(image_file.suffix.lower())
+    if media_type is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(
+        image_file,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

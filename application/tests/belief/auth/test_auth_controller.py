@@ -81,7 +81,9 @@ def test_register_reports_a_taken_username(
     auth_repository.create_session.assert_not_called()
 
 
-@pytest.mark.parametrize("username", ["x", "space name", "!" * 5])
+@pytest.mark.parametrize(
+    "username", ["x", "space name", "!" * 5, "<script>alert(1)</script>"]
+)
 def test_registration_invalid_username_preserves_validation_response(
     client: TestClient, auth_repository: MagicMock, username: str
 ) -> None:
