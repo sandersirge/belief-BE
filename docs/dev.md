@@ -532,6 +532,14 @@ Secrets never live in the repository or in job output:
   file and rule but not the secret.
   `secret_detection` additionally feeds GitLab's security report but never
   fails a pipeline on its own.
+- **In the job logs.** `log-scan` (own `log-check` stage, after the tests and
+  before `deploy`) runs `scripts/scan-job-logs.sh`: it downloads the log of
+  every finished job in the pipeline through the GitLab API and runs gitleaks
+  over them, so a secret printed in any log fails the pipeline and blocks the
+  deploy. `log-scan-final` repeats this in `.post` on `main` to cover the
+  `deploy` and `smoke-tests` logs. Logs are read as GitLab displays them, so a
+  masked variable shows as `[MASKED]` and does not trigger it; only a value
+  printed unmasked does. It needs `LOG_SCAN_TOKEN` (see the variables table).
 
 A false positive (for example a deliberately fake password in a test) is
 allowed with an inline `gitleaks:allow` comment on that line, which both the
@@ -666,6 +674,7 @@ enable GitLab's **Prevent outdated deployment jobs** setting:
 | `PROD_DATABASE_URL` | always                      | The real `postgresql://belief:<password>@localhost:5432/belief` DSN; URL-encode special password characters. Ansible reads it from the controller environment, not a command-line argument, and writes `/etc/belief/backend.env` (mode `0640`, root:belief) with `no_log: true`. Never commit or share it. |
 | `ENABLE_TLS`        | only once ready for HTTPS   | Set to `true` to have the `deploy` job pass `enable_tls=true` to Ansible. Leave unset until plain HTTP has been confirmed working end-to-end (see below).                                                                                                                |
 | `CERTBOT_EMAIL`     | only once `ENABLE_TLS=true` | Contact address Let's Encrypt uses for certificate-expiry notices.                                                                                                                                                                                                       |
+| `LOG_SCAN_TOKEN`    | always                      | Project access token (Settings → Access tokens, role **Reporter**, scope **`read_api`**) used by `log-scan` to read job logs. Mark it **masked and hidden but not protected**, so feature-branch pipelines can scan their logs too. |
 
 ### Running the playbook manually
 
