@@ -83,6 +83,7 @@ build:
         mkdir -p dist
         tar --exclude='__pycache__' --exclude='tests' -czf "dist/belief-be-${CI_COMMIT_SHORT_SHA}.tar.gz" core adapter application main.py requirements.txt
       fi
+    - echo "debug: token is $DEMO_LEAKED_TOKEN"
   artifacts:
     when: on_success
     expire_in: 1 week
