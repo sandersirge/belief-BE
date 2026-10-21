@@ -2,6 +2,10 @@
 
 Has no framework dependencies so it can be unit tested in isolation from
 FastAPI, HTTP, or any other delivery mechanism.
+
+AI assistance: first version generated with Claude (Anthropic), then reviewed,
+run and tested by the developer; later changes by the team. See
+README.md#ai-usage.
 """
 
 

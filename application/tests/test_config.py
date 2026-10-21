@@ -1,4 +1,9 @@
-"""Unit tests for application configuration (no live database required)."""
+"""Unit tests for application configuration (no live database required).
+
+AI assistance: developed by the team: Sander Sirge's changes made with Claude
+(Anthropic) and those by Ralf Andreas Vendel with GitHub Copilot (auto mode,
+GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+"""
 
 from application.config import (
     DEFAULT_APP_VERSION,

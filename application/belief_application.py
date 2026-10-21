@@ -3,6 +3,11 @@
 This module builds the FastAPI application and wires inbound adapters (HTTP
 controllers) to the framework-free core usecase layer. It intentionally
 contains no business logic of its own; see `core/belief` for that.
+
+AI assistance: first version generated with Claude (Anthropic), then reviewed,
+run and tested by the developer; later changes by the team, those by Georg
+Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
+assisting. See README.md#ai-usage.
 """
 
 from collections.abc import AsyncIterator

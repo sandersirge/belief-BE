@@ -109,25 +109,51 @@ python -m pdoc core adapter application main --http 127.0.0.1:8001
 
 ## AI Usage
 
-AI (Claude) was used throughout this repository. AI (Claude) generated the posts feature (`core/belief/posts/create_post_usecase.py`, `posts_controller.py`), its tests, CORS middleware, the title/image extension to posts (schema, controller, repository, and adapter changes plus corresponding tests), the non-Docker VM deployment (`ansible/` roles and playbook, the production-config additions in `application/config.py`, and the `.gitlab-ci.yml` deploy/smoke stages), and helped debug environment/CI issues along the way. All code was reviewed, run, and verified locally by the developer.
+AI was used throughout this repository, by every team member, always with a
+person reviewing, running and testing the result before it was committed.
 
-Its general use was as follows:
+**Tools**
 
-**Written primarily by AI (then reviewed, run, and verified by the developer):**
-- The initial FastAPI scaffold and the `requirements.txt` / `requirements-dev.txt` dependency pins.
-- The hexagonal (ports & adapters) restructure: the root-level `core/`, `adapter/`, `application/` layout (with the repeated `belief`/`beliefdb` subdomain namespace) and the `application/belief_application.py` composition root, with `main.py` as a thin re-export.
-- The posts feature — `core/belief/posts/*_usecase.py`, `adapter/web/belief/posts/posts_controller.py` — and its usecase/controller tests.
-- The health feature, smoke tests (`tests/smoke/`), and CORS middleware configuration.
-- Tooling configuration: `pyproject.toml` (Ruff, pytest, coverage), `.pre-commit-config.yaml`, and `.gitlab-ci.yml`.
-- The non-Docker VM deployment: all of `ansible/` (inventory, group vars, playbook, and the six roles), the `deploy`/`smoke` stages in `.gitlab-ci.yml`, and the production-config additions in `application/config.py` (`get_cors_origins`, `get_public_base_url`, `get_upload_dir`).
-- This documentation set (`README.md`, [design.md](docs/design.md), [dev.md](docs/dev.md)) and the Google-style docstrings in the source files.
+| Who                 | Tool                                                        |
+| ------------------- | ----------------------------------------------------------- |
+| Sander Sirge        | Claude (Anthropic); from October 2026 Claude Code (Claude Opus 5.5) |
+| Ralf Andreas Vendel | GitHub Copilot in auto mode (GPT-6)                         |
+| Georg Lumila        | GitHub Copilot in auto mode (GPT-6)                         |
+| Renovate bot        | No AI: automated dependency-update merge requests           |
 
-**Where AI assisted rather than authored:**
-- Architecture decisions (hexagonal vs layered, monolith vs microservices) — AI presented trade-offs; the developer chose.
-- Debugging environment, dependency-pinning, and CI pipeline failures.
-- Reviewing the docs for gaps and inconsistencies against project requirements.
+**Per area.** "Generated" means the AI wrote the first version from the
+developer's specification; "assisted" means the developer wrote the change
+with AI suggestions and help.
 
-**Human responsibility:** every command in these documents was executed locally by the developer, and all tests, linting, type checks, and the running application were verified before anything was committed. AI output is not treated as project truth until reviewed.
+| Area                                   | Main files                                                                                               | People (from Git history)     | AI use                                                                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Scaffold, dependencies, tooling        | `pyproject.toml`, `requirements*.in/.txt`, `.pre-commit-config.yaml`                                     | Sander                        | Generated with Claude; gitleaks hook written with Claude Code                                                                  |
+| CI/CD pipeline                         | `.gitlab-ci.yml`                                                                                         | Sander, Ralf                  | Generated with Claude; Ralf's first pipeline and test setup assisted by Copilot; `secrets-scan` and deploy timestamps written with Claude Code |
+| Hexagonal structure, composition root  | `main.py`, `application/belief_application.py`, `application/composition.py`                            | Sander, later Ralf and Georg  | Generated with Claude; later teammate changes assisted by Copilot                                                              |
+| Health check and smoke test            | `core/belief/health/`, `adapter/web/belief/health/`, `tests/smoke/`                                      | Sander                        | Generated with Claude                                                                                                          |
+| Posts: create, list, title and image   | `core/belief/posts/`, `adapter/db/belief/posts/`, `posts_controller.py`, `posts_repository.py`           | Ralf, Sander                  | Ralf's endpoints and title/image work assisted by Copilot; Sander's restructure and validation generated with Claude           |
+| Voting (toggle, switch, one per user)  | `upvote/downvote_post_usecase.py`, `posts_repository.py`                                                 | Georg, Sander, Ralf           | Georg's and Ralf's changes assisted by Copilot; Sander's with Claude                                                           |
+| Accounts, sessions, password change    | `core/belief/auth/`, `adapter/db/belief/auth/`, `adapter/web/belief/auth/`, `application/security.py`    | Ralf                          | Assisted by Copilot                                                                                                            |
+| Private posts and image access         | `update_post_privacy_usecase.py`, `view_post_image_usecase.py` and adapters                              | Ralf, Georg                   | Assisted by Copilot                                                                                                            |
+| Live updates (WebSocket)               | `posts_realtime.py`, `posts_websocket_controller.py`                                                     | Ralf                          | Assisted by Copilot                                                                                                            |
+| XSS hardening and CSP                  | `posts_controller.py` (image checks), `belief_application.py` (`nosniff`), Nginx templates               | Ralf, Georg                   | Assisted by Copilot                                                                                                            |
+| Repository refactor, test fixtures, metrics | `adapter/db/beliefdb/*/repository/`, `testsupport/`, `adapter/observability/`, `application/telemetry.py` | Sander                   | Generated with Claude; `app_build_info` and deploy/commit timestamps written with Claude Code                                  |
+| VM deployment                          | `ansible/` (playbook, inventory, variables, roles)                                                       | Sander, Ralf                  | Generated with Claude; `alloy` role written with Claude Code; Ralf's changes assisted by Copilot                               |
+| Failure drill (MRs !32/!33)            | `ansible/group_vars/all.yml`                                                                             | Sander                        | Prepared with Claude Code                                                                                                      |
+| Documentation and docstrings           | `README.md`, `docs/`, Google-style docstrings                                                            | Sander, Ralf, Georg           | Mostly generated with Claude/Claude Code; teammates' edits (e.g. the CSP section) assisted by Copilot                          |
+
+**In the code.** Every source file with AI involvement starts with an
+`AI assistance:` note (in the module docstring, or a header comment for YAML,
+TOML and INI files) naming the tool and who used it, so the attribution stays
+next to the code it describes. JSON files cannot hold comments and are covered
+by the table above.
+
+**How AI output was checked.** Architecture choices (hexagonal vs. layered,
+monolith vs. microservices, raw SQL vs. ORM) were made by the team after the AI
+laid out the trade-offs. Every command in these documents was run by the
+developer, and tests, linting, type checks and the running application were
+verified before committing; CI then repeats the checks on every push. AI output
+is not treated as project truth until a person has reviewed it.
 
 ## Branching & Merge Strategy
 
@@ -168,4 +194,10 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
 - [x] OpenTelemetry metrics (counters, gauges, histograms) served in Prometheus
   format on loopback-only port 9464 and verified on the VM; see
   [design.md](docs/design.md#metrics).
+- [x] Build/deploy metrics (`app_build_info`, deploy and commit timestamps)
+  pushed to the course Grafana by Alloy, provisioned by Ansible; see
+  [dev.md](docs/dev.md#metrics-push-with-grafana-alloy).
+- [x] XSS hardening, enforced Content-Security-Policy and blocking gitleaks
+  secret scanning (pre-commit and CI); see
+  [dev.md](docs/dev.md#secrets-detection).
 - [ ] SonarQube / SonarCloud — optional, not configured.

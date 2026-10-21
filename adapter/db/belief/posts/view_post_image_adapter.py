@@ -1,4 +1,8 @@
-"""Narrow storage adapter for post-image visibility authorization."""
+"""Narrow storage adapter for post-image visibility authorization.
+
+AI assistance: developed by Ralf Andreas Vendel with GitHub Copilot (auto mode,
+GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+"""
 
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 

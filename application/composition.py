@@ -5,6 +5,11 @@ can build the same wiring without importing FastAPI-specific request-handling
 code, and to avoid a circular import between the app-assembly module (which
 registers controllers) and the controllers (which need these providers for
 `Depends(...)`).
+
+AI assistance: first version generated with Claude (Anthropic), then reviewed,
+run and tested by the developer; later changes by the team, those by Ralf
+Andreas Vendel made with GitHub Copilot (auto mode, GPT-6) assisting. See
+README.md#ai-usage.
 """
 
 from functools import lru_cache

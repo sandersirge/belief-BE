@@ -2,6 +2,10 @@
 
 This is the only module that knows about FastAPI for health reporting; it
 translates HTTP requests into calls against the framework-free usecase layer.
+
+AI assistance: first version generated with Claude (Anthropic), then reviewed,
+run and tested by the developer; later changes by the team. See
+README.md#ai-usage.
 """
 
 from typing import Annotated

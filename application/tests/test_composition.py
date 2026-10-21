@@ -4,6 +4,10 @@ These call the real `get_*_usecase()` factories (not usecases built around
 repository mocks), but only construct objects — they never touch a live
 database, since `PostsRepository()` doesn't connect until a query actually
 runs.
+
+AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
+Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. See
+README.md#ai-usage.
 """
 
 from application.composition import (

@@ -1,3 +1,8 @@
+# AI assistance: pipeline first generated with Claude (Anthropic); Ralf Andreas Vendel's
+# changes were made with GitHub Copilot (auto mode, GPT-6) assisting; the secrets-scan job and
+# deploy timestamps were written with Claude Code (Oct 2026). Reviewed and run by the team; see
+# README.md#ai-usage.
+#
 # You can override the included template(s) by including variable overrides
 # SAST customization: https://docs.gitlab.com/user/application_security/sast/#available-cicd-variables
 # Secret Detection customization: https://docs.gitlab.com/user/application_security/secret_detection/pipeline/configure/

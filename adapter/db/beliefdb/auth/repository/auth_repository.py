@@ -1,4 +1,9 @@
-"""The `AuthRepository`: PostgreSQL account and server-side session storage."""
+"""The `AuthRepository`: PostgreSQL account and server-side session storage.
+
+AI assistance: developed by the team: Sander Sirge's changes made with Claude
+(Anthropic) and those by Ralf Andreas Vendel with GitHub Copilot (auto mode,
+GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+"""
 
 from psycopg.rows import class_row
 

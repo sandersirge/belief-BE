@@ -1,4 +1,8 @@
 ---
+# AI assistance: playbook first generated with Claude (Anthropic); the alloy role wiring and
+# app_build_info check were written with Claude Code (Oct 2026). Reviewed and run by the
+# developer; see README.md#ai-usage.
+#
 # Deploys the BELIEF backend to belief-reddit-vm.cloud.ut.ee as plain
 # systemd/Nginx/PostgreSQL services -- no containers.
 #

@@ -4,6 +4,12 @@ Kept deliberately small: every setting has a default matching local
 development (see `docs/dev.md`), so the app runs out of the box from a
 fresh clone. Production deployments (see `docs/dev.md#vm-deployment`)
 override these via `/etc/belief/backend.env`, managed by Ansible.
+
+AI assistance: first version and the production settings generated with Claude
+(Anthropic); Ralf Andreas Vendel's changes were made with GitHub Copilot (auto
+mode, GPT-6) assisting; the APP_* build-info readers were written with Claude
+Code (Oct 2026). All reviewed, run and tested by the team; see
+README.md#ai-usage.
 """
 
 import os
