@@ -1,3 +1,6 @@
+# AI assistance: first version generated with Claude (Anthropic); the gitleaks hook was written
+# with Claude Code (Oct 2026). Reviewed and run by the developer; see README.md#ai-usage.
+#
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

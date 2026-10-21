@@ -2,6 +2,11 @@
 
 Thin wrapper around `PostsRepository.upvote`, giving `UpvotePostUsecase` a
 narrow dependency instead of the full repository interface.
+
+AI assistance: first version generated with Claude (Anthropic), then reviewed,
+run and tested by the developer; later changes by the team, those by Georg
+Lumila made with GitHub Copilot (auto mode, GPT-6) assisting. See
+README.md#ai-usage.
 """
 
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity

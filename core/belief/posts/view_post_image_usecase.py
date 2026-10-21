@@ -1,4 +1,8 @@
-"""Authorize viewing a post image; file transport stays in the web adapter."""
+"""Authorize viewing a post image; file transport stays in the web adapter.
+
+AI assistance: developed by Ralf Andreas Vendel with GitHub Copilot (auto mode,
+GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+"""
 
 from __future__ import annotations
 

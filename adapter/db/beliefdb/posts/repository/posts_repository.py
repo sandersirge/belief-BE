@@ -6,6 +6,10 @@ actually needed. Usecase-specific adapters in `adapter.db.belief.posts` wrap
 this class, so usecases in `core.belief.posts` never import it directly.
 Tests replace it with `create_autospec(PostsRepository)` fixtures rather than a
 second in-memory implementation.
+
+AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
+Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. See
+README.md#ai-usage.
 """
 
 from typing import Any

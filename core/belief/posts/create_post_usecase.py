@@ -1,4 +1,10 @@
-"""Usecase: create a new post."""
+"""Usecase: create a new post.
+
+AI assistance: first version generated with Claude (Anthropic), then reviewed,
+run and tested by the developer; later changes by the team, those by Ralf
+Andreas Vendel made with GitHub Copilot (auto mode, GPT-6) assisting. See
+README.md#ai-usage.
+"""
 
 from __future__ import annotations
 

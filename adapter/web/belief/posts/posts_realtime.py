@@ -1,4 +1,9 @@
-"""In-process WebSocket fan-out for viewer-authorized post events."""
+"""In-process WebSocket fan-out for viewer-authorized post events.
+
+AI assistance: developed by the team: Sander Sirge's changes made with Claude
+(Anthropic) and those by Ralf Andreas Vendel with GitHub Copilot (auto mode,
+GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+"""
 
 import asyncio
 import logging

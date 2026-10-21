@@ -3,6 +3,11 @@
 This module is the only posts-related code that knows about FastAPI; it
 translates HTTP requests into usecase calls and maps usecase results (or a
 domain "not found") onto response DTOs / HTTP status codes.
+
+AI assistance: first version generated with Claude (Anthropic), then reviewed,
+run and tested by the developer; later changes by the team, those by Georg
+Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
+assisting. See README.md#ai-usage.
 """
 
 import uuid

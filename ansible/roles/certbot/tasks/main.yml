@@ -1,4 +1,7 @@
 ---
+# AI assistance: first version generated with Claude (Anthropic), then reviewed, run and tested
+# by the developer; later changes by the team. See README.md#ai-usage.
+#
 # Manages Let's Encrypt certificate issuance/renewal. A complete no-op
 # while enable_tls is false (the default) -- see docs/dev.md#vm-deployment
 # for the recommended order: confirm plain HTTP works end-to-end first,

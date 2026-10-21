@@ -1,4 +1,8 @@
-"""Narrow storage adapter for session identity resolution."""
+"""Narrow storage adapter for session identity resolution.
+
+AI assistance: developed by Ralf Andreas Vendel with GitHub Copilot (auto mode,
+GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+"""
 
 from adapter.db.beliefdb.auth.entity.account_entity import AccountEntity
 from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository

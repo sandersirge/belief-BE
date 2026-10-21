@@ -11,6 +11,10 @@ Run with the app already running:
 
 Point at a non-default target with the ``BASE_URL`` environment variable,
 e.g. ``BASE_URL=https://staging.example.com``.
+
+AI assistance: first version generated with Claude (Anthropic), then reviewed,
+run and tested by the developer; later changes by the team. See
+README.md#ai-usage.
 """
 
 import os

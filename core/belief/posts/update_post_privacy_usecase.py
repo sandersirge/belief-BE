@@ -1,4 +1,9 @@
-"""Change a post's visibility only for its authenticated owner."""
+"""Change a post's visibility only for its authenticated owner.
+
+AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
+Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. See
+README.md#ai-usage.
+"""
 
 from __future__ import annotations
 

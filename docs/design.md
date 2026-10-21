@@ -17,6 +17,7 @@
   - [PATCH /posts/{post_id}/privacy](#patch-postspost_idprivacy)
   - [WebSocket /ws/posts](#websocket-wsposts)
 - [Database](#database)
+- [XSS mitigation](#xss-mitigation)
 - [Metrics](#metrics)
 - [Important functions and signatures](#important-functions-and-signatures)
 - [Tech stack and versions](#tech-stack-and-versions)
@@ -323,6 +324,13 @@ ORM, see the shared [stack analysis](https://gitlab.cs.ut.ee/devops/teams/belief
 
 The schema is created on startup by `ensure_schema()` in the repositories:
 
+![BELIEF database schema: users, user_sessions, posts and votes with their primary keys, foreign keys and ON DELETE rules](images/database-schema.png)
+
+The diagram was generated from the `ensure_schema()` statements in
+`adapter/db/beliefdb/auth/repository/auth_repository.py` and
+`adapter/db/beliefdb/posts/repository/posts_repository.py`; regenerate it
+whenever those change. The table below is the text version of the same schema:
+
 | Table           | Columns                                                                                                                                                  | Keys and indexes                                                                      |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `users`         | `id SERIAL`, `username TEXT`, `password_hash TEXT` (Argon2id), `created_at TIMESTAMPTZ`                                                                   | PK `id`; unique index on `lower(username)` (case-insensitive usernames)               |
@@ -338,6 +346,31 @@ for listing, voting, single-post reads and image access, and privacy updates
 only match `WHERE id = <post> AND owner_id = <caller>`, so another user's
 request changes nothing and is reported as 404/403 by
 `UpdatePostPrivacyUsecase`.
+
+## XSS mitigation
+
+User-controlled text (usernames, post titles and content) and uploaded images
+are the only untrusted content. They are stored as given and made harmless where
+they are displayed, with several independent layers so one mistake is not
+enough for a script to run:
+
+| Layer | What it does | Where |
+| --- | --- | --- |
+| Output escaping (FE) | Angular interpolation (`{{ }}`) and property bindings escape all text, so `<script>` or `onerror=` in a title is shown as text. The FE never uses `innerHTML`, `bypassSecurityTrust*` or other raw-HTML APIs. Component tests render `<script>alert(1)</script>` and `<img src=x onerror=alert(1)>` as username, title, content and author and assert that no element or `on*` attribute is created | FE `post-item.component.spec.ts`, `auth-panel.component.spec.ts` |
+| No HTML in responses (BE) | The API returns JSON only (`application/json`), and the backend adds `X-Content-Type-Options: nosniff` to every response, so a browser never interprets a response as HTML or script | `application/belief_application.py` (`validate_mutation_origin` middleware) |
+| Input validation (FE and BE) | Usernames are limited to `^[A-Za-z0-9_]{3,32}$`; titles are required and at most 75 characters after trimming; a post needs content or an image; passwords follow the length/character policy. The FE checks the same rules for feedback, the BE enforces them | `auth_controller.py`, `posts_controller.py`; FE `auth-panel.component.ts`, `post-form.component.ts` |
+| Image uploads | Only PNG, JPEG, WebP and GIF are accepted, and the file's leading bytes must match the declared type, so an HTML or SVG file renamed to `.png` is rejected (400). The server picks the stored extension; the client's filename is ignored | `posts_controller.py` (`_save_image`, `_image_signature_matches`) |
+| Image responses | `/uploads/...` is served with an explicit image media type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so an image opened directly cannot run script even if its content were crafted | `posts_controller.py` (`get_post_image`) |
+| Site-wide headers | Nginx enforces `Content-Security-Policy` with `script-src 'self'` (no inline or `eval` script), `object-src 'none'`, `frame-ancestors 'none'`, plus `X-Frame-Options: DENY` and `Referrer-Policy`. Even if markup were injected, the browser would refuse to run inline script | `ansible/roles/nginx/templates/belief-http(s).conf.j2`; see [Browser security headers and CSP](dev.md#browser-security-headers-and-csp) |
+| Session cookie | The session token is in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` in production), so script on the page could not read it even if one ran | `auth_controller.py` (`_set_session_cookie`) |
+
+Live updates go through the same path: WebSocket events carry the same JSON
+post shape as `GET /posts` (`PostResponse`), and the FE renders them with the
+same escaped templates.
+
+To check it by hand, create a post whose title and content are
+`<img src=x onerror=alert(1)>` and `<script>alert(1)</script>`: both appear as
+literal text, no alert opens, and the browser console shows no CSP violation.
 
 ## Metrics
 
@@ -568,4 +601,4 @@ Once the project grows, this repo will likely add:
 
 ## AI-assisted work
 
-AI tooling was used to generate much of this repository's code, configuration, and documentation, including this file. See the [AI Usage section in README.md](../README.md#ai-usage) for the full breakdown of what was AI-written versus AI-assisted. Human review is still required before code or documentation is treated as project truth.
+AI tooling was used to generate much of this repository's code, configuration, and documentation, including this file: Claude and Claude Code by Sander Sirge, GitHub Copilot (auto mode, GPT-6) by Ralf Andreas Vendel and Georg Lumila. The per-area breakdown is in the [AI Usage section of README.md](../README.md#ai-usage), and each affected source file carries an `AI assistance:` note in its module docstring or header comment. Human review is still required before code or documentation is treated as project truth.

@@ -1,4 +1,7 @@
 ---
+# AI assistance: first version generated with Claude (Anthropic), then reviewed, run and tested
+# by the developer; later changes by the team. See README.md#ai-usage.
+#
 # Verifies the EXISTING PostgreSQL installation/database rather than
 # creating or recreating anything: the `belief` database and role were
 # already provisioned before this playbook existed (confirmed via `psql

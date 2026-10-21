@@ -1,4 +1,8 @@
-"""Narrow storage adapter for account login."""
+"""Narrow storage adapter for account login.
+
+AI assistance: developed by Ralf Andreas Vendel with GitHub Copilot (auto mode,
+GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+"""
 
 from adapter.db.beliefdb.auth.entity.session_entity import SessionEntity
 from adapter.db.beliefdb.auth.entity.user_entity import UserEntity

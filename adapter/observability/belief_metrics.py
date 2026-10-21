@@ -16,6 +16,10 @@ for the delivery metrics; they are set once at startup.
 Every attribute is bounded to a small, known set of values (see
 `docs/design.md#metrics`). Never attach usernames, user/post ids or raw URLs:
 each distinct value becomes its own Prometheus time series.
+
+AI assistance: the app_build_info and deploy/commit timestamp instruments
+(record_build) were written with Claude Code (Anthropic, Oct 2026) and
+reviewed, run and tested by the developer. See README.md#ai-usage.
 """
 
 from typing import Literal

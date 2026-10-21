@@ -1,4 +1,9 @@
-"""Narrow storage adapter for changing post visibility."""
+"""Narrow storage adapter for changing post visibility.
+
+AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
+Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. See
+README.md#ai-usage.
+"""
 
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository

@@ -1,4 +1,7 @@
 ---
+# AI assistance: first version generated with Claude (Anthropic), then reviewed, run and tested
+# by the developer; later changes by the team. See README.md#ai-usage.
+#
 # Manages the Nginx vhost serving the Angular frontend and proxying to the
 # backend. Idempotent, and always validates config (`nginx -t`) before any
 # reload -- a bad render never gets live.
