@@ -38,7 +38,7 @@ class ChangePasswordUsecase:
             AuthenticationRequiredError: No current browser token was supplied.
         """
         user = self._adapter.get_user_by_username(request.account.username)
-        if user is None or self._security.verify_password(
+        if user is None or not self._security.verify_password(
             user.password_hash, request.current_password
         ):
             raise IncorrectPasswordError
