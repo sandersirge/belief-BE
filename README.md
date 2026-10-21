@@ -5,6 +5,7 @@
 
 Backend service for the BELIEF project (a Reddit-like platform), built with Python.
 
+
 ## Table of contents
 
 - [Tech Stack](#tech-stack)
