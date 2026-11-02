@@ -3,4 +3,4 @@
 #   uv pip compile --universal --python-version=3.12 --output-file=requirements-dev.txt requirements.in requirements-dev.in
 pytest-cov==7.1.0
 pre-commit==4.7.0
-uv==0.13.5
+uv==0.13.6

@@ -42,7 +42,7 @@ iniconfig==2.3.1
     # via pytest
 librt==0.16.0 ; platform_python_implementation != 'PyPy'
     # via mypy
-mypy==2.4.0
+mypy==2.4.1
     # via -r requirements.in
 mypy-extensions==1.1.0
     # via mypy
@@ -81,11 +81,11 @@ pydantic-core==2.50.0
     # via pydantic
 pygments==2.21.0
     # via pytest
-pytest==9.1.1
+pytest==9.2.0
     # via -r requirements.in
-python-multipart==0.0.32
+python-multipart==0.0.33
     # via -r requirements.in
-ruff==0.17.2
+ruff==0.17.3
     # via -r requirements.in
 starlette==1.7.0
     # via fastapi
@@ -110,5 +110,5 @@ tzdata==2026.5 ; sys_platform == 'win32'
     # via psycopg
 uvicorn==0.54.0
     # via -r requirements.in
-websockets==17.3
+websockets==17.4
     # via -r requirements.in
