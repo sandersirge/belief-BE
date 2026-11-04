@@ -1,0 +1,72 @@
+# AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and
+# tested by the developer. See README.md#ai-usage.
+#
+# PostgreSQL for the BELIEF backend. Storage is an emptyDir for now, so data is
+# lost whenever the pod is replaced; persistent volumes come later in phase 3.
+# Needs the belief-secrets Secret (docs/dev.md#containers-and-kubernetes).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: belief-db
+  labels:
+    app: belief-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: belief-db
+  template:
+    metadata:
+      labels:
+        app: belief-db
+    spec:
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+        - name: postgres
+          image: postgres:18
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: belief
+            - name: POSTGRES_DB
+              value: belief
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: belief-secrets
+                  key: POSTGRES_PASSWORD
+          readinessProbe:
+            exec:
+              command: ['pg_isready', '-U', 'belief', '-d', 'belief']
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            # PostgreSQL 18 images keep their data in a versioned folder under this path.
+            - name: data
+              mountPath: /var/lib/postgresql
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: belief-db
+  labels:
+    app: belief-db
+spec:
+  selector:
+    app: belief-db
+  ports:
+    - port: 5432
+      targetPort: 5432

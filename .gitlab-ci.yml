@@ -1,6 +1,6 @@
 # AI assistance: pipeline first generated with Claude (Anthropic); Ralf Andreas Vendel's changes
 # were made with GitHub Copilot (auto mode, GPT-6) assisting; the secrets-scan and log-scan jobs
-# and deploy timestamps were written with Claude Code (Oct 2026). Reviewed and run by the team;
+# and deploy timestamps were written with Claude Code (Oct 2026), build-image in Nov 2026. Reviewed and run by the team;
 # see README.md#ai-usage.
 #
 # You can override the included template(s) by including variable overrides
@@ -16,6 +16,7 @@ stages:
   - lint
   - type-check
   - test
+  - docker
   - log-check
   - deploy
   - smoke
@@ -43,6 +44,27 @@ secrets-scan:
   script:
     - gitleaks dir --no-banner --redact --verbose --exit-code 1 .
   allow_failure: false
+
+# Builds the container image and pushes it to this project's GitLab registry, tagged
+# with the commit's short SHA. Automatic on main; on other branches it is a manual
+# button, because a build is slow and most branches never need an image.
+# CI_REGISTRY_USER/CI_REGISTRY_PASSWORD are per-job credentials GitLab provides.
+build-image:
+  stage: docker
+  image: quay.io/buildah/stable:v1.43.5
+  dependencies: []
+  variables:
+    BUILDAH_ISOLATION: chroot
+    STORAGE_DRIVER: vfs
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '$CI_COMMIT_BRANCH'
+      when: manual
+      allow_failure: true
+  script:
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | buildah login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - buildah build --build-arg APP_VERSION="$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" .
+    - buildah push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
 
 # Fails the pipeline when a secret appears in a job log (see
 # scripts/scan-job-logs.sh). Masked variables show as [MASKED] in logs and do

@@ -1,0 +1,85 @@
+# AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and
+# tested by the developer. See README.md#ai-usage.
+#
+# BELIEF backend. Replace TAG with the image tag built by CI before applying. Needs the
+# belief-secrets and belief-gitlab-be Secrets (docs/dev.md#containers-and-kubernetes). Uploads use an
+# emptyDir for now, so they are lost whenever the pod is replaced.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: belief-be-config
+  labels:
+    app: belief-be
+data:
+  # Settings for testing through `kubectl port-forward` on plain HTTP. Once
+  # ingress and TLS exist, use the public origin and SESSION_COOKIE_SECURE=true.
+  CORS_ORIGINS: http://localhost:4444
+  SESSION_COOKIE_SECURE: 'false'
+  # Empty keeps image URLs relative, so the frontend's Nginx proxies them.
+  PUBLIC_BASE_URL: ''
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: belief-be
+  labels:
+    app: belief-be
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: belief-be
+  template:
+    metadata:
+      labels:
+        app: belief-be
+    spec:
+      imagePullSecrets:
+        - name: belief-gitlab-be
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: backend
+          image: registry.gitlab.cs.ut.ee/devops/teams/belief/be:a73e9e14
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: belief-be-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: belief-secrets
+                  key: DATABASE_URL
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: uploads
+              mountPath: /var/lib/belief/uploads
+      volumes:
+        - name: uploads
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: belief-be
+  labels:
+    app: belief-be
+spec:
+  selector:
+    app: belief-be
+  ports:
+    - port: 8000
+      targetPort: 8000
