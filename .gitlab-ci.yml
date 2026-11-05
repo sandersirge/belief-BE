@@ -1,7 +1,9 @@
 # AI assistance: pipeline first generated with Claude (Anthropic); Ralf Andreas Vendel's changes
 # were made with GitHub Copilot (auto mode, GPT-6) assisting; the secrets-scan and log-scan jobs
-# and deploy timestamps were written with Claude Code (Oct 2026), build-image and the Kubernetes jobs in Nov 2026. Reviewed and run by the team;
-# see README.md#ai-usage.
+# and deploy timestamps were written with Claude Code (Oct 2026), and build-image, the Kubernetes
+# jobs and shared templates in Nov 2026. Reviewed and run by the team; see README.md#ai-usage.
+#
+# PHASING OUT: the disabled VM jobs are in ci/vm-deploy.gitlab-ci.yml, which is not included here.
 #
 # You can override the included template(s) by including variable overrides
 # SAST customization: https://docs.gitlab.com/user/application_security/sast/#available-cicd-variables
@@ -13,8 +15,7 @@
 
 stages:
   - build
-  - lint
-  - type-check
+  - static-analysis
   - test
   - docker
   - log-check
@@ -24,6 +25,26 @@ stages:
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml
+
+# Runs only for a push on the protected main branch.
+.on-main:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+
+# Installs dependencies, reusing pip's downloads until the requirements change.
+.python:
+  image: python:3.14
+  variables:
+    PIP_CACHE_DIR: $CI_PROJECT_DIR/.cache/pip
+  cache:
+    key:
+      files:
+        - requirements.txt
+        - requirements-dev.txt
+    paths:
+      - .cache/pip/
+  before_script:
+    - pip install -r requirements-dev.txt
 
 sast:
   stage: test
@@ -57,7 +78,7 @@ build-image:
     BUILDAH_ISOLATION: chroot
     STORAGE_DRIVER: vfs
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+    - !reference [.on-main, rules]
     - if: '$CI_COMMIT_BRANCH'
       when: manual
       allow_failure: true
@@ -85,60 +106,49 @@ log-scan:
 
 # Scans the deploy and smoke logs too, after everything else has run.
 log-scan-final:
-  extends: .log-scan
+  extends:
+    - .log-scan
+    - .on-main
   stage: .post
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
-      when: always
+  when: always
 
+# Byte-compiles everything to catch syntax and import errors early, on every push.
 build:
+  extends: .python
   stage: build
-  image: python:3.14
-  script:
+  before_script:
     - pip install -r requirements.txt
-    # Byte-compile everything to catch syntax/import errors early, on every push.
+  script:
     - python -m compileall -q core adapter application main.py
-    # On main only (i.e. once a change is merged), additionally package a
-    # deployable artifact for a future deploy stage to consume.
-    - |
-      if [ "$CI_COMMIT_BRANCH" = "main" ]; then
-        mkdir -p dist
-        tar --exclude='__pycache__' --exclude='tests' -czf "dist/belief-be-${CI_COMMIT_SHORT_SHA}.tar.gz" core adapter application main.py requirements.txt
-      fi
-  artifacts:
-    when: on_success
-    expire_in: 1 week
-    paths:
-      - dist/
 
+# Guards the VM's Python 3.12 runtime; remove it together with the VM deployment.
 python-3.12-compatibility:
+  extends: .python
   stage: build
   image: python:3.12
-  script:
+  before_script:
     - pip install -r requirements.txt
+  script:
     - python -m compileall -q core adapter application main.py
     - python -c "import application.security; import main"
 
 lint:
-  stage: lint
-  image: python:3.14
+  extends: .python
+  stage: static-analysis
   script:
-    - pip install -r requirements-dev.txt
     - python -m ruff check .
     - python -m ruff format --check .
 
 type-check:
-  stage: type-check
-  image: python:3.14
+  extends: .python
+  stage: static-analysis
   script:
-    - pip install -r requirements-dev.txt
     - python -m mypy core adapter application main.py
 
 unit-tests:
+  extends: .python
   stage: test
-  image: python:3.14
   script:
-    - pip install -r requirements-dev.txt
     - COVERAGE_FILE=.coverage.unit python -m coverage run -m pytest core/tests application/tests/beliefdb application/tests/test_config.py application/tests/test_composition.py
   artifacts:
     when: always
@@ -146,10 +156,9 @@ unit-tests:
       - .coverage.unit
 
 integration-tests:
+  extends: .python
   stage: test
-  image: python:3.14
   script:
-    - pip install -r requirements-dev.txt
     - COVERAGE_FILE=.coverage.integration python -m coverage run -m pytest application/tests/belief
   artifacts:
     when: always
@@ -157,13 +166,12 @@ integration-tests:
       - .coverage.integration
 
 coverage-report:
+  extends: .python
   stage: test
-  image: python:3.14
   needs:
     - unit-tests
     - integration-tests
   script:
-    - pip install -r requirements-dev.txt
     - python -m coverage combine .coverage.unit .coverage.integration
     - python -m coverage report --show-missing
     - python -m coverage xml
@@ -181,6 +189,7 @@ coverage-report:
 #   K8S_POSTGRES_PASSWORD - masked; the database password
 #   K8S_DATABASE_URL      - masked; the backend's postgresql:// connection string
 deploy-kubernetes:
+  extends: .on-main
   stage: deploy
   image:
     name: alpine/k8s:1.35.10
@@ -192,8 +201,6 @@ deploy-kubernetes:
     name: staging
     url: https://belief.kubernetes.devops.cs.ut.ee
   resource_group: kubernetes
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
   script:
     - |
       : "${KUBECONFIG:?Set KUBECONFIG as a protected GitLab File variable}"
@@ -209,93 +216,9 @@ deploy-kubernetes:
       kubectl rollout status deployment/belief-be -n "$K8S_NAMESPACE" --timeout=180s
 
 smoke-kubernetes:
+  extends: .on-main
   stage: smoke
   image: python:3.14
   dependencies: []
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
   script:
     - curl --fail --silent --show-error --location --max-time 30 https://belief.kubernetes.devops.cs.ut.ee/api/health
-
-# --- PHASING OUT: the VM deployment below is disabled and kept for reference until it is removed.
-# --- The application now deploys to Kubernetes (deploy-kubernetes above).
-# # --- Real non-Docker VM deployment via Ansible (see ansible/ and
-# # --- docs/dev.md#vm-deployment). Runs only on main (i.e. only once a
-# # --- change is merged), one deploy at a time (`resource_group`), and
-# # --- requires these masked/protected GitLab CI/CD variables to be set:
-# # ---   SSH_PRIVATE_KEY_B64 - base64-encoded private key for the `centos` deploy user
-# # ---   SSH_KNOWN_HOSTS   - protected File variable containing verified VM host keys
-# # ---   PROD_DATABASE_URL - the real postgresql:// DSN for the belief database
-# # --- See docs/dev.md#vm-deployment for the full list (including the
-# # --- optional CERTBOT_EMAIL/ENABLE_TLS variables) and how to set them up.
-#
-# deploy:
-#   stage: deploy
-#   image: python:3.12
-#   # Keep the stage barrier: deploy must wait for lint, typing, tests and coverage.
-#   dependencies:
-#     - build
-#   environment:
-#     name: production
-#     url: https://belief-reddit-vm.cloud.ut.ee
-#   resource_group: production
-#   rules:
-#     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
-#       when: on_success
-#       allow_failure: false
-#   before_script:
-#     - python -m venv /tmp/ansible-venv
-#     - /tmp/ansible-venv/bin/python -m pip install "ansible-core>=2.16,<2.18"
-#     - eval $(ssh-agent -s)
-#     - |
-#       : "${SSH_PRIVATE_KEY_B64:?Set the protected, masked SSH_PRIVATE_KEY_B64 variable}"
-#       umask 077
-#       key_file=$(mktemp)
-#       trap 'rm -f "$key_file"' EXIT
-#       printf '%s' "$SSH_PRIVATE_KEY_B64" | base64 --decode > "$key_file"
-#       test -s "$key_file"
-#       ssh-add "$key_file"
-#       rm -f "$key_file"
-#       trap - EXIT
-#     - mkdir -p ~/.ssh
-#     - chmod 700 ~/.ssh
-#     - |
-#       : "${SSH_KNOWN_HOSTS:?Set SSH_KNOWN_HOSTS as a protected GitLab File variable}"
-#       test -s "$SSH_KNOWN_HOSTS"
-#       cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
-#     - chmod 644 ~/.ssh/known_hosts
-#     - export ANSIBLE_HOST_KEY_CHECKING=True
-#     - export ANSIBLE_SSH_ARGS="-o BatchMode=yes -o StrictHostKeyChecking=yes"
-#   script:
-#     - |
-#       : "${PROD_DATABASE_URL:?Set the protected, masked PROD_DATABASE_URL variable}"
-#       case "${ENABLE_TLS:-false}" in
-#         true)
-#           : "${CERTBOT_EMAIL:?Set CERTBOT_EMAIL before enabling TLS}"
-#           tls_vars='{"enable_tls":true}'
-#           ;;
-#         false) tls_vars='{"enable_tls":false}' ;;
-#         *) echo "ENABLE_TLS must be true or false" >&2; exit 1 ;;
-#       esac
-#       /tmp/ansible-venv/bin/ansible-playbook -i ansible/inventory.ini ansible/site.yml \
-#         --extra-vars "artifact_path=$(pwd)/dist/belief-be-${CI_COMMIT_SHORT_SHA}.tar.gz" \
-#         --extra-vars "app_version=${CI_COMMIT_SHORT_SHA}" \
-#         --extra-vars "app_commit_timestamp=$(date -u -d "$CI_COMMIT_TIMESTAMP" +%s)" \
-#         --extra-vars "app_deployed_at=$(date -u +%s)" \
-#         --extra-vars "$tls_vars"
-#
-# smoke-tests:
-#   stage: smoke
-#   image: python:3.14
-#   dependencies: []
-#   rules:
-#     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
-#   script:
-#     - |
-#       case "${ENABLE_TLS:-false}" in
-#         true) scheme=https ;;
-#         false) scheme=http ;;
-#         *) echo "ENABLE_TLS must be true or false" >&2; exit 1 ;;
-#       esac
-#       curl --fail --silent --show-error --location --max-time 30 \
-#         "$scheme://belief-reddit-vm.cloud.ut.ee/api/health"
