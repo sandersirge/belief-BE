@@ -176,10 +176,11 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
   enabled, and a gitleaks `secrets-scan` job fails the pipeline on any secret; Dependency Scanning is not configured. The badge reports the
   `coverage-report` job on `main` (green at 50%+).
 - Only protected-`main` push pipelines can deploy: after all earlier pipeline
-  stages succeed, Ansible deployment runs automatically, is serialized, and is
-  followed by a public health smoke check. See the
-  [BE runbook](docs/dev.md#vm-deployment) for deployment details and
-  `.gitlab-ci.yml` for exact job conditions.
+  stages succeed, deployment to Kubernetes runs automatically, is serialized, and
+  is followed by a public health smoke check. See
+  [Containers and Kubernetes](docs/dev.md#containers-and-kubernetes) for deployment
+  details and `.gitlab-ci.yml` for exact job conditions. The VM jobs are phasing out
+  and kept in `ci/vm-deploy.gitlab-ci.yml`, which the pipeline does not include.
 
 ## Current Status
 

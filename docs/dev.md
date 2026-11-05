@@ -493,9 +493,56 @@ If the formatter changes files, review and stage those changes, then retry the c
 
 ## GitLab CI/CD (build, test, deploy, and smoke stages)
 
-`../.gitlab-ci.yml` runs a `build` job in the `build` stage, a separate Python 3.12 compatibility check, Ruff linting and a non-mutating formatting check in the `lint` stage, mypy in `type-check`, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates), and `secrets-scan` runs gitleaks as a blocking check (see [Secrets detection](#secrets-detection)). No job needs a database: the repositories and `connection.py` are covered by mocked-connection tests, so CI runs the same suite as local development and nothing is omitted from the coverage gate. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+Each box is a stage and runs after the one before it succeeds; jobs inside a stage run side by side.
 
-The `build` job installs dependencies and byte-compiles the application (`python -m compileall -q core adapter application main.py`) on every push, to catch syntax errors early. `python-3.12-compatibility` separately installs production dependencies under Python 3.12, byte-compiles the sources, and imports the application entry point to catch syntax and import incompatibilities with the production runtime; it does not change the deployment interpreter. On `main` only (i.e. once a change is merged), `build` additionally packages `core/`, `adapter/`, `application/` (excluding `tests/` and `__pycache__`), `main.py`, and `requirements.txt` into a `dist/belief-be-<short-sha>.tar.gz` pipeline artifact, which the `deploy` job picks up and ships to the production VM (see [VM deployment](#vm-deployment)).
+```mermaid
+flowchart TB
+    subgraph s1["build"]
+        direction TB
+        build["build"]
+        py312["python-3.12-compatibility"]
+    end
+    subgraph s2["static-analysis"]
+        direction TB
+        lint["lint"]
+        typecheck["type-check"]
+    end
+    subgraph s3["test"]
+        direction TB
+        unit["unit-tests"] --> coverage["coverage-report"]
+        integration["integration-tests"] --> coverage
+        sast["sast"]
+        secretdetection["secret_detection"]
+        secretsscan["secrets-scan"]
+    end
+    subgraph s4["docker"]
+        image["build-image<br/>manual on other branches"]
+    end
+    subgraph s5["log-check"]
+        logscan["log-scan"]
+    end
+    subgraph s6["deploy"]
+        deploy["deploy-kubernetes"]:::mainOnly
+    end
+    subgraph s7["smoke"]
+        smoke["smoke-kubernetes"]:::mainOnly
+    end
+    subgraph s8[".post"]
+        logscanfinal["log-scan-final<br/>runs even after a failure"]:::mainOnly
+    end
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
+    classDef mainOnly stroke-width:3px,stroke-dasharray:6 3
+```
+
+Dashed boxes run only on protected `main`. `coverage-report` waits for both test suites, and
+`secrets-scan` has `needs: []`, so it starts as soon as the pipeline does instead of waiting for the
+earlier stages.
+
+`../.gitlab-ci.yml` runs a `build` job in the `build` stage, a separate Python 3.12 compatibility check, Ruff linting with a non-mutating formatting check (`lint`) and mypy (`type-check`) in the `static-analysis` stage, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates), and `secrets-scan` runs gitleaks as a blocking check (see [Secrets detection](#secrets-detection)). No job needs a database: the repositories and `connection.py` are covered by mocked-connection tests, so CI runs the same suite as local development and nothing is omitted from the coverage gate. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+
+The `build` job installs dependencies and byte-compiles the application (`python -m compileall -q core adapter application main.py`) on every push, to catch syntax errors early. `python-3.12-compatibility` separately installs production dependencies under Python 3.12, byte-compiles the sources, and imports the application entry point to catch syntax and import incompatibilities with the VM's runtime; it does not change the deployment interpreter, and it goes when the VM deployment does.
+
+Python jobs share the `.python` template, which installs dependencies and caches pip's downloads in `.cache/pip/` until the requirements files change. Jobs that run only on protected `main` use the `.on-main` template.
 
 The README's coverage badge is generated by GitLab from the `coverage-report` job's parsed result on `main`: `https://gitlab.cs.ut.ee/devops/teams/belief/BE/badges/main/coverage.svg?job=coverage-report&min_good=50&min_acceptable=50&min_medium=50`. GitLab's coverage badge normally uses four color bands (good/acceptable/medium/low); passing `min_good=min_acceptable=min_medium=50` collapses that to effectively two colors split at the 50% mark (GitLab auto-corrects the lower two to 49% and 48% since each threshold must sit below the previous one) — green at 50%+, red below it. The same image URL can also be registered as a GitLab **project badge** (Settings → General → Badges → Add badge, using that URL as the "Badge image URL" and `https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/commits/main` as the "Link") to additionally show it on the project's Overview page, not just in the README.
 
@@ -505,14 +552,17 @@ this project's container registry, tagged with `CI_COMMIT_SHORT_SHA`. It runs au
 protected `main` push and is a manual button on other branches; see
 [Containers and Kubernetes](#containers-and-kubernetes).
 
-The `deploy` stage runs automatically on a protected `main` push pipeline after
-all preceding stages (including lint, typing, tests, coverage, and security
-jobs) succeed; `dependencies: [build]` selects the artifact without bypassing
-that stage barrier. `resource_group: production` serializes BE deployments.
-The controller uses Python 3.12, compatible with the pinned Ansible version.
-`smoke-tests` then checks public `/api/health` over HTTP by default or HTTPS
-when `ENABLE_TLS=true`; HTTP redirects are followed with certificate validation.
+The `deploy` stage's `deploy-kubernetes` job runs automatically on a protected
+`main` push pipeline after all preceding stages (including lint, typing, tests,
+coverage, and security jobs) succeed; see
+[Containers and Kubernetes](#containers-and-kubernetes). `resource_group: kubernetes`
+serializes deployments, and `smoke-kubernetes` then checks public `/api/health`.
 No deployment runs on feature branches or merge-request pipelines.
+
+The VM jobs are **phasing out**. They are disabled and kept in
+`../ci/vm-deploy.gitlab-ci.yml`, which the pipeline does not include, so the VM
+details in this guide apply only if they are used again. That file also describes
+the release packaging the `build` job would need again.
 
 ### Secrets detection
 
@@ -794,8 +844,8 @@ rendered file before deploying; the role refuses to install an invalid one.
 
 The application runs on Kubernetes at <https://belief.kubernetes.devops.cs.ut.ee>, in the namespace
 `ns-belief-staging`, and the pipeline deploys it. The frontend image and manifest live in the FE repo.
-The VM deployment above is **phasing out**: its CI jobs are commented out, and `ansible/` stays for
-reference until it is removed. Every workload runs one replica, and the application containers run as
+The VM deployment above is **phasing out**: its CI jobs are in `ci/vm-deploy.gitlab-ci.yml`, which the
+pipeline does not include, and `ansible/` stays for reference until it is removed. Every workload runs one replica, and the application containers run as
 non-root users.
 
 **Architecture and traffic flow.** All Services are `ClusterIP`, so only the Ingress is reachable from
