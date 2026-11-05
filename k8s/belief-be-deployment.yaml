@@ -1,7 +1,7 @@
 # AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and
 # tested by the developer. See README.md#ai-usage.
 #
-# BELIEF backend. Replace TAG with the image tag built by CI before applying. Needs the
+# BELIEF backend. The deploy job sets the image tag built by CI. Needs the
 # belief-secrets and belief-gitlab-be Secrets (docs/dev.md#containers-and-kubernetes). Uploads use an
 # emptyDir for now, so they are lost whenever the pod is replaced.
 apiVersion: v1
@@ -11,10 +11,9 @@ metadata:
   labels:
     app: belief-be
 data:
-  # Settings for testing through `kubectl port-forward` on plain HTTP. Once
-  # ingress and TLS exist, use the public origin and SESSION_COOKIE_SECURE=true.
-  CORS_ORIGINS: http://localhost:4444
-  SESSION_COOKIE_SECURE: 'false'
+  # The public origin, served over HTTPS by the Ingress in the FE repo.
+  CORS_ORIGINS: https://belief.kubernetes.devops.cs.ut.ee
+  SESSION_COOKIE_SECURE: 'true'
   # Empty keeps image URLs relative, so the frontend's Nginx proxies them.
   PUBLIC_BASE_URL: ''
 ---
@@ -40,7 +39,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: backend
-          image: registry.gitlab.cs.ut.ee/devops/teams/belief/be:a73e9e14
+          image: registry.gitlab.cs.ut.ee/devops/teams/belief/be:1f06d177
           ports:
             - containerPort: 8000
           envFrom:
