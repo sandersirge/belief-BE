@@ -274,7 +274,7 @@ checks image signatures against the declared PNG, JPEG, WebP, or GIF type. Store
 extensions are selected by the server, and `/uploads/...` is served with an
 explicit image media type, `nosniff`, and restrictive content security policy
 through an authorization-aware route, not a public static mount. Deployment
-proxy details are in [dev.md](dev.md#vm-deployment).
+proxy details are in [dev.md](dev.md#containers-and-kubernetes).
 
 ### GET /posts
 
@@ -308,11 +308,11 @@ realtime behavior](conventions.md#async-and-realtime-behavior). Event and handsh
 semantics are in the shared [live update contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#bidirectional-live-updates).
 Local CORS and production proxy topology are documented in the shared
 [cross-origin requirements](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#cross-origin-and-deployment-requirements)
-and [BE runbook](dev.md#vm-deployment).
+and [BE guide](dev.md#containers-and-kubernetes).
 
 ## Database
 
-**PostgreSQL** (18 locally and on the VM, as a native service). Users, posts
+**PostgreSQL** (18, natively for local development and as a container on Kubernetes). Users, posts
 and votes are relational: a vote references both a user and a post, and the
 "one vote per user per post" rule, owner-only privacy changes and the vote
 toggle all need constraints and row locks inside one transaction
@@ -361,7 +361,7 @@ enough for a script to run:
 | Input validation (FE and BE) | Usernames are limited to `^[A-Za-z0-9_]{3,32}$`; titles are required and at most 75 characters after trimming; a post needs content or an image; passwords follow the length/character policy. The FE checks the same rules for feedback, the BE enforces them | `auth_controller.py`, `posts_controller.py`; FE `auth-panel.component.ts`, `post-form.component.ts` |
 | Image uploads | Only PNG, JPEG, WebP and GIF are accepted, and the file's leading bytes must match the declared type, so an HTML or SVG file renamed to `.png` is rejected (400). The server picks the stored extension; the client's filename is ignored | `posts_controller.py` (`_save_image`, `_image_signature_matches`) |
 | Image responses | `/uploads/...` is served with an explicit image media type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so an image opened directly cannot run script even if its content were crafted | `posts_controller.py` (`get_post_image`) |
-| Site-wide headers | Nginx enforces `Content-Security-Policy` with `script-src 'self'` (no inline or `eval` script), `object-src 'none'`, `frame-ancestors 'none'`, plus `X-Frame-Options: DENY` and `Referrer-Policy`. Even if markup were injected, the browser would refuse to run inline script | `ansible/roles/nginx/templates/belief-http(s).conf.j2`; see [Browser security headers and CSP](dev.md#browser-security-headers-and-csp) |
+| Site-wide headers | Nginx enforces `Content-Security-Policy` with `script-src 'self'` (no inline or `eval` script), `object-src 'none'`, `frame-ancestors 'none'`, plus `X-Frame-Options: DENY` and `Referrer-Policy`. Even if markup were injected, the browser would refuse to run inline script | `ansible/roles/nginx/templates/belief-http(s).conf.j2`; see [Browser security headers and CSP](https://gitlab.cs.ut.ee/devops/teams/belief/FE/-/blob/main/docs/dev.md#containers-and-kubernetes) |
 | Session cookie | The session token is in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` in production), so script on the page could not read it even if one ran | `auth_controller.py` (`_set_session_cookie`) |
 
 Live updates go through the same path: WebSocket events carry the same JSON
@@ -377,7 +377,7 @@ literal text, no alert opens, and the browser console shows no CSP violation.
 The backend is instrumented with the **OpenTelemetry SDK** and exposes the
 results in the Prometheus text format at **`/metrics` on port 9464**, separate
 from the application port (8000). This section is the canonical metrics
-catalogue; shared VM-level monitoring (port exposure, scraping/pushing) is in the
+catalogue; shared monitoring rules are in the
 shared [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
 
 | Prometheus name                        | OTel instrument (type)                             | Measures                                                         | Labels                                                                                                                   |
@@ -437,15 +437,12 @@ registry and serves it from FastAPI's lifespan. Counter and gauge series are
 initialized at 0 on startup so they appear before the first event.
 
 **Port and protection.** The listener binds `METRICS_HOST:METRICS_PORT`, default
-`127.0.0.1:9464`, so it is only reachable from the VM itself even if a firewall
-rule were wrong. Nginx forwards only `/api/` (including `/api/ws/`) and
-`/uploads/` to the backend's port 8000; nothing routes to 9464. Never open 9464
-in the VM's security group. The Ansible playbook sets both values explicitly and
-fails the deploy if `/metrics` is not answering on the VM or **is** reachable
-from the controller.
+`127.0.0.1:9464`, so it is only reachable from inside the pod. Nginx forwards only
+`/api/` (including `/api/ws/`) and `/uploads/` to the backend's port 8000; nothing
+routes to 9464.
 
-Excerpt of `curl -s localhost:9464/metrics` on the production VM
-(`belief-reddit-vm`, Python 3.12) with one browser connected. Repeated
+Excerpt of `curl -s localhost:9464/metrics`, recorded on the former VM deployment
+with one browser connected. Repeated
 `otel_scope_schema_url`/`otel_scope_version`/`network_protocol_version` labels
 and most buckets are omitted for brevity; the `app_*` values are shown as
 placeholders because they change with every deploy:
@@ -494,11 +491,11 @@ Reading it: the open browser tab holds one WebSocket connection; nine feed
 loads averaged about 9 ms (`_sum / _count`), six of them under 10 ms; images
 are labelled by the route template `/uploads/{image_path}`, never by file name;
 and the counters are exported at 0 before anyone has voted or logged in.
-`url_scheme="https"` comes from Nginx's forwarded protocol, while the deploy
-playbook's own loopback health check shows up as `url_scheme="http"`.
+`url_scheme="https"` comes from Nginx's forwarded protocol, and a direct local request
+shows up as `url_scheme="http"`.
 
 `belief_post_image_size_bytes` appears after the first image upload (histograms
-cannot be pre-initialized). How to view metrics locally and on the VM is in
+cannot be pre-initialized). How to view metrics locally is in
 [dev.md](dev.md#view-metrics).
 
 ## Important functions and signatures
@@ -565,29 +562,13 @@ are in [dev.md](dev.md#run-tests).
 Direct dependencies are pinned in `../requirements.in` (runtime) and
 `../requirements-dev.in` (tooling); `../requirements.txt` and
 `../requirements-dev.txt` are generated lock files (see
-[dev.md](dev.md#update-dependencies)). Current direct pins:
+[dev.md](dev.md#update-dependencies)). Those files are the only record of exact
+versions, because weekly Renovate merge requests (`../renovate.json`) keep changing them.
 
-- Python: development prerequisite 3.12+ (3.14 recommended); CI/Ruff target 3.14; production
-  runtime 3.12, checked by the CI compatibility job (see
-  [conventions.md](conventions.md#tooling-and-python-compatibility))
-- Password hashing: Argon2id (`argon2-cffi` 25.1.0)
-- FastAPI: 0.143.0
-- Uvicorn: 0.54.0
-- websockets: 17.2
-- psycopg (with the `binary` extra): 3.3.6
-- pytest: 9.1.1
-- httpx: 0.28.1
-- mypy: 2.4.0
-- Ruff: 0.17.0
-- python-multipart: 0.0.32 — required by FastAPI for parsing `multipart/form-data`, used by `POST /posts`'s optional image upload
-- OpenTelemetry API/SDK: 1.45.1, with `opentelemetry-exporter-prometheus` 0.66b1
-  (the Python Prometheus exporter is only published with pre-release `b`
-  versions) and `prometheus_client` 0.26.0 — see [Metrics](#metrics)
-
-Development-only tooling (`../requirements-dev.in`): pytest-cov 7.1.0, pre-commit 4.6.2, uv 0.13.1 (generates the lock files).
-
-Version bumps arrive as weekly Renovate merge requests (`../renovate.json`), so
-update this list when merging one that changes a direct pin.
+The main parts are Python 3.14 (`../Dockerfile`), FastAPI with Uvicorn and websockets,
+psycopg, Argon2id password hashing through `argon2-cffi`, `python-multipart` for
+`POST /posts` image uploads, and OpenTelemetry with its Prometheus exporter (see
+[Metrics](#metrics)). Tooling is pytest, httpx, mypy, Ruff, pre-commit and uv.
 
 ## Future extension points
 
@@ -597,7 +578,7 @@ Once the project grows, this repo will likely add:
 - a real migration tool (e.g. Alembic) if the `CREATE TABLE IF NOT EXISTS` bootstrap in `PostsRepository.ensure_schema()` stops being enough
 - a Postgres service in CI for a small real-database tier, if mocked-connection tests stop being enough to trust query changes
 - shared publish/subscribe infrastructure for WebSocket events if the backend ever scales beyond the current single-process deployment
-- moving uploaded post images from local/VM disk (`{{ upload_dir }}`) to object storage (e.g. MinIO/S3) if the app ever needs to scale beyond the single production VM (the current deployment — see [VM deployment](dev.md#vm-deployment) — uses a persistent directory on that VM, which is sufficient for a single-instance deployment but wouldn't be shared across multiple app instances)
+- moving uploaded post images to object storage (e.g. MinIO/S3) if the app needs to scale beyond one backend instance
 
 ## AI-assisted work
 

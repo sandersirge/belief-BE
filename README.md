@@ -30,7 +30,7 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 - **Repo structure:** Multi-repo — this repository contains the backend only.
   - Frontend: `belief-FE`
   - Shared/cross-repo docs: `belief-docs`
-  - Infra: a single VM (`belief-reddit-vm.cloud.ut.ee`), provisioned with Ansible — no containers; see [dev.md](docs/dev.md#vm-deployment)
+  - Infra: Kubernetes, at <https://belief.kubernetes.devops.cs.ut.ee>; see [dev.md](docs/dev.md#containers-and-kubernetes)
 
 ## Local Environment
 
@@ -38,7 +38,7 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 
 ### Getting Started
 
-Prerequisites: Python 3.14 (3.12 minimum), Git, and a running PostgreSQL
+Prerequisites: Python 3.14, Git, and a running PostgreSQL
 service — see [dev.md](docs/dev.md#prerequisites) for installing each from
 scratch.
 
@@ -90,7 +90,7 @@ Documentation is split by purpose:
 |---------------------------------------|---------|
 | [README.md](README.md)                | Project overview, quick start, BE branch-name examples, and status. |
 | [design.md](docs/design.md)           | BE architecture and implementation ownership, API pointers, stack versions, and extension points. |
-| [dev.md](docs/dev.md)                 | Local setup and commands, tests, CI, VM operations, and troubleshooting. |
+| [dev.md](docs/dev.md)                 | Local setup and commands, tests, CI, Kubernetes, and troubleshooting. |
 | [conventions.md](docs/conventions.md) | Normative BE code, architecture-boundary, data-safety, and test conventions. |
 
 Use `docs/dev.md` for BE setup and operations, `docs/design.md` for
@@ -136,11 +136,11 @@ with AI suggestions and help.
 | Accounts, sessions, password change    | `core/belief/auth/`, `adapter/db/belief/auth/`, `adapter/web/belief/auth/`, `application/security.py`    | Ralf                          | Assisted by Copilot                                                                                                            |
 | Private posts and image access         | `update_post_privacy_usecase.py`, `view_post_image_usecase.py` and adapters                              | Ralf, Georg                   | Assisted by Copilot                                                                                                            |
 | Live updates (WebSocket)               | `posts_realtime.py`, `posts_websocket_controller.py`                                                     | Ralf                          | Assisted by Copilot                                                                                                            |
-| XSS hardening and CSP                  | `posts_controller.py` (image checks), `belief_application.py` (`nosniff`), Nginx templates               | Ralf, Georg                   | Assisted by Copilot                                                                                                            |
+| XSS hardening and CSP                  | `posts_controller.py` (image checks), `belief_application.py` (`nosniff`), FE `nginx/`               | Ralf, Georg                   | Assisted by Copilot                                                                                                            |
 | Repository refactor, test fixtures, metrics | `adapter/db/beliefdb/*/repository/`, `testsupport/`, `adapter/observability/`, `application/telemetry.py` | Sander                   | Generated with Claude; `app_build_info` and deploy/commit timestamps written with Claude Code                                  |
-| VM deployment                          | `ansible/` (playbook, inventory, variables, roles)                                                       | Sander, Ralf                  | Generated with Claude; `alloy` role written with Claude Code; Ralf's changes assisted by Copilot                               |
+| VM deployment                          | Archived in `belief-docs` (`docs/archive/vm-deployment/`) | Sander, Ralf                  | Generated with Claude; `alloy` role written with Claude Code; Ralf's changes assisted by Copilot                               |
 | Containers and Kubernetes              | `Dockerfile`, `.dockerignore`, `k8s/`                                                                    | Sander                        | Written with Claude Code                                                                                                       |
-| Failure drill (MRs !32/!33)            | `ansible/group_vars/all.yml`                                                                             | Sander                        | Prepared with Claude Code                                                                                                      |
+| Failure drill (MRs !32/!33)            | Archived in `belief-docs` (`docs/archive/vm-deployment/`) | Sander                        | Prepared with Claude Code                                                                                                      |
 | Documentation and docstrings           | `README.md`, `docs/`, Google-style docstrings                                                            | Sander, Ralf, Georg           | Mostly generated with Claude/Claude Code; teammates' edits (e.g. the CSP section) assisted by Copilot                          |
 
 **In the code.** Every source file with AI involvement starts with an
@@ -178,27 +178,19 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
 - Only protected-`main` push pipelines can deploy: after all earlier pipeline
   stages succeed, deployment to Kubernetes runs automatically, is serialized, and
   is followed by a public health smoke check. See
-  [Containers and Kubernetes](docs/dev.md#containers-and-kubernetes) for deployment
-  details and `.gitlab-ci.yml` for exact job conditions. The VM jobs are phasing out
-  and kept in `ci/vm-deploy.gitlab-ci.yml`, which the pipeline does not include.
+  [Containers and Kubernetes](docs/dev.md#containers-and-kubernetes) for deployment details and
+  `.gitlab-ci.yml` for exact job conditions.
 
 ## Current Status
 
 - [x] Health, account/session, posts, voting, privacy, authorized images, and
   viewer-filtered WebSocket updates are implemented; see the
   [shared API contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md).
-- [x] PostgreSQL-backed persistence, CI quality gates, and Ansible VM deployment
-  are in place; see [dev.md](docs/dev.md#vm-deployment) for current operator
-  procedures and caveats.
-- [x] FE release directories and scoped activation helper are provisioned by
-  Ansible; shared prerequisites are in the
-  [deployment checklist](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#deployment-checklist).
+- [x] PostgreSQL-backed storage, CI quality gates, and automatic Kubernetes deployment
+  are in place; see [dev.md](docs/dev.md#containers-and-kubernetes). Data is not persistent yet.
 - [x] OpenTelemetry metrics (counters, gauges, histograms) served in Prometheus
-  format on loopback-only port 9464 and verified on the VM; see
-  [design.md](docs/design.md#metrics).
-- [x] Build/deploy metrics (`app_build_info`, deploy and commit timestamps)
-  pushed to the course Grafana by Alloy, provisioned by Ansible; see
-  [dev.md](docs/dev.md#metrics-push-with-grafana-alloy).
+  format on loopback-only port 9464; see [design.md](docs/design.md#metrics). They
+  are not scraped on Kubernetes yet.
 - [x] XSS hardening, enforced Content-Security-Policy and blocking gitleaks
   secret scanning (pre-commit and CI); see
   [dev.md](docs/dev.md#secrets-detection).

@@ -2,8 +2,8 @@
 
 Kept deliberately small: every setting has a default matching local
 development (see `docs/dev.md`), so the app runs out of the box from a
-fresh clone. Production deployments (see `docs/dev.md#vm-deployment`)
-override these via `/etc/belief/backend.env`, managed by Ansible.
+fresh clone. Production deployments (see `docs/dev.md#containers-and-kubernetes`)
+override these through the `belief-be-config` ConfigMap (`k8s/`).
 
 AI assistance: first version and the production settings generated with Claude
 (Anthropic); Ralf Andreas Vendel's changes were made with GitHub Copilot (auto
@@ -42,7 +42,7 @@ def get_cors_origins() -> list[str]:
     """Return the list of origins allowed by `CORSMiddleware`.
 
     Reads a comma-separated `CORS_ORIGINS` environment variable if set
-    (e.g. `https://belief-reddit-vm.cloud.ut.ee`); otherwise falls back to
+    (e.g. `https://belief.kubernetes.devops.cs.ut.ee`); otherwise falls back to
     the frontend's local dev server origin.
 
     Returns:
@@ -59,7 +59,7 @@ def get_public_base_url() -> str:
     origin, matching historical behavior. Production sets this to an empty
     string, since Nginx serves the frontend and proxies `/uploads/` from the
     same origin there, so a relative path (e.g. `/uploads/posts/x.png`) is
-    enough -- see `docs/dev.md#vm-deployment`.
+    enough -- see `docs/dev.md#containers-and-kubernetes`.
 
     Returns:
         str: A URL prefix (possibly empty) to join with an `/uploads/...`
@@ -73,9 +73,8 @@ def get_upload_dir() -> str:
 
     Reads `UPLOAD_DIR` if set; otherwise falls back to a relative `uploads`
     directory under the process's working directory (matching historical
-    local-dev behavior). Production sets this to a persistent path outside
-    the deployable code directory (e.g. `/var/lib/belief/uploads`), so
-    uploads survive redeploys -- see `docs/dev.md#vm-deployment`.
+    local-dev behavior). The container image sets this to
+    `/var/lib/belief/uploads` -- see `docs/dev.md#containers-and-kubernetes`.
 
     Returns:
         str: Filesystem path to the uploads root directory.

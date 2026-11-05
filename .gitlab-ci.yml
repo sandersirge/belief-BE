@@ -3,7 +3,7 @@
 # and deploy timestamps were written with Claude Code (Oct 2026), and build-image, the Kubernetes
 # jobs and shared templates in Nov 2026. Reviewed and run by the team; see README.md#ai-usage.
 #
-# PHASING OUT: the disabled VM jobs are in ci/vm-deploy.gitlab-ci.yml, which is not included here.
+# The former VM jobs are archived in belief-docs (docs/archive/vm-deployment).
 #
 # You can override the included template(s) by including variable overrides
 # SAST customization: https://docs.gitlab.com/user/application_security/sast/#available-cicd-variables
@@ -31,18 +31,8 @@ include:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
 
-# Installs dependencies, reusing pip's downloads until the requirements change.
 .python:
   image: python:3.14
-  variables:
-    PIP_CACHE_DIR: $CI_PROJECT_DIR/.cache/pip
-  cache:
-    key:
-      files:
-        - requirements.txt
-        - requirements-dev.txt
-    paths:
-      - .cache/pip/
   before_script:
     - pip install -r requirements-dev.txt
 
@@ -120,17 +110,6 @@ build:
     - pip install -r requirements.txt
   script:
     - python -m compileall -q core adapter application main.py
-
-# Guards the VM's Python 3.12 runtime; remove it together with the VM deployment.
-python-3.12-compatibility:
-  extends: .python
-  stage: build
-  image: python:3.12
-  before_script:
-    - pip install -r requirements.txt
-  script:
-    - python -m compileall -q core adapter application main.py
-    - python -c "import application.security; import main"
 
 lint:
   extends: .python
