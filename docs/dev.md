@@ -792,19 +792,72 @@ rendered file before deploying; the role refuses to install an invalid one.
 
 ## Containers and Kubernetes
 
-The backend also runs as a container (`Dockerfile`), deployed by hand with the manifests in `k8s/`.
-The frontend image and manifest live in the FE repo; its Nginx reaches this backend at
-`belief-be:8000`. Automatic Kubernetes deployment comes in a later week, and the VM deployment above
-stays in use until then. Every workload runs one replica as a non-root user.
+The application runs on Kubernetes at <https://belief.kubernetes.devops.cs.ut.ee>, in the namespace
+`ns-belief-staging`, and the pipeline deploys it. The frontend image and manifest live in the FE repo.
+The VM deployment above is **phasing out**: its CI jobs are commented out, and `ansible/` stays for
+reference until it is removed. Every workload runs one replica, and the application containers run as
+non-root users.
+
+**Architecture and traffic flow.** All Services are `ClusterIP`, so only the Ingress is reachable from
+outside the cluster:
+
+```text
+Browser -- HTTPS --> Traefik (shared Ingress controller, ends TLS)
+  --> Ingress belief-fe --> Service belief-fe:8080 --> frontend Nginx (static files)
+        |  /api/, /api/ws/, /uploads/
+        +--> Service belief-be:8000 --> backend --> Service belief-db:5432 --> PostgreSQL
+```
+
+The Ingress is in the FE repo. Its `cert-manager.io/cluster-issuer: letsencrypt-prod` annotation makes
+cert-manager create and renew the Let's Encrypt certificate in the `belief-fe-tls` Secret.
+
+**Configuration.** Nothing environment-specific is built into the images:
+
+| Resource                       | Values                                                       | Source                      |
+| ------------------------------ | ------------------------------------------------------------ | --------------------------- |
+| ConfigMap `belief-be-config`   | `CORS_ORIGINS`, `SESSION_COOKIE_SECURE`, `PUBLIC_BASE_URL`   | `k8s/belief-be-deployment.yaml` |
+| ConfigMap `belief-db-config`   | `POSTGRES_USER`, `POSTGRES_DB`                               | `k8s/belief-db-deployment.yaml` |
+| Secret `belief-secrets`        | `POSTGRES_PASSWORD`, `DATABASE_URL`                          | GitLab CI/CD variables      |
+| Secret `belief-gitlab-be`      | Registry deploy token                                        | Created by hand, see below  |
+| Secret `belief-fe-tls`         | TLS certificate and key                                      | cert-manager                |
 
 **Building and pushing images.** The `build-image` CI job builds the `Dockerfile` with Buildah and
-pushes to this project's GitLab registry, `registry.gitlab.cs.ut.ee/devops/teams/belief/be`. It
-runs automatically on `main` and is a manual button on other branches. It logs in with the per-job
+pushes to this project's GitLab registry, `registry.gitlab.cs.ut.ee/devops/teams/belief/be`. Buildah
+needs no Docker daemon or privileged container, which keeps the shared runners safe. The job runs
+automatically on `main` and is a manual button on other branches. It logs in with the per-job
 `CI_REGISTRY_USER` and `CI_REGISTRY_PASSWORD`, so no stored credential is needed.
 
 **Tagging.** Each image is tagged with the commit's short SHA and never `latest`, so a manifest always
 names one exact build, and a new tag is what makes Kubernetes replace a pod. The tag is also reported
-as `app_build_info{version}`. Set it in `k8s/belief-be-deployment.yaml` in place of `TAG` before applying.
+as `app_build_info{version}`. The deploy job writes the tag into `k8s/belief-be-deployment.yaml`; the tag
+committed there is only the starting point for applying by hand.
+
+**Deploying from CI.** On `main`, after the image is built, `deploy-kubernetes` creates or updates
+`belief-secrets` from CI/CD variables, applies `k8s/` and waits for the rollouts, and `smoke-kubernetes`
+then checks `/api/health` on the public address. Because every deploy uses a new tag, it replaces the
+backend pod, and uploads stored in its `emptyDir` are lost; the database pod is replaced only when its
+manifest changes.
+
+The pipelines of both repos use the `cicd-serviceaccount` identity, never a personal account. Its Role
+is limited to this namespace and follows the course's example, plus Services and Ingresses, because
+the applied manifests hold those too. To set it up, once and with a personal account:
+
+```bash
+kubectl apply -f k8s/rbac/belief-cicd-rbac.yaml
+```
+
+Then generate a kubeconfig outside the repo with the
+[course's script](https://devops.cs.ut.ee/phase3/week10/#kubernetes-deployment-inside-the-cicd), using
+`NAMESPACE=ns-belief-staging`, and add these CI/CD variables (Settings → CI/CD → Variables), all protected. Copy the two database
+values from the running Secret, because a different password would no longer match the database:
+
+| Variable                | Type and setting | Projects | Value                                              |
+| ----------------------- | ---------------- | -------- | -------------------------------------------------- |
+| `KUBECONFIG`            | File             | BE, FE   | Contents of the generated kubeconfig               |
+| `K8S_POSTGRES_PASSWORD` | Variable, masked | BE       | `POSTGRES_PASSWORD` from the `belief-secrets` Secret |
+| `K8S_DATABASE_URL`      | Variable, masked | BE       | `DATABASE_URL` from the `belief-secrets` Secret    |
+
+Delete the local kubeconfig afterwards. Never commit any of these values.
 
 **Pulling from the private registry.** Pods authenticate with a read-only deploy token: Settings →
 Repository → Deploy tokens, with the `read_registry` scope. Store it in a Kubernetes secret, referenced
@@ -816,36 +869,29 @@ kubectl create secret docker-registry belief-gitlab-be -n ns-belief-staging \
   --docker-username='<deploy token username>' --docker-password='<deploy token>'
 ```
 
-**Application secret.** Also created by hand, once, with a generated password that needs no URL
-encoding:
-
-```bash
-PGPW=$(openssl rand -hex 24)
-kubectl create secret generic belief-secrets -n ns-belief-staging \
-  --from-literal=POSTGRES_PASSWORD="$PGPW" \
-  --from-literal=DATABASE_URL="postgresql://belief:$PGPW@belief-db:5432/belief"
-```
-
-**Manifests.** `k8s/belief-db-deployment.yaml` holds the PostgreSQL Deployment and Service, and
-`k8s/belief-be-deployment.yaml` the backend's ConfigMap, Deployment and Service. Apply these, then the frontend
-from the FE repo, and test through a port-forward (local port 4444 is the origin allowed by
-`CORS_ORIGINS` in `k8s/belief-be-deployment.yaml`):
+**Manifests.** `k8s/belief-db-deployment.yaml` holds the PostgreSQL ConfigMap, Deployment and Service, and
+`k8s/belief-be-deployment.yaml` the backend's ConfigMap, Deployment and Service. To apply them by hand, the
+`belief-secrets` Secret must already exist. A new password must need no URL encoding, such as the output
+of `openssl rand -hex 24`.
 
 ```bash
 kubectl apply -f k8s/ -n ns-belief-staging
 kubectl get pods -n ns-belief-staging
-kubectl port-forward deployment/belief-fe -n ns-belief-staging 4444:8080
 ```
 
 The backend restarts a few times if it starts before PostgreSQL is ready, then settles. Things that
 differ from the VM:
 
-- **`SESSION_COOKIE_SECURE` is `false`** because a port-forward is plain HTTP and `/auth/*` otherwise
-  answers 403. Set it to `true`, and `CORS_ORIGINS` to the public origin, once ingress and TLS exist.
+- **`SESSION_COOKIE_SECURE` is `true`**, so `/auth/*` answers 403 through a plain HTTP port-forward. Test
+  sign-in on the public HTTPS address.
 - **Storage is `emptyDir`:** database content is lost when the `belief-db` pod is replaced and uploads
-  when the `belief-be` pod is, until persistent volumes are added.
+  when the `belief-be` pod is, until persistent volumes are added. The database's volume is limited to
+  400Mi, and the pod is evicted if it grows past that. The backend creates its tables at startup, so
+  restart it after the database pod has been replaced:
+  `kubectl rollout restart deployment/belief-be -n ns-belief-staging`.
 - **PostgreSQL runs in the cluster** (`k8s/belief-db-deployment.yaml`), because the VM's database only listens on
-  its own localhost.
+  its own localhost. It is a standalone Deployment with one replica and takes its user and database name
+  from the `belief-db-config` ConfigMap, and its password from the `belief-secrets` Secret.
 - **Metrics** are served on the pod's loopback `:9464`, but nothing scrapes them yet: Alloy runs only
   on the VM.
 
