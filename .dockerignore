@@ -23,7 +23,6 @@ tests
 testsupport
 conftest.py
 docs
-ansible
 k8s
 scripts
 requirements-dev.*

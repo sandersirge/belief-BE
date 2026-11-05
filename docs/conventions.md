@@ -177,11 +177,7 @@ The formatter uses double quotes, spaces, an 88-character line length, and
 gitleaks secret scan and Ruff lint/format hooks on staged files.
 
 CI runs build, lint, type-check, and test jobs on Python 3.14, matching Ruff's
-configured target. A separate Python 3.12 compatibility job installs runtime
-dependencies, byte-compiles the application, and imports the app entry point.
-Production uses Python 3.12 on the VM. The compatibility job checks that
-runtime; it does not upgrade or change the deployment interpreter. The
-development guide lists Python 3.12 or newer (3.14 recommended) as a prerequisite.
+configured target and the container image.
 
 CI also includes GitLab's SAST and Secret Detection templates, and a blocking
 gitleaks `secrets-scan` job; pre-commit runs gitleaks on staged files. SonarQube or
@@ -200,8 +196,8 @@ Use the setup, test, format, lint, type-check, pre-commit, and CI commands in
 `.env.example` as the non-secret template. Never commit credentials, session
 tokens, private keys, or production connection strings. Production secrets
 are supplied through masked/protected GitLab CI/CD variables and runtime
-environment configuration; committed Ansible variables may reference secret
-variable names, but must not contain their values.
+environment configuration; committed manifests may reference Secret names, but
+must not contain their values.
 
 Use the cross-repository [branching policy](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md)
 as the authority for branch lifetime, reviews, commits, and merge requirements.

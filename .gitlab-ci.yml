@@ -3,7 +3,7 @@
 # and deploy timestamps were written with Claude Code (Oct 2026), and build-image, the Kubernetes
 # jobs and shared templates in Nov 2026. Reviewed and run by the team; see README.md#ai-usage.
 #
-# PHASING OUT: the disabled VM jobs are in ci/vm-deploy.gitlab-ci.yml, which is not included here.
+# The former VM jobs are archived in belief-docs (docs/archive/vm-deployment).
 #
 # You can override the included template(s) by including variable overrides
 # SAST customization: https://docs.gitlab.com/user/application_security/sast/#available-cicd-variables
@@ -21,6 +21,7 @@ stages:
   - log-check
   - deploy
   - smoke
+  - release
 
 include:
   - template: Security/SAST.gitlab-ci.yml
@@ -31,18 +32,8 @@ include:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
 
-# Installs dependencies, reusing pip's downloads until the requirements change.
 .python:
   image: python:3.14
-  variables:
-    PIP_CACHE_DIR: $CI_PROJECT_DIR/.cache/pip
-  cache:
-    key:
-      files:
-        - requirements.txt
-        - requirements-dev.txt
-    paths:
-      - .cache/pip/
   before_script:
     - pip install -r requirements-dev.txt
 
@@ -121,17 +112,6 @@ build:
   script:
     - python -m compileall -q core adapter application main.py
 
-# Guards the VM's Python 3.12 runtime; remove it together with the VM deployment.
-python-3.12-compatibility:
-  extends: .python
-  stage: build
-  image: python:3.12
-  before_script:
-    - pip install -r requirements.txt
-  script:
-    - python -m compileall -q core adapter application main.py
-    - python -c "import application.security; import main"
-
 lint:
   extends: .python
   stage: static-analysis
@@ -183,24 +163,30 @@ coverage-report:
         coverage_format: cobertura
         path: coverage.xml
 
-# Deploys this pipeline's image to Kubernetes as the cicd-serviceaccount, on main only, one deploy at
-# a time. Needs these protected GitLab CI/CD variables (docs/dev.md#containers-and-kubernetes):
-#   KUBECONFIG            - File variable holding the ServiceAccount's kubeconfig
-#   K8S_POSTGRES_PASSWORD - masked; the database password
-#   K8S_DATABASE_URL      - masked; the backend's postgresql:// connection string
-deploy-kubernetes:
+# Shared by the jobs that change the cluster: on main only, one at a time, as the cicd-serviceaccount.
+.kubernetes:
   extends: .on-main
-  stage: deploy
   image:
     name: alpine/k8s:1.35.10
     entrypoint: [""]
   dependencies: []
   variables:
     K8S_NAMESPACE: ns-belief-staging
+    K8S_APP: belief-be
+    K8S_CONTAINER: backend
+  resource_group: kubernetes
+
+# Deploys this pipeline's image, and returns to the stable one if the backend's rollout fails. Needs these
+# protected GitLab CI/CD variables (docs/dev.md#containers-and-kubernetes):
+#   KUBECONFIG            - File variable holding the ServiceAccount's kubeconfig
+#   K8S_POSTGRES_PASSWORD - masked; the database password
+#   K8S_DATABASE_URL      - masked; the backend's postgresql:// connection string
+deploy-kubernetes:
+  extends: .kubernetes
+  stage: deploy
   environment:
     name: staging
     url: https://belief.kubernetes.devops.cs.ut.ee
-  resource_group: kubernetes
   script:
     - |
       : "${KUBECONFIG:?Set KUBECONFIG as a protected GitLab File variable}"
@@ -213,7 +199,10 @@ deploy-kubernetes:
       sed -i "s#image: $CI_REGISTRY_IMAGE:.*#image: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA#" k8s/belief-be-deployment.yaml
       kubectl apply -f k8s/ -n "$K8S_NAMESPACE"
       kubectl rollout status deployment/belief-db -n "$K8S_NAMESPACE" --timeout=180s
-      kubectl rollout status deployment/belief-be -n "$K8S_NAMESPACE" --timeout=180s
+      kubectl rollout status deployment/belief-be -n "$K8S_NAMESPACE" --timeout=180s || {
+        sh scripts/k8s-release.sh restore
+        exit 1
+      }
 
 smoke-kubernetes:
   extends: .on-main
@@ -222,3 +211,33 @@ smoke-kubernetes:
   dependencies: []
   script:
     - curl --fail --silent --show-error --location --max-time 30 https://belief.kubernetes.devops.cs.ut.ee/api/health
+
+# Records this image as the one to return to, once the smoke tests have passed.
+mark-stable-kubernetes:
+  extends: .kubernetes
+  stage: release
+  needs:
+    - job: smoke-kubernetes
+      artifacts: false
+  script:
+    - sh scripts/k8s-release.sh mark-stable
+
+# Returns to the last stable image when the smoke tests fail. A failed rollout is handled by the deploy job.
+restore-stable-kubernetes:
+  extends: .kubernetes
+  stage: release
+  needs:
+    - job: smoke-kubernetes
+      artifacts: false
+  when: on_failure
+  script:
+    - sh scripts/k8s-release.sh restore
+
+# Button for going back one stable version, when a problem appears after the smoke tests passed.
+rollback-kubernetes:
+  extends: .kubernetes
+  stage: release
+  needs: []
+  when: manual
+  script:
+    - sh scripts/k8s-release.sh rollback
