@@ -843,9 +843,13 @@ differ from the VM:
 - **`SESSION_COOKIE_SECURE` is `false`** because a port-forward is plain HTTP and `/auth/*` otherwise
   answers 403. Set it to `true`, and `CORS_ORIGINS` to the public origin, once ingress and TLS exist.
 - **Storage is `emptyDir`:** database content is lost when the `belief-db` pod is replaced and uploads
-  when the `belief-be` pod is, until persistent volumes are added.
+  when the `belief-be` pod is, until persistent volumes are added. The database's volume is limited to
+  400Mi, and the pod is evicted if it grows past that. The backend creates its tables at startup, so
+  restart it after the database pod has been replaced:
+  `kubectl rollout restart deployment/belief-be -n ns-belief-staging`.
 - **PostgreSQL runs in the cluster** (`k8s/belief-db-deployment.yaml`), because the VM's database only listens on
-  its own localhost.
+  its own localhost. It is a standalone Deployment with one replica and takes its user and database name
+  from the `belief-db-config` ConfigMap, and its password from the `belief-secrets` Secret.
 - **Metrics** are served on the pod's loopback `:9464`, but nothing scrapes them yet: Alloy runs only
   on the VM.
 
