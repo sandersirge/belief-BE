@@ -1,8 +1,0 @@
----
-# AI assistance: first version generated with Claude (Anthropic), then reviewed, run and tested
-# by the developer; later changes by the team. See README.md#ai-usage.
-#
-- name: Reload PostgreSQL (reload only -- never restart)
-  ansible.builtin.systemd:
-    name: postgresql
-    state: reloaded

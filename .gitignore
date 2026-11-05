@@ -20,6 +20,3 @@ uploads/
 .vscode/
 .mcp.json
 *.tmp
-
-# CI download cache
-.cache/

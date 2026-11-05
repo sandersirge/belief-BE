@@ -1,8 +1,0 @@
----
-# AI assistance: written with Claude Code (Anthropic, Oct 2026) and reviewed and run by the
-# developer. See README.md#ai-usage.
-#
-- name: Reload alloy
-  ansible.builtin.systemd:
-    name: alloy
-    state: reloaded
