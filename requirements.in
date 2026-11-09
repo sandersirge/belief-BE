@@ -11,7 +11,7 @@ ruff==0.17.3
 psycopg[binary]==3.3.6
 python-multipart==0.0.33
 argon2-cffi==25.1.0
-opentelemetry-api==1.45.1
-opentelemetry-sdk==1.45.1
+opentelemetry-api==1.45.2
+opentelemetry-sdk==1.45.2
 # Pre-release versioning only: the Python Prometheus exporter has no 1.x yet.
-opentelemetry-exporter-prometheus==0.66b1
+opentelemetry-exporter-prometheus==0.66b2
