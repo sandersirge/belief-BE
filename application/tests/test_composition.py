@@ -61,3 +61,16 @@ def test_get_auth_repository_is_cached():
 def test_get_visibility_usecases_return_wired_usecases():
     assert isinstance(get_update_post_privacy_usecase(), UpdatePostPrivacyUsecase)
     assert isinstance(get_view_post_image_usecase(), ViewPostImageUsecase)
+
+
+def test_get_image_store_uses_upload_dir(monkeypatch, tmp_path):
+    from adapter.storage.image_store import FileImageStore
+    from application.composition import get_image_store
+
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path))
+
+    store = get_image_store()
+
+    assert isinstance(store, FileImageStore)
+    store.save("posts/a.png", b"x")
+    assert (tmp_path / "posts" / "a.png").read_bytes() == b"x"

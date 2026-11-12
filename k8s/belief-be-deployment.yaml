@@ -2,8 +2,9 @@
 # tested by the developer. See README.md#ai-usage.
 #
 # BELIEF backend. The deploy job sets the image tag built by CI. Needs the
-# belief-secrets and belief-gitlab-be Secrets (docs/dev.md#containers-and-kubernetes). Uploads use an
-# emptyDir for now, so they are lost whenever the pod is replaced. The course's VictoriaMetrics agent
+# belief-secrets and belief-gitlab-be Secrets (docs/dev.md#containers-and-kubernetes), and the
+# belief-be-uploads volume from k8s/storage/, where uploaded images survive the pod being replaced.
+# The course's VictoriaMetrics agent
 # finds the /metrics port through the Pod template's agent.victoriametrics.io/* annotations
 # (docs/design.md#metrics).
 apiVersion: v1
@@ -31,6 +32,11 @@ metadata:
     app: belief-be
 spec:
   replicas: 1
+  # The uploads volume attaches to one node at a time, so the old pod must stop before the new one
+  # starts. rollingUpdate: null clears the default that kubectl apply would otherwise keep.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app: belief-be
@@ -100,7 +106,8 @@ spec:
               mountPath: /var/lib/belief/uploads
       volumes:
         - name: uploads
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: belief-be-uploads
 ---
 apiVersion: v1
 kind: Service

@@ -7,11 +7,12 @@ domain "not found") onto response DTOs / HTTP status codes.
 AI assistance: first version generated with Claude (Anthropic), then reviewed,
 run and tested by the developer; later changes by the team, those by Georg
 Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
-assisting. See README.md#ai-usage.
+assisting; the image store wiring was written with Claude Code (Nov 2026). See
+README.md#ai-usage.
 """
 
 import uuid
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Annotated
 
 from fastapi import (
@@ -22,23 +23,24 @@ from fastapi import (
     HTTPException,
     UploadFile,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 from adapter.observability.belief_metrics import get_metrics
+from adapter.storage.image_store import ImageStore
 from adapter.web.belief.auth.auth_dependencies import CurrentUserDep, OptionalUserDep
 from adapter.web.belief.posts.post_response import PostResponse
 from application.composition import (
     get_create_post_usecase,
     get_downvote_post_usecase,
+    get_image_store,
     get_list_posts_usecase,
     get_posts_repository,
     get_update_post_privacy_usecase,
     get_upvote_post_usecase,
     get_view_post_image_usecase,
 )
-from application.config import get_upload_dir
 from core.belief.posts.create_post_usecase import CreatePostUsecase
 from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
 from core.belief.posts.list_posts_usecase import ListPostsUsecase
@@ -64,6 +66,7 @@ UpdatePostPrivacyUsecaseDep = Annotated[
 ViewPostImageUsecaseDep = Annotated[
     ViewPostImageUsecase, Depends(get_view_post_image_usecase)
 ]
+ImageStoreDep = Annotated[ImageStore, Depends(get_image_store)]
 
 _IMAGE_EXTENSIONS = {
     "image/png": ".png",
@@ -94,7 +97,7 @@ def _image_signature_matches(content_type: str, header: bytes) -> bool:
     return False
 
 
-def _save_image(image: UploadFile) -> str:
+def _save_image(image: UploadFile, store: ImageStore) -> str:
     content_type = image.content_type or ""
     extension = _IMAGE_EXTENSIONS.get(content_type)
     if extension is None:
@@ -110,12 +113,10 @@ def _save_image(image: UploadFile) -> str:
         raise HTTPException(
             status_code=400, detail="Image content does not match its declared type"
         )
-    upload_dir = Path(get_upload_dir()) / "posts"
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid.uuid4().hex}{extension}"
-    (upload_dir / filename).write_bytes(image.file.read())
+    key = f"posts/{uuid.uuid4().hex}{extension}"
+    store.save(key, image.file.read())
     get_metrics().record_image_upload(image_size, content_type)
-    return f"posts/{filename}"
+    return key
 
 
 def _validate_create_post_input(
@@ -141,6 +142,7 @@ def create_post(
     usecase: CreatePostUsecaseDep,
     user: CurrentUserDep,
     repository: Annotated[PostsRepository, Depends(get_posts_repository)],
+    store: ImageStoreDep,
     title: Annotated[str, Form()],
     content: Annotated[str, Form()] = "",
     is_anonymous: Annotated[bool, Form()] = False,
@@ -157,12 +159,13 @@ def create_post(
         user: The authenticated post owner.
         is_anonymous: Whether to display "anonymous" instead of the username.
         image: An optional image file to attach to the post.
+        store: Where the image is kept.
 
     Returns:
         PostResponse: The newly created post.
     """
     stripped_title = _validate_create_post_input(title, content, image)
-    image_path = _save_image(image) if image is not None else None
+    image_path = _save_image(image, store) if image is not None else None
     user_id = user.id
     entity = usecase.execute(
         CreatePostUsecase.RequestDto(
@@ -294,22 +297,22 @@ def get_post_image(
     image_path: str,
     user: OptionalUserDep,
     usecase: ViewPostImageUsecaseDep,
-) -> FileResponse:
+    store: ImageStoreDep,
+) -> Response:
     """Serve an uploaded image only if its post is visible to the viewer."""
     viewer_id = user.id if user else None
     if not usecase.execute(
         ViewPostImageUsecase.RequestDto(image_path=image_path, viewer_id=viewer_id)
     ):
         raise HTTPException(status_code=404, detail="Image not found")
-    root = Path(get_upload_dir()).resolve()
-    image_file = (root / image_path).resolve()
-    if root not in image_file.parents or not image_file.is_file():
-        raise HTTPException(status_code=404, detail="Image not found")
-    media_type = _IMAGE_MEDIA_TYPES.get(image_file.suffix.lower())
+    media_type = _IMAGE_MEDIA_TYPES.get(PurePosixPath(image_path).suffix.lower())
     if media_type is None:
         raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(
-        image_file,
+    data = store.load(image_path)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return Response(
+        data,
         media_type=media_type,
         headers={
             "Cache-Control": "private, no-store",

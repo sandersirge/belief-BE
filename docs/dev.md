@@ -607,6 +607,8 @@ Browser -- HTTPS --> Traefik (shared Ingress controller, ends TLS)
   --> Ingress belief-fe --> Service belief-fe:8080 --> frontend Nginx (static files)
         |  /api/, /api/ws/, /uploads/
         +--> Service belief-be:8000 --> backend --> Service belief-db:5432 --> PostgreSQL
+                                           |                                        |
+                                 Longhorn volume belief-be-uploads    Longhorn volume belief-db-data
 ```
 
 The Ingress is in the FE repo. Its `cert-manager.io/cluster-issuer: letsencrypt-prod` annotation makes
@@ -634,10 +636,10 @@ as `app_build_info{version}`. The deploy job writes the tag into `k8s/belief-be-
 committed there is only the starting point for applying by hand.
 
 **Deploying from CI.** On `main`, after the image is built, `deploy-kubernetes` creates or updates
-`belief-secrets` from CI/CD variables, updates the database and waits for it, then applies the rest of `k8s/`, and `smoke-kubernetes`
-then checks `/api/health` on the public address. Because every deploy uses a new tag, it replaces the
-backend pod, and uploads stored in its `emptyDir` are lost; the database pod is replaced only when its
-manifest changes.
+`belief-secrets` from CI/CD variables, updates the database and waits for it, then applies the rest of
+`k8s/`, and `smoke-kubernetes` then checks `/api/health` on the public address. Every deploy uses a new
+tag, so it replaces the backend pod; uploaded images stay on their volume. The pipeline never applies
+`k8s/storage/`.
 
 The pipelines of both repos use the `cicd-serviceaccount` identity, never a personal account. Its Role
 is limited to this namespace and follows the course's example, plus Services and Ingresses, because
@@ -684,6 +686,42 @@ kubectl scale deployment/belief-db -n ns-belief-staging --replicas=1
 While the database is down, `/readyz` answers 503 and the backend shows `0/1` Ready, while `/healthz`
 stays 200 and the restart count stays the same. It becomes Ready again on its own.
 
+**Persistent storage.** Nothing that must survive a pod being replaced lives in a container or an
+`emptyDir`. Both volumes are Longhorn PersistentVolumeClaims, with 3 replicas on different nodes:
+
+| Data                             | Volume              | Size | Mounted at                          |
+| -------------------------------- | ------------------- | ---- | ----------------------------------- |
+| Users, sessions, posts and votes | `belief-db-data`    | 1Gi  | `/var/lib/postgresql` in `belief-db` |
+| Uploaded images                  | `belief-be-uploads` | 2Gi  | `/var/lib/belief/uploads` in `belief-be` |
+
+- **ReadWriteOnce:** each volume attaches to one node at a time, so both Deployments use
+  `strategy: Recreate`; a rolling update would leave the new pod waiting for the volume. Every deploy
+  of the backend, and every database change, therefore has a short outage.
+- **Images:** the backend stores each image through `adapter/storage/image_store.py` under the key the
+  database keeps as `image_path`, such as `posts/<uuid>.png`, and serves it only after the usual
+  visibility check.
+- **One replica:** the uploads volume ties the backend to one pod. Several replicas would need an
+  object store such as S3. The MinIO operator in the cluster can't run, because MinIO no longer
+  publishes free public images.
+- **Applied by hand:** `k8s/storage/` is applied once with a personal account, like `k8s/rbac/`, so the
+  pipeline can never delete stored data. Deleting a pod or Deployment keeps the data; deleting a claim or
+  the namespace deletes it. There are no backups yet.
+
+```bash
+kubectl apply -f k8s/storage/
+kubectl get pvc -n ns-belief-staging
+```
+
+To check that data survives, create a post with an image, then delete both pods and wait until they are
+Ready again. The post and its image must still be there, and the claims keep their age:
+
+```bash
+kubectl delete pod -n ns-belief-staging -l app=belief-db
+kubectl delete pod -n ns-belief-staging -l app=belief-be
+kubectl get pods -n ns-belief-staging -w
+kubectl get pvc -n ns-belief-staging
+```
+
 **Going back to an earlier version.** `scripts/k8s-release.sh` keeps the last image that passed the smoke
 tests in the ConfigMap `belief-be-release`, along with the one before it:
 
@@ -696,8 +734,8 @@ tests in the ConfigMap `belief-be-release`, along with the one before it:
 
 The pipeline stays red after an automatic return, and the next merge to `main` deploys again, so fix or
 revert the code too. `rollback-kubernetes` works once, until a new version is marked stable. These jobs
-change only the image: not ConfigMaps, not data, and not the database. Lost uploads stay lost, and an older
-backend may not fit a schema that a newer one changed.
+change only the image: not ConfigMaps, not data, and not the database. An older backend may not fit a
+schema that a newer one changed.
 
 **Pulling from the private registry.** Pods authenticate with a read-only deploy token: Settings →
 Repository → Deploy tokens, with the `read_registry` scope. Store it in a Kubernetes secret, referenced
@@ -723,11 +761,8 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
 
 - **`SESSION_COOKIE_SECURE` is `true`**, so `/auth/*` answers 403 through a plain HTTP port-forward. Test
   sign-in on the public HTTPS address.
-- **Storage is `emptyDir`:** database content is lost when the `belief-db` pod is replaced and uploads
-  when the `belief-be` pod is, until persistent volumes are added. The database's volume is limited to
-  400Mi, and the pod is evicted if it grows past that. The backend creates its tables at startup, so
-  restart it after the database pod has been replaced:
-  `kubectl rollout restart deployment/belief-be -n ns-belief-staging`.
+- **Storage** is described under Persistent storage above. The backend creates its tables at startup;
+  the deploy job updates the database first for that reason.
 - **PostgreSQL runs in the cluster** (`k8s/belief-db-deployment.yaml`). It is a standalone Deployment with one replica and takes its user and database name
   from the `belief-db-config` ConfigMap, and its password from the `belief-secrets` Secret.
 - **Metrics** are served on `:9464` on all pod interfaces (`METRICS_HOST: 0.0.0.0` in `belief-be-config`)
