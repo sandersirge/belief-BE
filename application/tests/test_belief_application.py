@@ -63,3 +63,5 @@ def test_unhandled_exceptions_count_as_server_errors(
     assert client.get("/health").status_code == 500
 
     assert _requests(recorded_metrics, "/health", "5xx") == 1
+    # A failing health check is not a failed user request.
+    assert recorded_metrics.value("http.request.errors") == 0

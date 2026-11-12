@@ -357,11 +357,11 @@ curl.exe -s http://127.0.0.1:9464/metrics
 
 Each metric has `# HELP` and `# TYPE` lines. Use the app (load the feed, log in,
 vote, open the page in a second browser), run the command again and check that
-the values change, e.g. only our own metrics (request latency and traffic, the
+the values change, e.g. only our own metrics (request latency, traffic and errors, the
 post count and the business counters):
 
 ```powershell
-curl.exe -s http://127.0.0.1:9464/metrics | Select-String "^belief_|^http_requests_total"
+curl.exe -s http://127.0.0.1:9464/metrics | Select-String "^belief_|^http_request"
 ```
 
 `belief_posts` appears after the first background refresh, a few seconds after
@@ -794,14 +794,14 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
 
   ```bash
   kubectl port-forward -n ns-belief-staging svc/belief-be 9464:9464
-  curl -s localhost:9464/metrics | grep -E '^(belief_|http_requests_total)'
+  curl -s localhost:9464/metrics | grep -E '^(belief_|http_request)'
   ```
 
   In Grafana Explore (`monitoring.kubernetes.devops.cs.ut.ee`), `up{namespace="ns-belief-staging"}` is 1
   once the target is scraped. Key queries: p95 latency
   `histogram_quantile(0.95, sum by (le) (rate(belief_http_request_duration_seconds_bucket{namespace="ns-belief-staging"}[5m])))`,
-  request rate `sum(rate(http_requests_total{namespace="ns-belief-staging"}[5m]))`, error ratio as in
-  [design.md](design.md#metrics) (`status_class="5xx"` only), and the post count
+  request rate `sum(rate(http_requests_total{namespace="ns-belief-staging"}[5m]))`, errors `http_request_errors_total`, error ratio as in
+  [design.md](design.md#metrics), and the post count
   `belief_posts{namespace="ns-belief-staging"}`.
 
 ## Development workflow

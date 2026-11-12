@@ -14,8 +14,14 @@ def test_initialized_series_are_exported_at_zero(recorded_metrics: RecordedMetri
     get_metrics().initialize_series()
 
     names = recorded_metrics.series_names()
-    assert {"belief.votes", "belief.logins", "belief.websocket.connections"} <= names
+    assert {
+        "belief.votes",
+        "belief.logins",
+        "belief.websocket.connections",
+        "http.request.errors",
+    } <= names
     assert recorded_metrics.value("belief.votes", direction="down") == 0
+    assert recorded_metrics.value("http.request.errors") == 0
     assert recorded_metrics.value("belief.logins", result="success") == 0
 
 
@@ -109,6 +115,30 @@ def test_status_codes_are_grouped_by_class(
             route="/auth/me",
             method="GET",
             status_class=status_class,
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize(("status", "errors"), [(200, 0), (404, 0), (500, 1), (503, 1)])
+def test_only_5xx_responses_count_as_errors(
+    recorded_metrics: RecordedMetrics, status: int, errors: int
+):
+    get_metrics().record_request("/posts", "GET", status, 0.01)
+
+    assert recorded_metrics.value("http.request.errors") == errors
+
+
+@pytest.mark.parametrize("route", ["/health", "/healthz", "/readyz"])
+def test_failed_health_checks_are_not_errors(
+    recorded_metrics: RecordedMetrics, route: str
+):
+    get_metrics().record_request(route, "GET", 503, 0.01)
+
+    assert recorded_metrics.value("http.request.errors") == 0
+    assert (
+        recorded_metrics.value(
+            "http.requests", route=route, method="GET", status_class="5xx"
         )
         == 1
     )
