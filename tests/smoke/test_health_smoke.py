@@ -32,3 +32,11 @@ def test_health_smoke_returns_ok() -> None:
     response = httpx.get(f"{BASE_URL}/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("path", ["/healthz", "/readyz"])
+def test_probe_endpoints_smoke_return_ok(path: str) -> None:
+    """The liveness and readiness endpoints answer 200 on a healthy instance."""
+    response = httpx.get(f"{BASE_URL}{path}")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}

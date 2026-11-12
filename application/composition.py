@@ -19,6 +19,7 @@ from adapter.db.belief.auth.login_adapter import LoginAdapter
 from adapter.db.belief.auth.logout_adapter import LogoutAdapter
 from adapter.db.belief.auth.register_adapter import RegisterAdapter
 from adapter.db.belief.auth.resolve_session_adapter import ResolveSessionAdapter
+from adapter.db.belief.health.readiness_check_adapter import ReadinessCheckAdapter
 from adapter.db.belief.posts.create_post_adapter import CreatePostAdapter
 from adapter.db.belief.posts.downvote_post_adapter import DownvotePostAdapter
 from adapter.db.belief.posts.list_posts_adapter import ListPostsAdapter
@@ -26,6 +27,7 @@ from adapter.db.belief.posts.update_post_privacy_adapter import UpdatePostPrivac
 from adapter.db.belief.posts.upvote_post_adapter import UpvotePostAdapter
 from adapter.db.belief.posts.view_post_image_adapter import ViewPostImageAdapter
 from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
+from adapter.db.beliefdb.health.repository.health_repository import HealthRepository
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 from adapter.security.auth_security_adapter import AuthSecurityAdapter
 from core.belief.auth.change_password_usecase import ChangePasswordUsecase
@@ -33,6 +35,7 @@ from core.belief.auth.login_usecase import LoginUsecase
 from core.belief.auth.logout_usecase import LogoutUsecase
 from core.belief.auth.register_usecase import RegisterUsecase
 from core.belief.auth.resolve_session_usecase import ResolveSessionUsecase
+from core.belief.health.readiness_check_usecase import ReadinessCheckUsecase
 from core.belief.posts.create_post_usecase import CreatePostUsecase
 from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
 from core.belief.posts.list_posts_usecase import ListPostsUsecase
@@ -87,6 +90,16 @@ def get_resolve_session_usecase(repository: AuthRepository) -> ResolveSessionUse
     return ResolveSessionUsecase(
         ResolveSessionAdapter(repository), AuthSecurityAdapter()
     )
+
+
+def get_readiness_check_usecase() -> ReadinessCheckUsecase:
+    """Build a `ReadinessCheckUsecase` that pings the real database.
+
+    Returns:
+        ReadinessCheckUsecase: A usecase backed by `ReadinessCheckAdapter`,
+        which in turn delegates to `HealthRepository`.
+    """
+    return ReadinessCheckUsecase(ReadinessCheckAdapter(HealthRepository()))
 
 
 def get_create_post_usecase() -> CreatePostUsecase:

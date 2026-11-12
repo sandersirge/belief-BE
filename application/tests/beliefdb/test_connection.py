@@ -25,3 +25,14 @@ def test_get_connection_uses_the_configured_url_and_always_closes(
 
     connect.assert_called_once_with("postgresql://user:pw@db:5432/app")
     opened.close.assert_called_once()
+
+
+def test_get_connection_passes_a_connect_timeout(monkeypatch: pytest.MonkeyPatch):
+    connect = MagicMock()
+    monkeypatch.setattr(connection_module.psycopg, "connect", connect)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://db/app")
+
+    with connection_module.get_connection(connect_timeout=1):
+        pass
+
+    connect.assert_called_once_with("postgresql://db/app", connect_timeout=1)

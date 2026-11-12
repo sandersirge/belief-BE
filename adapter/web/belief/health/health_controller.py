@@ -1,19 +1,28 @@
-"""Inbound HTTP adapter exposing the health check endpoint.
+"""Inbound HTTP adapter exposing the health, liveness and readiness endpoints.
 
 This is the only module that knows about FastAPI for health reporting; it
 translates HTTP requests into calls against the framework-free usecase layer.
 
+- `/health`: the original check, kept for the smoke tests and the frontend.
+- `/healthz`: liveness. No I/O, so a slow database never gets the pod
+  restarted.
+- `/readyz`: readiness. 503 while PostgreSQL is unreachable, so Kubernetes
+  stops routing to the pod until the database is back.
+
 AI assistance: first version generated with Claude (Anthropic), then reviewed,
 run and tested by the developer; later changes by the team. See
-README.md#ai-usage.
+README.md#ai-usage. `/healthz` and `/readyz` written with Claude (Anthropic,
+Nov 2026), then reviewed, run and tested by the developer.
 """
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 
 from adapter.web.belief.health.health_response import HealthResponse
+from application.composition import get_readiness_check_usecase
 from core.belief.health.health_check_usecase import HealthCheckUsecase
+from core.belief.health.readiness_check_usecase import ReadinessCheckUsecase
 
 router = APIRouter()
 
@@ -31,6 +40,9 @@ def get_health_check_usecase() -> HealthCheckUsecase:
 
 
 HealthCheckUsecaseDep = Annotated[HealthCheckUsecase, Depends(get_health_check_usecase)]
+ReadinessCheckUsecaseDep = Annotated[
+    ReadinessCheckUsecase, Depends(get_readiness_check_usecase)
+]
 
 
 @router.get("/health")
@@ -45,3 +57,36 @@ def health(usecase: HealthCheckUsecaseDep) -> HealthResponse:
     """
     result = usecase.execute()
     return HealthResponse(status=result["status"])
+
+
+@router.get("/healthz")
+def healthz(usecase: HealthCheckUsecaseDep) -> HealthResponse:
+    """Liveness: the process is running and can answer HTTP.
+
+    Args:
+        usecase: The health-check usecase, injected per request.
+
+    Returns:
+        HealthResponse: Always `{"status": "ok"}` with status 200.
+    """
+    return HealthResponse(status=usecase.execute()["status"])
+
+
+@router.get(
+    "/readyz",
+    responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"model": HealthResponse}},
+)
+def readyz(usecase: ReadinessCheckUsecaseDep, response: Response) -> HealthResponse:
+    """Readiness: the backend can serve requests because PostgreSQL answers.
+
+    Args:
+        usecase: The readiness usecase, injected per request.
+        response: Used to set 503 when the database is unreachable.
+
+    Returns:
+        HealthResponse: `ok` (200) when ready, `unavailable` (503) otherwise.
+    """
+    if usecase.execute():
+        return HealthResponse(status="ok")
+    response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return HealthResponse(status="unavailable")

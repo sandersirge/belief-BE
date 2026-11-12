@@ -16,6 +16,7 @@ import pytest
 from psycopg import sql
 
 from adapter.db.beliefdb.auth.repository import auth_repository
+from adapter.db.beliefdb.health.repository import health_repository
 from adapter.db.beliefdb.posts.repository import posts_repository
 
 
@@ -51,9 +52,9 @@ def db(monkeypatch: pytest.MonkeyPatch) -> FakeDb:
     connection.cursor.return_value.__enter__.return_value = cursor
 
     @contextmanager
-    def fake_get_connection() -> Iterator[MagicMock]:
+    def fake_get_connection(**_options: object) -> Iterator[MagicMock]:
         yield connection
 
-    for module in (posts_repository, auth_repository):
+    for module in (posts_repository, auth_repository, health_repository):
         monkeypatch.setattr(module, "get_connection", fake_get_connection)
     return FakeDb(connection=connection, cursor=cursor)
