@@ -9,8 +9,8 @@ FastAPI's built-in OpenTelemetry support additionally records the standard
 `http.server.request.duration` histogram and `http.server.active_requests`
 gauge once the SDK is installed; those are not defined here.
 
-`belief.http.request.duration` (latency) and `http.requests` (traffic, and
-errors through its `status_class` label) are the team's own golden-signal
+`belief.http.request.duration` (latency), `http.requests` (traffic) and
+`http.request.errors` (errors: 5xx responses) are the team's own golden-signal
 metrics, recorded by one middleware in `application.belief_application`. The
 histogram's exported name, `belief_http_request_duration_seconds`, does not
 collide with FastAPI's built-in `http_server_request_duration_seconds`.
@@ -64,6 +64,11 @@ REQUEST_DURATION_BUCKETS_SECONDS = (
 # scanners probing random paths cannot create new series.
 UNMATCHED_ROUTE = "unmatched"
 
+# Health checks called by Kubernetes probes and smoke tests. A 503 from
+# `/readyz` while the database is down is the probe working, not a failed user
+# request; the readiness and database panels already show it.
+HEALTH_CHECK_ROUTES = frozenset({"/health", "/healthz", "/readyz"})
+
 # Methods outside this set are reported as "OTHER" to keep the label bounded.
 KNOWN_HTTP_METHODS = frozenset(
     {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
@@ -109,6 +114,11 @@ class BeliefMetrics:
             "http.requests",
             unit="{request}",
             description="Handled HTTP requests, by route, method and status class.",
+        )
+        self.request_errors = meter.create_counter(
+            "http.request.errors",
+            unit="{request}",
+            description="HTTP requests answered with a 5xx status (server errors).",
         )
         self._post_count: int | None = None
         self.posts = meter.create_observable_gauge(
@@ -156,11 +166,14 @@ class BeliefMetrics:
     def record_request(
         self, route: str, method: str, status_code: int, duration_s: float
     ) -> None:
-        """Record latency and traffic for one request.
+        """Record latency, traffic and, for a 5xx response, an error.
 
-        Errors are not a separate instrument: they are the `5xx` share of
-        `http_requests_total`. 4xx responses such as a visitor's 401 from
-        `/auth/me` are expected behaviour, not server errors.
+        Only 5xx responses count as errors. 4xx responses such as a visitor's
+        401 from `/auth/me` are expected behaviour, not server errors. The
+        error counter has no labels: `http_requests_total{status_class="5xx"}`
+        already shows which route failed, and an unlabelled series can be
+        exported at 0 from startup. Health checks are left out of it, like
+        they are left out of the request total in the dashboard's error ratio.
 
         Args:
             route: The matched route template (e.g. `/posts/{post_id}/upvote`)
@@ -181,6 +194,8 @@ class BeliefMetrics:
                 "status_class": f"{status_code // 100}xx",
             },
         )
+        if status_code >= 500 and route not in HEALTH_CHECK_ROUTES:
+            self.request_errors.add(1)
 
     def set_post_count(self, count: int) -> None:
         """Store the latest post count; the gauge reports it on the next scrape.
@@ -224,6 +239,7 @@ class BeliefMetrics:
         for result in ("success", "failure"):
             self.logins.add(0, {"result": result})
         self.websocket_connections.add(0)
+        self.request_errors.add(0)
 
     def record_image_upload(self, size_bytes: int, content_type: str) -> None:
         """Record the size of one accepted post image.

@@ -127,7 +127,7 @@ async def validate_mutation_origin(
 async def record_request_metrics(
     request: Request, call_next: RequestResponseEndpoint
 ) -> Response:
-    """Record latency and traffic (errors are its 5xx share) per HTTP request.
+    """Record latency, traffic and 5xx errors per HTTP request.
 
     Registered last, so it is the outermost middleware and also measures
     requests the origin check rejects. The route label is read after the
