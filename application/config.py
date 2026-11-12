@@ -18,8 +18,8 @@ DEFAULT_LOCAL_DATABASE_URL = "postgresql://belief:belief@localhost:5432/belief"
 DEFAULT_CORS_ORIGINS = "http://localhost:4200"
 DEFAULT_PUBLIC_BASE_URL = "http://127.0.0.1:8000"
 DEFAULT_UPLOAD_DIR = "uploads"
-# Metrics are for the local monitoring agent only: loopback by default, so the
-# port is unreachable from other hosts even if a firewall rule is missing.
+# Loopback by default, so a local run never exposes metrics to other hosts; the
+# Kubernetes ConfigMap sets METRICS_HOST=0.0.0.0 so VictoriaMetrics can scrape the pod.
 DEFAULT_METRICS_HOST = "127.0.0.1"
 DEFAULT_METRICS_PORT = 9464
 DEFAULT_APP_VERSION = "unknown"

@@ -181,6 +181,13 @@ class PostsRepository:
             )
             return [PostEntity(**row) for row in cursor.fetchall()]
 
+    def count_posts(self) -> int:
+        """Return the number of stored posts, for the posts gauge."""
+        with get_connection() as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM posts")
+            row = cursor.fetchone()
+            return int(row[0]) if row else 0
+
     def get(self, post_id: int) -> PostEntity | None:
         """Look up a post by id.
 

@@ -10,6 +10,9 @@ Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
 assisting. See README.md#ai-usage.
 """
 
+import asyncio
+import contextlib
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -19,7 +22,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
-from adapter.observability.belief_metrics import get_metrics
+from adapter.observability.belief_metrics import UNMATCHED_ROUTE, get_metrics
 from adapter.web.belief.auth.auth_controller import router as auth_router
 from adapter.web.belief.health.health_controller import router as health_router
 from adapter.web.belief.posts.posts_controller import router as posts_router
@@ -36,7 +39,7 @@ from application.config import (
     get_metrics_port,
     get_session_cookie_secure,
 )
-from application.telemetry import start_metrics_server
+from application.telemetry import refresh_post_count, start_metrics_server
 
 
 @asynccontextmanager
@@ -53,12 +56,18 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         get_metrics_host(), get_metrics_port()
     )
     get_metrics().initialize_series()  # pragma: no cover
+    post_count_task = asyncio.create_task(  # pragma: no cover
+        refresh_post_count(get_metrics(), get_posts_repository().count_posts)
+    )
     get_metrics().record_build(  # pragma: no cover
         get_app_version(), get_app_deployed_at(), get_app_commit_timestamp()
     )
     try:  # pragma: no cover
         yield
     finally:  # pragma: no cover
+        post_count_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await post_count_task
         metrics_server.shutdown()
 
 
@@ -112,6 +121,30 @@ async def validate_mutation_origin(
         response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@app.middleware("http")
+async def record_request_metrics(
+    request: Request, call_next: RequestResponseEndpoint
+) -> Response:
+    """Record latency and traffic (errors are its 5xx share) per HTTP request.
+
+    Registered last, so it is the outermost middleware and also measures
+    requests the origin check rejects. The route label is read after the
+    request is handled, because routing fills `scope["route"]` on the way in.
+    WebSocket connections are not HTTP requests and are not recorded here.
+    """
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", None) or UNMATCHED_ROUTE
+        get_metrics().record_request(
+            route, request.method, status_code, time.perf_counter() - started
+        )
 
 
 app.include_router(auth_router)

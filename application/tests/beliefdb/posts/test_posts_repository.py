@@ -43,6 +43,16 @@ def test_ensure_schema_creates_auth_posts_and_votes_tables(db: FakeDb):
     assert db.connection.commit.call_count == 2
 
 
+@pytest.mark.parametrize(("row", "expected"), [((12,), 12), (None, 0)])
+def test_count_posts_counts_every_post(
+    db: FakeDb, row: tuple[int] | None, expected: int
+):
+    db.cursor.fetchone.return_value = row
+
+    assert PostsRepository().count_posts() == expected
+    assert db.statements() == ["SELECT count(*) FROM posts"]
+
+
 def test_create_post_inserts_and_maps_the_returned_row(db: FakeDb):
     db.cursor.fetchone.return_value = _row(image_path="posts/a.png", is_anonymous=True)
 

@@ -1,7 +1,10 @@
 """Unit tests for the backend's OpenTelemetry instruments."""
 
+import pytest
+
 from adapter.observability.belief_metrics import (
     IMAGE_SIZE_BUCKETS_BYTES,
+    REQUEST_DURATION_BUCKETS_SECONDS,
     get_metrics,
 )
 from testsupport.metrics import RecordedMetrics
@@ -66,3 +69,65 @@ def test_build_info_names_the_version_and_its_pipeline_timestamps(
     assert recorded_metrics.value("app.build.info", version="e6451a4") == 1
     assert recorded_metrics.value("app.deploy.timestamp") == 1_760_900_000
     assert recorded_metrics.value("app.commit.timestamp") == 1_760_890_000
+
+
+def test_requests_record_latency_and_traffic(recorded_metrics: RecordedMetrics):
+    get_metrics().record_request("/posts", "GET", 200, 0.042)
+    get_metrics().record_request("/posts", "GET", 304, 0.001)
+
+    point = recorded_metrics.histogram(
+        "belief.http.request.duration", route="/posts", method="GET"
+    )
+    assert point is not None
+    assert point.count == 2
+    assert tuple(point.explicit_bounds) == REQUEST_DURATION_BUCKETS_SECONDS
+    assert (
+        recorded_metrics.value(
+            "http.requests", route="/posts", method="GET", status_class="2xx"
+        )
+        == 1
+    )
+    assert (
+        recorded_metrics.value(
+            "http.requests", route="/posts", method="GET", status_class="3xx"
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "status_class"), [(401, "4xx"), (404, "4xx"), (503, "5xx")]
+)
+def test_status_codes_are_grouped_by_class(
+    recorded_metrics: RecordedMetrics, status: int, status_class: str
+):
+    get_metrics().record_request("/auth/me", "GET", status, 0.01)
+
+    assert (
+        recorded_metrics.value(
+            "http.requests",
+            route="/auth/me",
+            method="GET",
+            status_class=status_class,
+        )
+        == 1
+    )
+
+
+def test_unknown_methods_share_one_label(recorded_metrics: RecordedMetrics):
+    get_metrics().record_request("unmatched", "BREW", 405, 0.01)
+
+    assert (
+        recorded_metrics.value(
+            "http.requests", route="unmatched", method="OTHER", status_class="4xx"
+        )
+        == 1
+    )
+
+
+def test_post_count_is_absent_until_first_refresh(recorded_metrics: RecordedMetrics):
+    assert "belief.posts" not in recorded_metrics.series_names()
+
+    get_metrics().set_post_count(12)
+
+    assert recorded_metrics.value("belief.posts") == 12
