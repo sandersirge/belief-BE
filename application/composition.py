@@ -8,8 +8,8 @@ registers controllers) and the controllers (which need these providers for
 
 AI assistance: first version generated with Claude (Anthropic), then reviewed,
 run and tested by the developer; later changes by the team, those by Ralf
-Andreas Vendel made with GitHub Copilot (auto mode, GPT-6) assisting. See
-README.md#ai-usage.
+Andreas Vendel made with GitHub Copilot (auto mode, GPT-6) assisting; the image
+store wiring was written with Claude Code (Nov 2026). See README.md#ai-usage.
 """
 
 from functools import lru_cache
@@ -30,6 +30,8 @@ from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
 from adapter.db.beliefdb.health.repository.health_repository import HealthRepository
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 from adapter.security.auth_security_adapter import AuthSecurityAdapter
+from adapter.storage.image_store import FileImageStore, ImageStore
+from application.config import get_upload_dir
 from core.belief.auth.change_password_usecase import ChangePasswordUsecase
 from core.belief.auth.login_usecase import LoginUsecase
 from core.belief.auth.logout_usecase import LogoutUsecase
@@ -150,3 +152,15 @@ def get_update_post_privacy_usecase() -> UpdatePostPrivacyUsecase:
 def get_view_post_image_usecase() -> ViewPostImageUsecase:
     """Wire image visibility to the shared post repository."""
     return ViewPostImageUsecase(ViewPostImageAdapter(get_posts_repository()))
+
+
+def get_image_store() -> ImageStore:
+    """Return where uploaded images are kept: the `UPLOAD_DIR` directory.
+
+    Read on every call, so tests can point `UPLOAD_DIR` at a temporary directory.
+    On Kubernetes it is the Longhorn volume `belief-be-uploads`.
+
+    Returns:
+        ImageStore: The store for this process's configuration.
+    """
+    return FileImageStore(get_upload_dir())

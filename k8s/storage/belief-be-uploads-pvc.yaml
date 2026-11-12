@@ -1,0 +1,22 @@
+# AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and
+# tested by the developer. See README.md#ai-usage.
+#
+# Uploaded post images, mounted at /var/lib/belief/uploads in the backend. Applied once by hand, like
+# k8s/rbac/: the pipeline applies only k8s/, so it can never delete stored data. Longhorn keeps 3
+# replicas on different nodes. ReadWriteOnce ties the backend to one pod at a time; running several
+# replicas would need an object store or a ReadWriteMany volume instead. Deleting this claim or the
+# namespace deletes the images.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: belief-be-uploads
+  namespace: ns-belief-staging
+  labels:
+    app: belief-be
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 2Gi

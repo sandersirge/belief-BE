@@ -1,9 +1,9 @@
 # AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and
 # tested by the developer. See README.md#ai-usage.
 #
-# PostgreSQL for the BELIEF backend. Storage is an emptyDir limited to 400Mi for now, so data is
-# lost whenever the pod is replaced; persistent volumes come later in phase 3.
-# Needs the belief-secrets Secret (docs/dev.md#containers-and-kubernetes).
+# PostgreSQL for the BELIEF backend. Its data lives on the Longhorn volume belief-db-data
+# (k8s/storage/belief-db-pvc.yaml), so it survives the pod being replaced. Needs the belief-secrets
+# Secret (docs/dev.md#containers-and-kubernetes).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,6 +22,11 @@ metadata:
     app: belief-db
 spec:
   replicas: 1
+  # The volume attaches to one node at a time, so the old pod must stop before the new one starts.
+  # rollingUpdate: null clears the default that kubectl apply would otherwise keep.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app: belief-db
@@ -79,8 +84,8 @@ spec:
               mountPath: /var/lib/postgresql
       volumes:
         - name: data
-          emptyDir:
-            sizeLimit: 400Mi
+          persistentVolumeClaim:
+            claimName: belief-db-data
 ---
 apiVersion: v1
 kind: Service
