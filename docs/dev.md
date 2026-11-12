@@ -634,7 +634,7 @@ as `app_build_info{version}`. The deploy job writes the tag into `k8s/belief-be-
 committed there is only the starting point for applying by hand.
 
 **Deploying from CI.** On `main`, after the image is built, `deploy-kubernetes` creates or updates
-`belief-secrets` from CI/CD variables, applies `k8s/` and waits for the rollouts, and `smoke-kubernetes`
+`belief-secrets` from CI/CD variables, updates the database and waits for it, then applies the rest of `k8s/`, and `smoke-kubernetes`
 then checks `/api/health` on the public address. Because every deploy uses a new tag, it replaces the
 backend pod, and uploads stored in its `emptyDir` are lost; the database pod is replaced only when its
 manifest changes.
@@ -659,6 +659,30 @@ values from the running Secret, because a different password would no longer mat
 | `K8S_DATABASE_URL`      | Variable, masked | BE       | `DATABASE_URL` from the `belief-secrets` Secret    |
 
 Delete the local kubeconfig afterwards. Never commit any of these values.
+
+**Health checks and probes.** The backend serves `/healthz` (always 200, no I/O) and `/readyz` (200 when
+PostgreSQL answers `SELECT 1`, otherwise 503); see [design.md](design.md#get-health-healthz-readyz).
+The Deployments use them like this:
+
+| Workload    | Startup                          | Liveness                        | Readiness                                  |
+| ----------- | -------------------------------- | ------------------------------- | ------------------------------------------ |
+| `belief-be` | `/healthz`, every 5 s, up to 2 min | `/healthz`, every 10 s, 3 misses | `/readyz`, every 5 s, 2 misses, 3 s timeout |
+| `belief-db` | `pg_isready`, up to 2 min          | TCP on 5432, every 10 s          | `pg_isready`, every 5 s                      |
+| `belief-fe` | none (Nginx starts at once)      | `/healthz` from Nginx            | `/healthz` from Nginx                        |
+
+Liveness never checks the database, so a database outage takes the backend out of the Service instead of
+restarting it. To see that, scale the database to 0 and back:
+
+```bash
+kubectl port-forward -n ns-belief-staging svc/belief-be 8000:http
+curl -i http://localhost:8000/readyz
+kubectl scale deployment/belief-db -n ns-belief-staging --replicas=0
+kubectl get pods -n ns-belief-staging -w
+kubectl scale deployment/belief-db -n ns-belief-staging --replicas=1
+```
+
+While the database is down, `/readyz` answers 503 and the backend shows `0/1` Ready, while `/healthz`
+stays 200 and the restart count stays the same. It becomes Ready again on its own.
 
 **Going back to an earlier version.** `scripts/k8s-release.sh` keeps the last image that passed the smoke
 tests in the ConfigMap `belief-be-release`, along with the one before it:
