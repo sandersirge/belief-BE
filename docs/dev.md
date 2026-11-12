@@ -722,6 +722,28 @@ kubectl get pods -n ns-belief-staging -w
 kubectl get pvc -n ns-belief-staging
 ```
 
+**Sessions.** Sessions use the database as a shared store, the second of the three approaches in the
+week 11 lecture. Logging in or registering creates a random 256-bit token. The browser keeps it in an
+`HttpOnly`, `SameSite=Lax`, `Secure` cookie for 14 days, and `user_sessions` in PostgreSQL keeps only its
+SHA-256 digest with an expiry ([design.md](design.md#database)). Every request looks the digest up in the
+database, so no backend process holds sessions in memory.
+
+| Event                                  | What happens to logins                                  | Status    |
+| -------------------------------------- | ------------------------------------------------------- | --------- |
+| Backend pod replaced (deploy, crash)   | Kept: they are in the database                          | Tested    |
+| Database pod replaced                  | Kept: the table is on the `belief-db-data` volume       | Tested    |
+| Database down                          | Nobody can log in or stay logged in; `/readyz` is 503   | Tested    |
+| Two or more backend replicas           | Kept: every replica reads the same table                | Predicted |
+| `belief-db-data` or namespace deleted  | Everyone is logged out, with all other data             | Predicted |
+
+The "Tested" rows come from deleting both pods with a logged-in session, which stayed valid, and from
+scaling the database to 0. Sessions are therefore ready for more replicas. What breaks at two replicas
+is elsewhere: live updates are sent from an in-process list of WebSocket connections
+(`adapter/web/belief/posts/posts_realtime.py`), so a post made through one pod never reaches browsers
+connected to another, and the uploads volume can only be attached on one node. Phase 4 would need a
+shared event channel, such as PostgreSQL `LISTEN`/`NOTIFY`, and an object store or a ReadWriteMany
+volume.
+
 **Going back to an earlier version.** `scripts/k8s-release.sh` keeps the last image that passed the smoke
 tests in the ConfigMap `belief-be-release`, along with the one before it:
 
