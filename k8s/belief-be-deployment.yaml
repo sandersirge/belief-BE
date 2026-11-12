@@ -65,11 +65,29 @@ spec:
                 secretKeyRef:
                   name: belief-secrets
                   key: DATABASE_URL
+          # Liveness never checks the database: a database outage must not restart the backend. Startup
+          # gives a slow start up to 2 minutes before liveness begins. Readiness checks the database, and
+          # its timeout covers /readyz's own connect timeout, which libpq rounds up to 2 s.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /health
-              port: 8000
+              path: /readyz
+              port: http
             periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
           resources:
             requests:
               cpu: 100m

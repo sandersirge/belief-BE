@@ -197,8 +197,11 @@ deploy-kubernetes:
         --from-literal=DATABASE_URL="$K8S_DATABASE_URL" \
         --dry-run=client -o yaml | kubectl apply -f -
       sed -i "s#image: $CI_REGISTRY_IMAGE:.*#image: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA#" k8s/belief-be-deployment.yaml
-      kubectl apply -f k8s/ -n "$K8S_NAMESPACE"
+      # The database first: the backend creates its tables at startup, so it must start against the
+      # database pod that will stay, not one that is about to be replaced.
+      kubectl apply -f k8s/belief-db-deployment.yaml -n "$K8S_NAMESPACE"
       kubectl rollout status deployment/belief-db -n "$K8S_NAMESPACE" --timeout=180s
+      kubectl apply -f k8s/ -n "$K8S_NAMESPACE"
       kubectl rollout status deployment/belief-be -n "$K8S_NAMESPACE" --timeout=180s || {
         sh scripts/k8s-release.sh restore
         exit 1
