@@ -5,10 +5,20 @@ Only the OpenTelemetry *API* is used here, so recording is a cheap no-op until
 Prometheus exporter. Instruments are created once and reused by the web
 adapters; core usecases never record metrics themselves.
 
-HTTP request duration and in-flight requests are not defined here: FastAPI's
-built-in OpenTelemetry support records the standard
+FastAPI's built-in OpenTelemetry support additionally records the standard
 `http.server.request.duration` histogram and `http.server.active_requests`
-gauge, labelled by route template, once the SDK is installed.
+gauge once the SDK is installed; those are not defined here.
+
+`belief.http.request.duration` (latency) and `http.requests` (traffic, and
+errors through its `status_class` label) are the team's own golden-signal
+metrics, recorded by one middleware in `application.belief_application`. The
+histogram's exported name, `belief_http_request_duration_seconds`, does not
+collide with FastAPI's built-in `http_server_request_duration_seconds`.
+
+`belief.posts` is an observable gauge that reports a cached post count. The
+count is refreshed from PostgreSQL in the background (see
+`application.telemetry.refresh_post_count`), never during a scrape, so a slow
+or unavailable database cannot delay `/metrics`.
 
 `app_build_info` and the deploy/commit timestamps describe the running build
 for the delivery metrics; they are set once at startup.
@@ -19,15 +29,45 @@ each distinct value becomes its own Prometheus time series.
 
 AI assistance: the app_build_info and deploy/commit timestamp instruments
 (record_build) were written with Claude Code (Anthropic, Oct 2026) and
-reviewed, run and tested by the developer. See README.md#ai-usage.
+reviewed, run and tested by the developer; the request and post-count
+instruments were written with Claude (Anthropic, Nov 2026) and reviewed, run
+and tested by the developer. See README.md#ai-usage.
 """
 
+from collections.abc import Iterable
 from typing import Literal
 
 from opentelemetry import metrics
-from opentelemetry.metrics import Meter
+from opentelemetry.metrics import CallbackOptions, Meter, Observation
 
 METER_NAME = "belief"
+
+# Seconds; the same boundaries FastAPI uses, so both histograms are comparable.
+REQUEST_DURATION_BUCKETS_SECONDS = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.075,
+    0.1,
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    2.5,
+    5.0,
+    7.5,
+    10.0,
+)
+
+# Route label for requests no route matched (404s, CORS preflights), so
+# scanners probing random paths cannot create new series.
+UNMATCHED_ROUTE = "unmatched"
+
+# Methods outside this set are reported as "OTHER" to keep the label bounded.
+KNOWN_HTTP_METHODS = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+)
 
 # Bytes, set explicitly: the SDK's default boundaries (0, 5, 10, 25 ... 10000)
 # would put nearly every image in the overflow bucket. The top boundary is the
@@ -58,6 +98,25 @@ class BeliefMetrics:
             meter: The meter to create instruments on; tests pass one backed by
                 an in-memory reader.
         """
+        self._meter = meter
+        self.request_duration = meter.create_histogram(
+            "belief.http.request.duration",
+            unit="s",
+            description="Time to handle an HTTP request, by route and method.",
+            explicit_bucket_boundaries_advisory=list(REQUEST_DURATION_BUCKETS_SECONDS),
+        )
+        self.requests = meter.create_counter(
+            "http.requests",
+            unit="{request}",
+            description="Handled HTTP requests, by route, method and status class.",
+        )
+        self._post_count: int | None = None
+        self.posts = meter.create_observable_gauge(
+            "belief.posts",
+            callbacks=[self._observe_post_count],
+            unit="{post}",
+            description="Posts stored in PostgreSQL, refreshed every 60 s.",
+        )
         self.votes = meter.create_counter(
             "belief.votes",
             unit="{vote}",
@@ -93,6 +152,49 @@ class BeliefMetrics:
             unit="s",
             description="Unix time of the deployed commit.",
         )
+
+    def record_request(
+        self, route: str, method: str, status_code: int, duration_s: float
+    ) -> None:
+        """Record latency and traffic for one request.
+
+        Errors are not a separate instrument: they are the `5xx` share of
+        `http_requests_total`. 4xx responses such as a visitor's 401 from
+        `/auth/me` are expected behaviour, not server errors.
+
+        Args:
+            route: The matched route template (e.g. `/posts/{post_id}/upvote`)
+                or `UNMATCHED_ROUTE`; never the raw path.
+            method: The HTTP method; unknown methods are reported as `OTHER`.
+            status_code: The response status; an unhandled exception counts
+                as 500.
+            duration_s: Wall-clock seconds from receiving the request until
+                the response was ready.
+        """
+        method = method if method in KNOWN_HTTP_METHODS else "OTHER"
+        self.request_duration.record(duration_s, {"route": route, "method": method})
+        self.requests.add(
+            1,
+            {
+                "route": route,
+                "method": method,
+                "status_class": f"{status_code // 100}xx",
+            },
+        )
+
+    def set_post_count(self, count: int) -> None:
+        """Store the latest post count; the gauge reports it on the next scrape.
+
+        Args:
+            count: Number of rows in the `posts` table.
+        """
+        self._post_count = count
+
+    def _observe_post_count(self, _options: CallbackOptions) -> Iterable[Observation]:
+        """Report the cached post count, or nothing before the first refresh."""
+        if self._post_count is None:
+            return []
+        return [Observation(self._post_count)]
 
     def record_vote(self, direction: VoteDirection) -> None:
         """Count one accepted upvote or downvote action."""

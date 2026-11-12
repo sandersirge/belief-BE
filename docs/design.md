@@ -386,6 +386,9 @@ shared [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-doc
 | `belief_logins_total`                  | `belief.logins` (Counter)                          | Login attempts                                                   | `result` = `success` \| `failure`                                                                                       |
 | `belief_websocket_connections`         | `belief.websocket.connections` (UpDownCounter → gauge) | Currently open `/ws/posts` connections                           | none                                                                                                                     |
 | `belief_post_image_size_bytes`         | `belief.post.image.size` (Histogram, bytes)        | Size of each image accepted with a new post                      | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif`                                           |
+| `belief_http_request_duration_seconds` | `belief.http.request.duration` (Histogram, seconds) | **Latency**: time to handle each HTTP request (our middleware)   | `route` (template, or `unmatched`), `method`                                                                             |
+| `http_requests_total`                  | `http.requests` (Counter)                          | **Traffic** and **errors** (the `5xx` share): handled HTTP requests | `route`, `method`, `status_class` = `2xx` \| `3xx` \| `4xx` \| `5xx`                                                 |
+| `belief_posts`                         | `belief.posts` (ObservableGauge)                   | Posts stored in PostgreSQL, refreshed in the background every 60 s | none                                                                                                                   |
 | `http_server_request_duration_seconds` | `http.server.request.duration` (Histogram, seconds) | Duration of every HTTP request (FastAPI built-in)                | `http_request_method`, `http_route` (route template, e.g. `/posts/{post_id}/upvote`; empty if unmatched), `http_response_status_code`, `url_scheme`, `network_protocol_version` |
 | `http_server_active_requests`          | `http.server.active_requests` (UpDownCounter → gauge) | In-flight HTTP requests (FastAPI built-in)                       | `http_request_method`, `url_scheme`                                                                                      |
 | `app_build_info`                       | `app.build.info` (Gauge)                           | Always 1; names the running build                                | `version` = the deployed commit's short SHA (one value per deploy)                                                       |
@@ -422,24 +425,79 @@ a new series on every deploy for no extra information. Gauges fit because each
 value is a current state that a later deploy replaces, not an accumulating
 total.
 
+**Golden signals.** Latency and traffic come from one middleware in
+`application/belief_application.py`, registered last so it is the outermost one
+and also sees requests the origin check rejects; an unhandled exception counts
+as a 500. Saturation is read from the pod's CPU and memory in Grafana. The
+latency histogram is exported as `belief_http_request_duration_seconds`, so it
+does not collide with FastAPI's built-in `http_server_request_duration_seconds`;
+its name, labels and buckets are ours and do not change with FastAPI. Errors are
+not a separate counter: they are the `status_class="5xx"` share of
+`http_requests_total`. 4xx responses are expected client behaviour (a visitor's
+`/auth/me` returns 401), so they are not counted as errors:
+
+```promql
+sum(rate(http_requests_total{namespace="ns-belief-staging",status_class="5xx"}[5m]))
+  / sum(rate(http_requests_total{namespace="ns-belief-staging"}[5m]))
+```
+
+The `5xx` series exists only after the first server error, so the error panel
+adds `or vector(0)`.
+
+**Post count.** `belief_posts` is an observable gauge that reports a cached
+value. `application.telemetry.refresh_post_count` runs `SELECT count(*)` in a
+worker thread every 60 s, started and cancelled by FastAPI's lifespan, so a
+scrape never waits for the database. If a refresh fails, the last value is kept
+and a warning is logged; until the first refresh succeeds the gauge has no
+sample. The count is per database, not per pod, so it stays correct after a
+restart.
+
 **Bounded labels only.** Each label takes values from a small fixed set; route
 labels are templates, never raw paths. Usernames, user/post ids, session ids
-and URLs are never labels. FastAPI's own HTTP histogram is used instead of a
-custom one, so there is exactly one `http_server_request_duration_seconds`
-family (two would make the scrape invalid).
+and URLs are never labels. Our metric names never reuse FastAPI's
+`http_server_*` families, since two families with one name make the scrape
+invalid.
 
 **Where it is recorded.** Instruments are defined once in
 `adapter/observability/belief_metrics.py` using only the OpenTelemetry API and
 recorded by the web adapters (`posts_controller.py`, `auth_controller.py`,
-`posts_realtime.py`); core usecases stay metric-free. `application/telemetry.py`
+`posts_realtime.py`) and the request middleware; the post-count refresher calls
+`PostsRepository.count_posts()`. Core usecases stay metric-free. `application/telemetry.py`
 installs the SDK `MeterProvider` with the Prometheus exporter on a dedicated
 registry and serves it from FastAPI's lifespan. Counter and gauge series are
 initialized at 0 on startup so they appear before the first event.
 
 **Port and protection.** The listener binds `METRICS_HOST:METRICS_PORT`, default
-`127.0.0.1:9464`, so it is only reachable from inside the pod. Nginx forwards only
-`/api/` (including `/api/ws/`) and `/uploads/` to the backend's port 8000; nothing
-routes to 9464.
+`127.0.0.1:9464` for local runs. On Kubernetes the `belief-be-config` ConfigMap
+sets `METRICS_HOST=0.0.0.0`, the container names the port `metrics`, and the
+`belief-be` ClusterIP Service exposes it next to `http` (8000) for
+`kubectl port-forward`. The Ingress and
+the frontend's Nginx forward only `/api/` (including `/api/ws/`) and `/uploads/`
+to port 8000, so `/metrics` is reachable inside the cluster but not publicly.
+
+**Scraping.** The course's VictoriaMetrics agent discovers pods by annotations on
+the Deployment's Pod template (not on the Service):
+
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        agent.victoriametrics.io/scrape: 'true'
+        agent.victoriametrics.io/port: '9464'
+        agent.victoriametrics.io/path: /metrics
+        agent.victoriametrics.io/team: belife
+```
+
+`belife` is the team slug that Grafana filters on. The namespace's existing
+`allow-from-vmagent` NetworkPolicy lets the `victoria-metrics` namespace reach
+every port, so no extra policy is needed.
+
+Check by hand with
+`kubectl port-forward -n ns-belief-staging svc/belief-be 9464:9464` and
+`curl -s localhost:9464/metrics | grep -E '^(belief_|http_requests_total)'`. In
+Grafana Explore, `up{namespace="ns-belief-staging"}` is 1 once the target is
+scraped.
 
 Excerpt of `curl -s localhost:9464/metrics`, recorded on the former VM deployment
 with one browser connected. Repeated

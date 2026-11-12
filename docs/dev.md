@@ -348,7 +348,8 @@ python -m pytest application/tests/belief
 ## View metrics
 
 Starting the app (see [Run the application](#run-the-application)) also starts
-the OpenTelemetry Prometheus exporter on a separate, loopback-only port:
+the OpenTelemetry Prometheus exporter on a separate port, bound to loopback by
+default:
 
 ```powershell
 curl.exe -s http://127.0.0.1:9464/metrics
@@ -356,16 +357,22 @@ curl.exe -s http://127.0.0.1:9464/metrics
 
 Each metric has `# HELP` and `# TYPE` lines. Use the app (load the feed, log in,
 vote, open the page in a second browser), run the command again and check that
-the values change, e.g. only our own metrics:
+the values change, e.g. only our own metrics (request latency and traffic, the
+post count and the business counters):
 
 ```powershell
-curl.exe -s http://127.0.0.1:9464/metrics | Select-String "^belief_|^http_server_request_duration_seconds_count"
+curl.exe -s http://127.0.0.1:9464/metrics | Select-String "^belief_|^http_requests_total"
 ```
 
+`belief_posts` appears after the first background refresh, a few seconds after
+startup, and is then updated every 60 s, not on every request.
+
 The metric catalogue, label values and the reasoning behind
-each type are in [design.md](design.md#metrics). Override the address with
-`METRICS_HOST`/`METRICS_PORT` only for local experiments; keep the host on
-loopback everywhere else.
+each type are in [design.md](design.md#metrics). For local development keep the
+default loopback host, so the port is never reachable from other machines. On
+Kubernetes the `belief-be-config` ConfigMap sets `METRICS_HOST: 0.0.0.0`, because
+the VictoriaMetrics agent scrapes the pod's IP; see
+[Containers and Kubernetes](#containers-and-kubernetes).
 
 `app_build_info{version="<short SHA>"}` names the running build, and
 `app_deploy_timestamp_seconds` / `app_commit_timestamp_seconds` give the
@@ -699,7 +706,22 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
   `kubectl rollout restart deployment/belief-be -n ns-belief-staging`.
 - **PostgreSQL runs in the cluster** (`k8s/belief-db-deployment.yaml`). It is a standalone Deployment with one replica and takes its user and database name
   from the `belief-db-config` ConfigMap, and its password from the `belief-secrets` Secret.
-- **Metrics** are served on the pod's loopback `:9464`, but nothing scrapes them yet.
+- **Metrics** are served on `:9464` on all pod interfaces (`METRICS_HOST: 0.0.0.0` in `belief-be-config`)
+  and scraped by the course's VictoriaMetrics agent, which finds the pod by the Pod template's
+  `agent.victoriametrics.io/*` annotations (team `belife`). The port is also on the ClusterIP Service for
+  checking by hand; the Ingress never routes to it:
+
+  ```bash
+  kubectl port-forward -n ns-belief-staging svc/belief-be 9464:9464
+  curl -s localhost:9464/metrics | grep -E '^(belief_|http_requests_total)'
+  ```
+
+  In Grafana Explore (`monitoring.kubernetes.devops.cs.ut.ee`), `up{namespace="ns-belief-staging"}` is 1
+  once the target is scraped. Key queries: p95 latency
+  `histogram_quantile(0.95, sum by (le) (rate(belief_http_request_duration_seconds_bucket{namespace="ns-belief-staging"}[5m])))`,
+  request rate `sum(rate(http_requests_total{namespace="ns-belief-staging"}[5m]))`, error ratio as in
+  [design.md](design.md#metrics) (`status_class="5xx"` only), and the post count
+  `belief_posts{namespace="ns-belief-staging"}`.
 
 ## Development workflow
 

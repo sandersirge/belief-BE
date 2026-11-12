@@ -3,7 +3,9 @@
 #
 # BELIEF backend. The deploy job sets the image tag built by CI. Needs the
 # belief-secrets and belief-gitlab-be Secrets (docs/dev.md#containers-and-kubernetes). Uploads use an
-# emptyDir for now, so they are lost whenever the pod is replaced.
+# emptyDir for now, so they are lost whenever the pod is replaced. The course's VictoriaMetrics agent
+# finds the /metrics port through the Pod template's agent.victoriametrics.io/* annotations
+# (docs/design.md#metrics).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -16,6 +18,10 @@ data:
   SESSION_COOKIE_SECURE: 'true'
   # Empty keeps image URLs relative, so the frontend's Nginx proxies them.
   PUBLIC_BASE_URL: ''
+  # Bind /metrics on all pod interfaces so VictoriaMetrics can scrape it. The port is only on the
+  # ClusterIP Service; the Ingress routes to the frontend, never to 9464.
+  METRICS_HOST: 0.0.0.0
+  METRICS_PORT: '9464'
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -32,6 +38,11 @@ spec:
     metadata:
       labels:
         app: belief-be
+      annotations:
+        agent.victoriametrics.io/scrape: 'true'
+        agent.victoriametrics.io/port: '9464'
+        agent.victoriametrics.io/path: /metrics
+        agent.victoriametrics.io/team: belife
     spec:
       imagePullSecrets:
         - name: belief-gitlab-be
@@ -41,7 +52,10 @@ spec:
         - name: backend
           image: registry.gitlab.cs.ut.ee/devops/teams/belief/be:1f06d177
           ports:
-            - containerPort: 8000
+            - name: http
+              containerPort: 8000
+            - name: metrics
+              containerPort: 9464
           envFrom:
             - configMapRef:
                 name: belief-be-config
@@ -80,5 +94,9 @@ spec:
   selector:
     app: belief-be
   ports:
-    - port: 8000
-      targetPort: 8000
+    - name: http
+      port: 8000
+      targetPort: http
+    - name: metrics
+      port: 9464
+      targetPort: metrics

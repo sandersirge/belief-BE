@@ -6,6 +6,9 @@ instruments themselves live in `adapter.observability.belief_metrics` and only
 depend on the OpenTelemetry API.
 """
 
+import asyncio
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Thread
 from wsgiref.simple_server import WSGIServer
@@ -22,7 +25,12 @@ from prometheus_client import (
     start_http_server,
 )
 
+from adapter.observability.belief_metrics import BeliefMetrics
+
 SERVICE = "belief-backend"
+POST_COUNT_REFRESH_SECONDS = 60.0
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -44,6 +52,30 @@ class MetricsServer:
         self.server.shutdown()
         self.server.server_close()
         self.provider.shutdown()
+
+
+async def refresh_post_count(
+    metrics_: BeliefMetrics,
+    count_posts: Callable[[], int],
+    interval_s: float = POST_COUNT_REFRESH_SECONDS,
+) -> None:
+    """Refresh the cached `belief_posts` value until cancelled.
+
+    The query runs in a worker thread, off the event loop, and never during a
+    scrape. A failed query is logged and the previous value is kept, so a
+    database outage shows up as a stale count rather than a broken `/metrics`.
+
+    Args:
+        metrics_: The instruments whose post count to update.
+        count_posts: Returns the number of stored posts.
+        interval_s: Seconds between refreshes.
+    """
+    while True:
+        try:
+            metrics_.set_post_count(await asyncio.to_thread(count_posts))
+        except Exception:
+            logger.warning("Could not refresh the post count", exc_info=True)
+        await asyncio.sleep(interval_s)
 
 
 def build_meter_provider(registry: CollectorRegistry) -> MeterProvider:

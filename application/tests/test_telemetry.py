@@ -1,5 +1,6 @@
 """Tests for the Prometheus `/metrics` endpoint served on its own port."""
 
+import asyncio
 import urllib.request
 from collections.abc import Iterator
 from unittest.mock import MagicMock
@@ -8,7 +9,11 @@ import pytest
 
 from adapter.observability.belief_metrics import METER_NAME, BeliefMetrics
 from application import telemetry
-from application.telemetry import MetricsServer, start_metrics_server
+from application.telemetry import (
+    MetricsServer,
+    refresh_post_count,
+    start_metrics_server,
+)
 
 
 @pytest.fixture
@@ -87,3 +92,27 @@ def test_values_change_between_scrapes(metrics_server: MetricsServer):
 
 def test_server_binds_only_the_requested_interface(metrics_server: MetricsServer):
     assert metrics_server.server.server_address[0] == "127.0.0.1"
+
+
+async def _run_refresher(metrics_: BeliefMetrics, counts: list[object]) -> None:
+    """Run the refresher until it has asked for every queued count."""
+    calls = iter(counts)
+
+    def count_posts() -> int:
+        value = next(calls)
+        if isinstance(value, Exception):
+            raise value
+        return int(value)  # type: ignore[call-overload]
+
+    task = asyncio.create_task(refresh_post_count(metrics_, count_posts, 0))
+    for _ in counts:
+        await asyncio.sleep(0.01)
+    task.cancel()
+
+
+def test_post_count_refresh_keeps_last_value_on_failure():
+    metrics_ = MagicMock(spec=BeliefMetrics)
+
+    asyncio.run(_run_refresher(metrics_, [3, ConnectionError("db down")]))
+
+    metrics_.set_post_count.assert_called_once_with(3)
