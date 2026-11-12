@@ -15,14 +15,23 @@ from application.config import get_database_url
 
 
 @contextmanager
-def get_connection() -> Iterator[Connection]:
+def get_connection(connect_timeout: int | None = None) -> Iterator[Connection]:
     """Open a PostgreSQL connection using the configured database URL.
+
+    Args:
+        connect_timeout: Seconds to wait for the connection; None keeps
+            libpq's default (wait indefinitely). libpq raises values below 2
+            to 2.
 
     Yields:
         Connection: An open psycopg connection, closed automatically on
         exit.
     """
-    connection = psycopg.connect(get_database_url())
+    connection = (
+        psycopg.connect(get_database_url())
+        if connect_timeout is None
+        else psycopg.connect(get_database_url(), connect_timeout=connect_timeout)
+    )
     try:
         yield connection
     finally:

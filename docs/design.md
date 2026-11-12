@@ -9,7 +9,7 @@
 - [Contributor conventions](#contributor-conventions)
 - [API endpoints](#api-endpoints)
   - [Authentication](#authentication)
-  - [GET /health](#get-health)
+  - [GET /health, /healthz, /readyz](#get-health-healthz-readyz)
   - [POST /posts](#post-posts)
   - [GET /posts](#get-posts)
   - [POST /posts/{post_id}/upvote](#post-postspost_idupvote)
@@ -236,11 +236,30 @@ second copy of the wire contract.
 >
 > FastAPI generates both pages from the routes and docstrings.
 
-### GET /health
+### GET /health, /healthz, /readyz
 
-Service liveness is handled by `adapter/web/belief/health/health_controller.py`
-and `core/belief/health/health_check_usecase.py`; it returns
-`{"status":"ok"}`. See the shared [endpoint list](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#api-endpoints).
+All three live in `adapter/web/belief/health/health_controller.py`:
+
+| Endpoint   | Used by                                  | Checks                              | Response                                         |
+| ---------- | ---------------------------------------- | ----------------------------------- | ------------------------------------------------ |
+| `/health`  | Smoke tests, frontend, CI public check   | Nothing (process answers)           | `200 {"status":"ok"}`                            |
+| `/healthz` | Kubernetes liveness and startup probes   | Nothing; no I/O, so it never waits on the database | `200 {"status":"ok"}`               |
+| `/readyz`  | Kubernetes readiness probe               | `SELECT 1` on PostgreSQL            | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
+
+`/readyz` goes through `ReadinessCheckUsecase` → `ReadinessCheckAdapter` →
+`HealthRepository.ping()`, which connects with `connect_timeout=1` (libpq
+raises values below 2 s to 2 s) and sets `statement_timeout = '1s'`, so a dead
+or stuck database fails the check within about 2 s instead of hanging the
+probe. Liveness deliberately does not check the database: a database outage
+takes the pods out of the Service (not ready) but does not restart them.
+
+Test through a port-forward:
+
+```bash
+kubectl port-forward -n ns-belief-staging svc/belief-be 8000:8000
+curl -i localhost:8000/healthz   # 200
+curl -i localhost:8000/readyz    # 200, or 503 while belief-db is scaled to 0
+``` See the shared [endpoint list](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#api-endpoints).
 
 ### Authentication
 
