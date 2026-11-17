@@ -167,7 +167,7 @@ coverage-report:
 .kubernetes:
   extends: .on-main
   image:
-    name: alpine/k8s:1.35.10
+    name: alpine/k8s:1.37.2
     entrypoint: [""]
   dependencies: []
   variables:
