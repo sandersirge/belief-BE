@@ -42,6 +42,12 @@
       "matchPackageNames": ["python"],
       "matchUpdateTypes": ["major", "minor"],
       "enabled": false
+    },
+    {
+      "description": "Buildah 1.44+ always mounts an overlay over the build context, which needs /dev/fuse or CAP_SYS_ADMIN, and the course CI pods have neither. Stay on 1.43 until https://github.com/podman-container-tools/buildah/issues/6892 is fixed.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["quay.io/buildah/stable"],
+      "allowedVersions": "/^v1[.]43[.]/"
     }
   ]
 }
