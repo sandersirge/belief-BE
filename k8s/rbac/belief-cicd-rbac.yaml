@@ -25,18 +25,21 @@ metadata:
   namespace: ns-belief-staging
 rules:
   - apiGroups: ['']
-    resources: ['pods', 'pods/log', 'configmaps', 'secrets']
-    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
-  - apiGroups: ['apps', 'extensions']
-    resources: ['deployments', 'replicasets', 'statefulsets']
-    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+    resources: ['configmaps', 'secrets']
+    verbs: ['get', 'create', 'patch']
+  - apiGroups: ['apps']
+    resources: ['deployments']
+    verbs: ['get', 'list', 'watch', 'create', 'patch']
+  - apiGroups: ['apps']
+    resources: ['replicasets']
+    verbs: ['get', 'list', 'watch']
   # Beyond the lab's example: the manifests the pipelines apply also hold Services and an Ingress.
   - apiGroups: ['']
     resources: ['services']
-    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+    verbs: ['get', 'create', 'patch']
   - apiGroups: ['networking.k8s.io']
     resources: ['ingresses']
-    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+    verbs: ['get', 'create', 'patch']
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

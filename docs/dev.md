@@ -642,8 +642,15 @@ tag, so it replaces the backend pod; uploaded images stay on their volume. The p
 `k8s/storage/`.
 
 The pipelines of both repos use the `cicd-serviceaccount` identity, never a personal account. Its Role
-is limited to this namespace and follows the course's example, plus Services and Ingresses, because
-the applied manifests hold those too. To set it up, once and with a personal account:
+is limited to this namespace and only keeps the permissions the CI job needs for deployment and config
+updates: `configmaps` and `secrets` (`get`, `create`, `patch`), `deployments`
+(`get`, `list`, `watch`, `create`, `patch`), `replicasets` (`get`, `list`, `watch`), `services`
+(`get`, `create`, `patch`), and `ingresses` (`get`, `create`, `patch`). We removed broader `pods` and
+`statefulsets` access, every `delete` verb, and the `extensions` API group because none of those are
+necessary for the pipeline's deployment flow.
+
+This Role is not applied by the CI pipeline automatically, because the pipeline does not recurse into
+`k8s/rbac/`. Apply it once with a personal admin account:
 
 ```bash
 kubectl apply -f k8s/rbac/belief-cicd-rbac.yaml
