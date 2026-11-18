@@ -26,7 +26,7 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
     narrow storage adapters, and typed database entities. Auth credentials remain
     internal; controllers handle validation and HTTP/cookie transport only.
 - **Database:** PostgreSQL (users, sessions, posts, votes) — schema and rationale in [design.md](docs/design.md#database).
-- **Metrics:** OpenTelemetry SDK with the Prometheus exporter, served at `http://127.0.0.1:9464/metrics` (loopback only, separate from the app port) — catalogue in [design.md](docs/design.md#metrics).
+- **Metrics:** OpenTelemetry SDK with the Prometheus exporter, served at `/metrics` on port 9464, separate from the app port (loopback only locally, scraped by VictoriaMetrics on Kubernetes) — catalogue in [design.md](docs/design.md#metrics), dashboard on the [BELIEF Grafana board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-phase3/belief-application-health-ns-belief-staging?orgId=62).
 - **Repo structure:** Multi-repo — this repository contains the backend only.
   - Frontend: `belief-FE`
   - Shared/cross-repo docs: `belief-docs`
@@ -130,16 +130,18 @@ with AI suggestions and help.
 | Scaffold, dependencies, tooling        | `pyproject.toml`, `requirements*.in/.txt`, `.pre-commit-config.yaml`                                     | Sander                        | Generated with Claude; gitleaks hook written with Claude Code                                                                  |
 | CI/CD pipeline                         | `.gitlab-ci.yml`                                                                                         | Sander, Ralf                  | Generated with Claude; Ralf's first pipeline and test setup assisted by Copilot; `secrets-scan` and deploy timestamps written with Claude Code |
 | Hexagonal structure, composition root  | `main.py`, `application/belief_application.py`, `application/composition.py`                            | Sander, later Ralf and Georg  | Generated with Claude; later teammate changes assisted by Copilot                                                              |
-| Health check and smoke test            | `core/belief/health/`, `adapter/web/belief/health/`, `tests/smoke/`                                      | Sander                        | Generated with Claude                                                                                                          |
+| Health check and smoke test            | `core/belief/health/`, `adapter/web/belief/health/`, `tests/smoke/`                                      | Sander, Ralf                  | Generated with Claude; Ralf's `/healthz` and `/readyz` (week 11) written with Claude                                           |
 | Posts: create, list, title and image   | `core/belief/posts/`, `adapter/db/belief/posts/`, `posts_controller.py`, `posts_repository.py`           | Ralf, Sander                  | Ralf's endpoints and title/image work assisted by Copilot; Sander's restructure and validation generated with Claude           |
 | Voting (toggle, switch, one per user)  | `upvote/downvote_post_usecase.py`, `posts_repository.py`                                                 | Georg, Sander, Ralf           | Georg's and Ralf's changes assisted by Copilot; Sander's with Claude                                                           |
 | Accounts, sessions, password change    | `core/belief/auth/`, `adapter/db/belief/auth/`, `adapter/web/belief/auth/`, `application/security.py`    | Ralf                          | Assisted by Copilot                                                                                                            |
 | Private posts and image access         | `update_post_privacy_usecase.py`, `view_post_image_usecase.py` and adapters                              | Ralf, Georg                   | Assisted by Copilot                                                                                                            |
 | Live updates (WebSocket)               | `posts_realtime.py`, `posts_websocket_controller.py`                                                     | Ralf                          | Assisted by Copilot                                                                                                            |
 | XSS hardening and CSP                  | `posts_controller.py` (image checks), `belief_application.py` (`nosniff`), FE `nginx/`               | Ralf, Georg                   | Assisted by Copilot                                                                                                            |
-| Repository refactor, test fixtures, metrics | `adapter/db/beliefdb/*/repository/`, `testsupport/`, `adapter/observability/`, `application/telemetry.py` | Sander, Ralf             | Generated with Claude; `app_build_info` and deploy/commit timestamps written with Claude Code; Ralf's week 11 request metrics, post count and scrape annotations written with Claude |
+| Repository refactor, test fixtures, metrics | `adapter/db/beliefdb/*/repository/`, `testsupport/`, `adapter/observability/`, `application/telemetry.py` | Sander, Ralf             | Generated with Claude; `app_build_info` and deploy/commit timestamps written with Claude Code; Ralf's week 11 request metrics, post count and scrape annotations written with Claude; `http_request_errors_total` written with Claude Code |
+| Image storage on a volume              | `adapter/storage/image_store.py`, `application/composition.py`, `k8s/storage/`                           | Sander                        | Written with Claude Code                                                                                                       |
 | VM deployment                          | Archived in `belief-docs` (`docs/archive/vm-deployment/`) | Sander, Ralf                  | Generated with Claude; `alloy` role written with Claude Code; Ralf's changes assisted by Copilot                               |
-| Containers and Kubernetes              | `Dockerfile`, `.dockerignore`, `k8s/`                                                                    | Sander                        | Written with Claude Code                                                                                                       |
+| Containers and Kubernetes              | `Dockerfile`, `.dockerignore`, `k8s/`                                                                    | Sander                        | Written with Claude Code, including the week 11 probes, volumes and scrape settings                                            |
+| Grafana dashboard                      | `belief-docs` (`docs/analysis/grafana/phase3-dashboard.json`)                                            | Sander                        | Written with Claude Code, which also ran every query against VictoriaMetrics before the import                                 |
 | Failure drill (MRs !32/!33)            | Archived in `belief-docs` (`docs/archive/vm-deployment/`) | Sander                        | Prepared with Claude Code                                                                                                      |
 | Documentation and docstrings           | `README.md`, `docs/`, Google-style docstrings                                                            | Sander, Ralf, Georg           | Mostly generated with Claude/Claude Code; teammates' edits (e.g. the CSP section) assisted by Copilot                          |
 
@@ -155,6 +157,46 @@ laid out the trade-offs. Every command in these documents was run by the
 developer, and tests, linting, type checks and the running application were
 verified before committing; CI then repeats the checks on every push. AI output
 is not treated as project truth until a person has reviewed it.
+
+**Where AI did well.** These examples are from Sander's phase 3 work with
+Claude Code.
+
+- **Well-specified, repetitive work:** Kubernetes manifests with probes and
+  volumes, the request-metrics middleware with its unit tests, and the Grafana
+  dashboard JSON. It ran every dashboard query against VictoriaMetrics before
+  the import and fixed the one that showed an unrelated volume.
+- **Testing instead of assuming:** it scripted and ran the persistence test
+  (both pods deleted, the post, image and login checked) and the probe test
+  (database scaled to 0). The documentation marks each claim as tested or
+  predicted from those runs.
+- **Finding the cause of failures:** when the Renovate update to Buildah 1.45.1
+  broke image builds, it found the upstream issue and ran a diagnostic job. The
+  job showed that the CI pods have neither `/dev/fuse` nor `CAP_SYS_ADMIN`, which
+  the new Buildah needs, so 1.43 was kept with a Renovate rule.
+
+**Where AI fell short.**
+
+- **Planning before checking:** it planned uploads on the cluster's MinIO
+  operator and wrote the S3 adapter before checking that the MinIO image could
+  be pulled. The image turned out to be private, so the code was removed and
+  uploads went to a Longhorn volume instead.
+- **Changes beyond the task:** running Prettier on a whole Markdown file
+  reformatted unrelated tables, and one pipeline edit dropped the line that sets
+  the image tag. Both were caught in the diff before committing.
+- **Secrets:** a command meant to hide Secret values failed and printed part of
+  them to the terminal. Those Secrets were deleted.
+- **Keeping documents consistent:** each change was documented where it was
+  made, but other places that described the old state, such as the status list
+  below and the shared deployment guide, stayed out of date until a separate
+  review.
+- **Trusting a green pipeline:** a Renovate MR looked safe because its pipeline
+  was green, but image builds are a manual job on branches. The Buildah failure
+  only showed up when the build was run by hand.
+
+The lesson: AI is fast at work whose result can be checked right away (tests,
+queries, diffs, pipelines), and needs the most supervision where checking
+needs knowledge of the environment, such as which images can be pulled, what
+the runners allow, or which other documents mention the same thing.
 
 ## Branching & Merge Strategy
 
@@ -187,10 +229,17 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
   viewer-filtered WebSocket updates are implemented; see the
   [shared API contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md).
 - [x] PostgreSQL-backed storage, CI quality gates, and automatic Kubernetes deployment
-  are in place; see [dev.md](docs/dev.md#containers-and-kubernetes). Data is not persistent yet.
-- [x] OpenTelemetry metrics (counters, gauges, histograms) served in Prometheus
-  format on loopback-only port 9464; see [design.md](docs/design.md#metrics). They
-  are not scraped on Kubernetes yet.
+  are in place; see [dev.md](docs/dev.md#containers-and-kubernetes). The database
+  and uploaded images are on Longhorn volumes and survive pod replacement.
+- [x] Liveness (`/healthz`), readiness (`/readyz`) and startup probes on every
+  workload; see [dev.md](docs/dev.md#containers-and-kubernetes).
+- [x] OpenTelemetry metrics (latency, traffic, errors, post count and more) served
+  in Prometheus format on port 9464, scraped by VictoriaMetrics and shown on the
+  [Grafana board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-phase3/belief-application-health-ns-belief-staging?orgId=62);
+  see [design.md](docs/design.md#metrics).
+- [x] Sessions are kept in PostgreSQL, so they survive pod replacement; see
+  [dev.md](docs/dev.md#containers-and-kubernetes).
+- [ ] Analysis tasks A, B and C for phase 3 — in progress in `belief-docs`.
 - [x] XSS hardening, enforced Content-Security-Policy and blocking gitleaks
   secret scanning (pre-commit and CI); see
   [dev.md](docs/dev.md#secrets-detection).

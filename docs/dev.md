@@ -804,6 +804,12 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
   [design.md](design.md#metrics), and the post count
   `belief_posts{namespace="ns-belief-staging"}`.
 
+  The team's dashboard is the
+  [BELIEF Grafana board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-phase3/belief-application-health-ns-belief-staging?orgId=62)
+  in the `belife` folder. The monitoring workflow, every panel with its query, and how to re-import the
+  board are in the shared
+  [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
+
 ## Development workflow
 
 Follow the shared [BELIEF branching and merge policy](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md)
