@@ -1,0 +1,8 @@
+# AI assistance: written by Ralf Andreas Vendel with Claude (Anthropic, Nov 2026), then reviewed and
+# tested by the developer. See README.md#ai-usage.
+apiVersion: v2
+name: belief-be
+description: BELIEF backend (FastAPI) and its PostgreSQL database.
+type: application
+version: 0.1.0
+appVersion: '1.0'

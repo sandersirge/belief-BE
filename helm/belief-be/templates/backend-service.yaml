@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: belief-be
+  labels:
+    app: belief-be
+    {{- include "belief-be.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: belief-be
+  ports:
+    - name: http
+      port: {{ .Values.backend.port }}
+      targetPort: http
+    - name: metrics
+      port: {{ .Values.backend.metricsPort }}
+      targetPort: metrics

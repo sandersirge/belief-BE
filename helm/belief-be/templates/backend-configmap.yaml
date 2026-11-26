@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: belief-be-config
+  labels:
+    app: belief-be
+    {{- include "belief-be.labels" . | nindent 4 }}
+data:
+  # The public origin, served over HTTPS by the Ingress in the FE chart.
+  CORS_ORIGINS: {{ required "backend.publicOrigin is required: use -f values-staging.yaml or values-prod.yaml" .Values.backend.publicOrigin | quote }}
+  SESSION_COOKIE_SECURE: {{ .Values.backend.sessionCookieSecure | toString | quote }}
+  # Empty keeps image URLs relative, so the frontend's Nginx proxies them.
+  PUBLIC_BASE_URL: ''
+  # Bind /metrics on all pod interfaces so VictoriaMetrics can scrape it. The port is only on the
+  # ClusterIP Service; the Ingress routes to the frontend, never to the metrics port.
+  METRICS_HOST: 0.0.0.0
+  METRICS_PORT: {{ .Values.backend.metricsPort | quote }}

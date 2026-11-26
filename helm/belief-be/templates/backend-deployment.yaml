@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: belief-be
+  labels:
+    app: belief-be
+    {{- include "belief-be.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.backend.replicaCount }}
+  # The uploads volume attaches to one node at a time, so the old pod must stop before the new one
+  # starts. Changes to RollingUpdate once uploads move to shared storage (week 13 plan, H5 and H6).
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  selector:
+    matchLabels:
+      app: belief-be
+  template:
+    metadata:
+      labels:
+        app: belief-be
+      annotations:
+        # The course's VictoriaMetrics agent finds the /metrics port through these annotations.
+        agent.victoriametrics.io/scrape: 'true'
+        agent.victoriametrics.io/port: {{ .Values.backend.metricsPort | quote }}
+        agent.victoriametrics.io/path: /metrics
+        agent.victoriametrics.io/team: belife
+        # A config change restarts the pods, because envFrom is read only at start.
+        checksum/config: {{ include (print $.Template.BasePath "/backend-configmap.yaml") . | sha256sum }}
+        {{- with .Values.secretChecksum }}
+        checksum/secret: {{ . | quote }}
+        {{- end }}
+    spec:
+      imagePullSecrets:
+        - name: {{ .Values.image.pullSecret }}
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: backend
+          image: "{{ .Values.image.repository }}:{{ required "image.tag is required: --set image.tag=<commit SHA>" .Values.image.tag }}"
+          ports:
+            - name: http
+              containerPort: {{ .Values.backend.port }}
+            - name: metrics
+              containerPort: {{ .Values.backend.metricsPort }}
+          envFrom:
+            - configMapRef:
+                name: belief-be-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: DATABASE_URL
+          # Liveness never checks the database: a database outage must not restart the backend. Startup
+          # gives a slow start up to 2 minutes before liveness begins. Readiness checks the database, and
+          # its timeout covers /readyz's own connect timeout, which libpq rounds up to 2 s.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+          volumeMounts:
+            - name: uploads
+              mountPath: /var/lib/belief/uploads
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: {{ .Values.backend.uploadsClaim }}
