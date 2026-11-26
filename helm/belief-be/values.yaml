@@ -1,0 +1,56 @@
+# AI assistance: written by Ralf Andreas Vendel with Claude (Anthropic, Nov 2026), then reviewed and
+# tested by the developer. See README.md#ai-usage.
+#
+# Settings shared by every environment. values-staging.yaml and values-prod.yaml override only what
+# differs. Never put secret values here: the database password and DATABASE_URL live in the
+# belief-secrets Secret, which the pipeline creates from protected GitLab CI/CD variables.
+
+image:
+  repository: registry.gitlab.cs.ut.ee/devops/teams/belief/be
+  # Set by CI to the commit's short SHA: --set image.tag=$CI_COMMIT_SHORT_SHA. The same tag is
+  # deployed to staging and production, so production runs the image tested in staging.
+  tag: ''
+  # Read-only GitLab deploy token, created by hand in each namespace (docs/dev.md).
+  pullSecret: belief-gitlab-be
+
+# Created by the deploy job with kubectl, never by the chart: holds POSTGRES_PASSWORD and
+# DATABASE_URL. Keeping the values out of Helm keeps them out of the release history
+# (sh.helm.release.v1.* Secrets).
+secretName: belief-secrets
+# A hash of the Secret's values, passed by the deploy job (--set secretChecksum=...). It is a pod
+# annotation, so a changed password restarts the pods; the hash reveals nothing about the values.
+# Empty leaves the annotation out.
+secretChecksum: ''
+
+backend:
+  replicaCount: 1
+  # The browser origin served by the frontend's Ingress; used for CORS and the origin check. No
+  # default: each environment's values file must set it, so a deploy without one fails instead of
+  # getting another environment's origin.
+  publicOrigin: ''
+  sessionCookieSecure: true
+  port: 8000
+  metricsPort: 9464
+  # PersistentVolumeClaim from k8s/storage/, applied by hand so a Helm release can never delete it.
+  uploadsClaim: belief-be-uploads
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+database:
+  image: postgres:18
+  user: belief
+  name: belief
+  # PersistentVolumeClaim from k8s/storage/, applied by hand like the uploads claim.
+  dataClaim: belief-db-data
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

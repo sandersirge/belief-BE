@@ -1,0 +1,6 @@
+# Production: ns-belief-prod, deployed by a manual pipeline job with the image tested in staging.
+backend:
+  # TODO: the team picks the production hostname; it must match the FE chart's Ingress host.
+  publicOrigin: https://belief-prod.kubernetes.devops.cs.ut.ee
+  # Stays 1 until uploads move off the ReadWriteOnce volume (week 13 plan, H6).
+  replicaCount: 1

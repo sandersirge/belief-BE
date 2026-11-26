@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: belief-db-config
+  labels:
+    app: belief-db
+    {{- include "belief-be.labels" . | nindent 4 }}
+data:
+  POSTGRES_USER: {{ .Values.database.user | quote }}
+  POSTGRES_DB: {{ .Values.database.name | quote }}
