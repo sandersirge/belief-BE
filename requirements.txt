@@ -25,7 +25,7 @@ click==8.5.0
     # via uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
-fastapi==0.163.1
+fastapi==0.165.0
     # via -r requirements.in
 h11==0.16.0
     # via
@@ -33,7 +33,7 @@ h11==0.16.0
     #   uvicorn
 httpcore==1.0.9
     # via httpx
-httpx==0.28.1
+httpx==0.29.0
     # via -r requirements.in
 idna==3.20
     # via
@@ -84,9 +84,9 @@ pygments==2.21.0
     # via pytest
 pytest==9.2.0
     # via -r requirements.in
-python-multipart==0.0.33
+python-multipart==0.0.34
     # via -r requirements.in
-ruff==0.17.5
+ruff==0.17.6
     # via -r requirements.in
 starlette==1.7.0
     # via fastapi
@@ -109,7 +109,7 @@ typing-inspection==0.4.4
     #   pydantic
 tzdata==2026.5 ; sys_platform == 'win32'
     # via psycopg
-uvicorn==0.54.0
+uvicorn==0.55.0
     # via -r requirements.in
 websockets==17.4
     # via -r requirements.in
