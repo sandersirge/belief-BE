@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from psycopg.sql import SQL, Identifier
 
 from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
-from adapter.db.beliefdb.connection import get_connection
+from adapter.db.beliefdb.connection import get_connection, lock_schema
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 
 _CREATE_TABLE_SQL = """
@@ -62,10 +62,13 @@ class PostsRepository:
         Safe to call on every application startup; intentionally plain
         `CREATE TABLE`/`ALTER TABLE ... IF NOT EXISTS` statements rather than
         a migration tool, matching this project's current scale and stated
-        preference for simplicity.
+        preference for simplicity. Each transaction first takes the schema
+        advisory lock (`lock_schema`), so several pods starting at once do not
+        race on the same `CREATE` statements.
         """
         AuthRepository().ensure_schema()
         with get_connection() as connection, connection.cursor() as cursor:
+            lock_schema(cursor)
             cursor.execute(_CREATE_TABLE_SQL)
             cursor.execute(
                 "ALTER TABLE posts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL "

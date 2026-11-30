@@ -36,3 +36,13 @@ def test_get_connection_passes_a_connect_timeout(monkeypatch: pytest.MonkeyPatch
         pass
 
     connect.assert_called_once_with("postgresql://db/app", connect_timeout=1)
+
+
+def test_lock_schema_takes_a_transaction_scoped_advisory_lock():
+    cursor = MagicMock()
+
+    connection_module.lock_schema(cursor)
+
+    cursor.execute.assert_called_once_with(
+        "SELECT pg_advisory_xact_lock(%s)", (connection_module.SCHEMA_LOCK_KEY,)
+    )

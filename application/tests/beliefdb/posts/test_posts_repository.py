@@ -43,6 +43,21 @@ def test_ensure_schema_creates_auth_posts_and_votes_tables(db: FakeDb):
     assert db.connection.commit.call_count == 2
 
 
+def test_ensure_schema_locks_each_transaction_before_creating_tables(db: FakeDb):
+    PostsRepository().ensure_schema()
+
+    statements = db.statements()
+    lock = "SELECT pg_advisory_xact_lock(%s)"
+    # One lock per transaction (auth tables, then posts and votes), each taken
+    # before that transaction's first CREATE and released by its commit.
+    assert statements.count(lock) == 2
+    first_lock = statements.index(lock)
+    second_lock = statements.index(lock, first_lock + 1)
+    assert first_lock == 0
+    after_second_lock = statements[second_lock + 1].strip()
+    assert after_second_lock.startswith("CREATE TABLE IF NOT EXISTS posts")
+
+
 @pytest.mark.parametrize(("row", "expected"), [((12,), 12), (None, 0)])
 def test_count_posts_counts_every_post(
     db: FakeDb, row: tuple[int] | None, expected: int

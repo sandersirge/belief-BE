@@ -341,7 +341,13 @@ application code; PostgreSQL is the team's most familiar one and needs no
 extra service to run. Access is plain parameterized SQL through psycopg (no
 ORM, see the shared [stack analysis](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/01-stack-and-architecture.md)).
 
-The schema is created on startup by `ensure_schema()` in the repositories:
+The schema is created on startup by `ensure_schema()` in the repositories. Each of
+its two transactions (accounts and sessions, then posts and votes) first takes a
+transaction-scoped PostgreSQL advisory lock (`lock_schema()` in
+`adapter/db/beliefdb/connection.py`), because several backend pods can start at
+once: the others wait and then find the tables already there, instead of racing
+on the same `CREATE` statements. The lock is released by the commit, also when a
+pod dies mid-startup.
 
 ![BELIEF database schema: users, user_sessions, posts and votes with their primary keys, foreign keys and ON DELETE rules](images/database-schema.png)
 
