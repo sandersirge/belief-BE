@@ -8,6 +8,8 @@ GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
 import asyncio
 import json
 import threading
+from threading import Event, Thread
+from types import SimpleNamespace
 from unittest.mock import MagicMock, create_autospec
 
 import pytest
@@ -16,6 +18,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from adapter.db.beliefdb.auth.entity.account_entity import AccountEntity
 from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
+from adapter.db.beliefdb.posts import post_event_bus
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 from adapter.web.belief.posts import posts_websocket_controller
@@ -154,10 +157,10 @@ def test_post_updates_remain_ordered_across_a_delayed_snapshot_and_privacy_remov
         await events.connect(websocket, 2, None, _auth_repository())
 
         try:
-            events.publish("post.updated", 7, repository)
+            events.receive("post.updated", 7, repository)
             assert await asyncio.to_thread(snapshots.read_started.wait, 1)
             snapshots.make_private()
-            events.publish("post.updated", 7, repository)
+            events.receive("post.updated", 7, repository)
             snapshots.release_read.set()
 
             earlier_vote = await asyncio.wait_for(websocket.messages.get(), timeout=2)
@@ -186,7 +189,7 @@ def test_invalidated_websocket_session_closes_and_cleans_up_worker():
         await events.connect(websocket, 2, "session-hash", auth_repository)
         auth_repository.get_user_for_session.return_value = None
 
-        events.publish("post.updated", 7, _posts_repository())
+        events.receive("post.updated", 7, _posts_repository())
         await asyncio.wait_for(websocket.closed.wait(), timeout=2)
         await _wait_for_worker_cleanup(events)
 
@@ -196,12 +199,101 @@ def test_invalidated_websocket_session_closes_and_cleans_up_worker():
     asyncio.run(run())
 
 
+def test_reload_clients_close_sockets_to_request_a_fresh_snapshot():
+    async def run() -> None:
+        events = PostEvents()
+        websocket = _Socket()
+        await events.connect(websocket, 2, None, _auth_repository())
+
+        events.reload_clients(_posts_repository())
+        await asyncio.wait_for(websocket.closed.wait(), timeout=2)
+        await _wait_for_worker_cleanup(events)
+
+        assert websocket.close_code == 1012
+
+    asyncio.run(run())
+
+
+def test_postgres_notification_reaches_only_websocket_viewers_with_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        events = PostEvents()
+        owner_socket = _Socket()
+        other_socket = _Socket()
+        repository = _posts_repository()
+        private_post = PostEntity(
+            id=7,
+            title="Private post",
+            content="Only the owner can see this",
+            author="owner",
+            upvotes=0,
+            downvotes=0,
+            owner_id=1,
+            is_private=True,
+        )
+        repository.get_for_viewer.side_effect = lambda _post_id, viewer_id: (
+            private_post if viewer_id == 1 else None
+        )
+        await events.connect(owner_socket, 1, None, _auth_repository())
+        await events.connect(other_socket, 2, None, _auth_repository())
+
+        connection = MagicMock()
+        connection.notifies.return_value = iter(
+            [
+                SimpleNamespace(
+                    payload=json.dumps({"event_type": "post.updated", "post_id": 7})
+                )
+            ]
+        )
+        connect = MagicMock()
+        connect.return_value.__enter__.return_value = connection
+        monkeypatch.setattr(post_event_bus.psycopg, "connect", connect)
+        monkeypatch.setattr(
+            post_event_bus, "get_database_url", lambda: "postgresql://db"
+        )
+        stop_event = Event()
+        ready_event = Event()
+
+        def dispatch(event_type: str, post_id: int) -> None:
+            events.receive(event_type, post_id, repository)
+            stop_event.set()
+
+        listener = Thread(
+            target=post_event_bus.listen_for_post_events,
+            args=(dispatch, stop_event, ready_event),
+        )
+        listener.start()
+        try:
+            assert await asyncio.to_thread(ready_event.wait, 1)
+            owner_event, other_event = await asyncio.wait_for(
+                asyncio.gather(
+                    owner_socket.messages.get(), other_socket.messages.get()
+                ),
+                timeout=2,
+            )
+            assert owner_event["type"] == "post.updated"
+            owner_payload = owner_event["post"]
+            assert isinstance(owner_payload, dict)
+            assert owner_payload["is_private"] is True
+            assert other_event == {"type": "post.removed", "post_id": 7}
+        finally:
+            stop_event.set()
+            listener.join(timeout=3)
+            events.disconnect(owner_socket)
+            events.disconnect(other_socket)
+            await _wait_for_worker_cleanup(events)
+        assert not listener.is_alive()
+
+    asyncio.run(run())
+
+
 def test_disconnected_websocket_transport_is_logged_and_worker_is_removed(caplog):
     async def run() -> None:
         events = PostEvents()
         websocket = _Socket(fail_on_send=True)
         await events.connect(websocket, 2, None, _auth_repository())
-        events.publish("post.updated", 7, _posts_repository())
+        events.receive("post.updated", 7, _posts_repository())
         await asyncio.wait_for(websocket.send_attempted.wait(), timeout=2)
         await _wait_for_worker_cleanup(events)
 

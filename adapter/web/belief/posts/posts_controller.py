@@ -26,7 +26,6 @@ from fastapi import (
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 from adapter.observability.belief_metrics import get_metrics
 from adapter.storage.image_store import ImageStore
 from adapter.web.belief.auth.auth_dependencies import CurrentUserDep, OptionalUserDep
@@ -36,7 +35,6 @@ from application.composition import (
     get_downvote_post_usecase,
     get_image_store,
     get_list_posts_usecase,
-    get_posts_repository,
     get_update_post_privacy_usecase,
     get_upvote_post_usecase,
     get_view_post_image_usecase,
@@ -141,7 +139,6 @@ def _validate_create_post_input(
 def create_post(
     usecase: CreatePostUsecaseDep,
     user: CurrentUserDep,
-    repository: Annotated[PostsRepository, Depends(get_posts_repository)],
     store: ImageStoreDep,
     title: Annotated[str, Form()],
     content: Annotated[str, Form()] = "",
@@ -177,7 +174,7 @@ def create_post(
             is_anonymous=is_anonymous,
         )
     )
-    _publish_post_event("post.created", entity.id, repository)
+    _publish_post_event("post.created", entity.id)
     return PostResponse.from_entity(entity, user_id)
 
 
@@ -205,7 +202,6 @@ def upvote_post(
     post_id: int,
     usecase: UpvotePostUsecaseDep,
     user: CurrentUserDep,
-    repository: Annotated[PostsRepository, Depends(get_posts_repository)],
 ) -> PostResponse:
     """Upvote a post.
 
@@ -222,7 +218,7 @@ def upvote_post(
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
     get_metrics().record_vote("up")
-    _publish_post_event("post.updated", entity.id, repository)
+    _publish_post_event("post.updated", entity.id)
     return PostResponse.from_entity(entity, user.id)
 
 
@@ -231,7 +227,6 @@ def downvote_post(
     post_id: int,
     usecase: DownvotePostUsecaseDep,
     user: CurrentUserDep,
-    repository: Annotated[PostsRepository, Depends(get_posts_repository)],
 ) -> PostResponse:
     """Downvote a post.
 
@@ -248,7 +243,7 @@ def downvote_post(
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
     get_metrics().record_vote("down")
-    _publish_post_event("post.updated", entity.id, repository)
+    _publish_post_event("post.updated", entity.id)
     return PostResponse.from_entity(entity, user.id)
 
 
@@ -258,12 +253,10 @@ class PrivacyRequest(BaseModel):
     is_private: bool
 
 
-def _publish_post_event(
-    event_type: str, post_id: int, repository: PostsRepository
-) -> None:
+def _publish_post_event(event_type: str, post_id: int) -> None:
     from adapter.web.belief.posts.posts_realtime import post_events
 
-    post_events.publish(event_type, post_id, repository)
+    post_events.publish(event_type, post_id)
 
 
 @router.patch("/posts/{post_id}/privacy")
@@ -272,7 +265,6 @@ def update_post_privacy(
     request: PrivacyRequest,
     user: CurrentUserDep,
     usecase: UpdatePostPrivacyUsecaseDep,
-    repository: Annotated[PostsRepository, Depends(get_posts_repository)],
 ) -> PostResponse:
     """Change a post's visibility for its owner only."""
     user_id = user.id
@@ -288,7 +280,7 @@ def update_post_privacy(
         raise HTTPException(
             status_code=403, detail="Only the post owner may change privacy"
         ) from error
-    _publish_post_event("post.updated", post_id, repository)
+    _publish_post_event("post.updated", post_id)
     return PostResponse.from_entity(entity, user_id)
 
 
