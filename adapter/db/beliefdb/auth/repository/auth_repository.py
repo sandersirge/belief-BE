@@ -10,7 +10,7 @@ from psycopg.rows import class_row
 from adapter.db.beliefdb.auth.entity.account_entity import AccountEntity
 from adapter.db.beliefdb.auth.entity.session_entity import SessionEntity
 from adapter.db.beliefdb.auth.entity.user_entity import UserEntity
-from adapter.db.beliefdb.connection import get_connection
+from adapter.db.beliefdb.connection import get_connection, lock_schema
 
 _CREATE_USERS_SQL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -38,8 +38,13 @@ class AuthRepository:
     """Persists user accounts and hashed opaque session identifiers."""
 
     def ensure_schema(self) -> None:
-        """Create the account/session tables and indexes if absent."""
+        """Create the account/session tables and indexes if absent.
+
+        Holds the schema advisory lock (`lock_schema`) for the transaction, so
+        pods starting at the same time create the tables one after another.
+        """
         with get_connection() as connection, connection.cursor() as cursor:
+            lock_schema(cursor)
             cursor.execute(_CREATE_USERS_SQL)
             cursor.execute(_CREATE_USERNAME_INDEX_SQL)
             cursor.execute(_CREATE_SESSIONS_SQL)
