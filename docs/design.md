@@ -513,7 +513,9 @@ spec:
 
 `belife` is the team slug that Grafana filters on. The namespace's existing
 `allow-from-vmagent` NetworkPolicy lets the `victoria-metrics` namespace reach
-every port, so no extra policy is needed.
+every port, so no extra policy is needed. That policy is not in this repository:
+the course's Kyverno policy `generate-allow-from-vmagent` creates it in each team
+namespace (label `app.kubernetes.io/managed-by: kyverno`).
 
 Check by hand with
 `kubectl port-forward -n ns-belief-staging svc/belief-be 9464:9464` and
