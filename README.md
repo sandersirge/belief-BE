@@ -134,7 +134,7 @@ with AI suggestions and help.
 | Area                                   | Main files                                                                                               | People (from Git history)     | AI use                                                                                                                         |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | Scaffold, dependencies, tooling        | `pyproject.toml`, `requirements*.in/.txt`, `.pre-commit-config.yaml`                                     | Sander                        | Generated with Claude; gitleaks hook written with Claude Code                                                                  |
-| CI/CD pipeline                         | `.gitlab-ci.yml`                                                                                         | Sander, Ralf                  | Generated with Claude; Ralf's first pipeline and test setup assisted by Copilot; `secrets-scan` and deploy timestamps written with Claude Code |
+| CI/CD pipeline                         | `.gitlab-ci.yml`                                                                                         | Sander, Ralf                  | Generated with Claude; Ralf's first pipeline and test setup assisted by Copilot; `secrets-scan`, deploy timestamps and the week 13 Helm validation and deploy jobs (`scripts/*helm*`, `install-deploy-tools.sh`) written with Claude Code |
 | Hexagonal structure, composition root  | `main.py`, `application/belief_application.py`, `application/composition.py`                            | Sander, later Ralf and Georg  | Generated with Claude; later teammate changes assisted by Copilot                                                              |
 | Health check and smoke test            | `core/belief/health/`, `adapter/web/belief/health/`, `tests/smoke/`                                      | Sander, Ralf                  | Generated with Claude; Ralf's `/healthz` and `/readyz` (week 11) written with Claude                                           |
 | Posts: create, list, title and image   | `core/belief/posts/`, `adapter/db/belief/posts/`, `posts_controller.py`, `posts_repository.py`           | Ralf, Sander                  | Ralf's endpoints and title/image work assisted by Copilot; Sander's restructure and validation generated with Claude           |
@@ -146,7 +146,7 @@ with AI suggestions and help.
 | Repository refactor, test fixtures, metrics | `adapter/db/beliefdb/*/repository/`, `testsupport/`, `adapter/observability/`, `application/telemetry.py` | Sander, Ralf             | Generated with Claude; `app_build_info` and deploy/commit timestamps written with Claude Code; Ralf's week 11 request metrics, post count and scrape annotations written with Claude; `http_request_errors_total` written with Claude Code |
 | Image storage on a volume              | `adapter/storage/image_store.py`, `application/composition.py`, `k8s/storage/`                           | Sander                        | Written with Claude Code                                                                                                       |
 | VM deployment                          | Archived in `belief-docs` (`docs/archive/vm-deployment/`) | Sander, Ralf                  | Generated with Claude; `alloy` role written with Claude Code; Ralf's changes assisted by Copilot                               |
-| Containers and Kubernetes              | `Dockerfile`, `.dockerignore`, `k8s/`                                                                    | Sander                        | Written with Claude Code, including the week 11 probes, volumes and scrape settings                                            |
+| Containers and Kubernetes              | `Dockerfile`, `.dockerignore`, `k8s/rbac/`, `k8s/storage/`                                                                  | Sander                        | Written with Claude Code, including the week 11 probes, volumes and scrape settings                                            |
 | Helm chart                             | `helm/belief-be/`                                                                                        | Ralf                          | Written with Claude (week 13)                                                                                                  |
 | Grafana dashboard                      | `belief-docs` (`docs/analysis/grafana/phase3-dashboard.json`)                                            | Sander                        | Written with Claude Code, which also ran every query against VictoriaMetrics before the import                                 |
 | Failure drill (MRs !32/!33)            | Archived in `belief-docs` (`docs/archive/vm-deployment/`) | Sander                        | Prepared with Claude Code                                                                                                      |
@@ -224,9 +224,11 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
   unit/integration coverage gate is 90%. GitLab SAST and Secret Detection are
   enabled, and a gitleaks `secrets-scan` job fails the pipeline on any secret; Dependency Scanning is not configured. The badge reports the
   `coverage-report` job on `main` (green at 50%+).
-- Only protected-`main` push pipelines can deploy: after all earlier pipeline
-  stages succeed, deployment to Kubernetes runs automatically, is serialized, and
-  is followed by a public health smoke check. See
+- Every push validates the Helm chart (`validate-helm`: `helm lint`, kubeconform, pluto) for staging
+  and production. Only protected-`main` push pipelines can deploy: after all earlier pipeline stages
+  succeed, Helm deploys to staging automatically, serialized, with automatic rollback if the release
+  does not get ready, followed by a public health smoke check; production is a manual job that deploys
+  the same image. See
   [Containers and Kubernetes](docs/dev.md#containers-and-kubernetes) for deployment details and
   `.gitlab-ci.yml` for exact job conditions.
 

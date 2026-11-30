@@ -495,6 +495,7 @@ flowchart TB
         direction TB
         lint["lint"]
         typecheck["type-check"]
+        validatehelm["validate-helm<br/>lint, kubeconform, pluto"]
     end
     subgraph s3["test"]
         direction TB
@@ -511,25 +512,29 @@ flowchart TB
         logscan["log-scan"]
     end
     subgraph s6["deploy"]
-        deploy["deploy-kubernetes"]:::mainOnly
+        deploy["deploy-kubernetes<br/>Helm, staging"]:::mainOnly
     end
     subgraph s7["smoke"]
         smoke["smoke-kubernetes"]:::mainOnly
     end
-    subgraph s8["release"]
-        direction TB
-        markstable["mark-stable-kubernetes<br/>after smoke passes"]:::mainOnly
-        restore["restore-stable-kubernetes<br/>after smoke fails"]:::mainOnly
-        rollback["rollback-kubernetes<br/>manual"]:::mainOnly
+    subgraph s8["production"]
+        production["deploy-production-kubernetes<br/>manual, same image"]:::mainOnly
     end
-    subgraph s9[".post"]
+    subgraph s9["release"]
+        direction TB
+        restore["restore-kubernetes<br/>after smoke fails"]:::mainOnly
+        rollback["rollback-kubernetes<br/>rollback-production-kubernetes<br/>manual"]:::mainOnly
+    end
+    subgraph s10[".post"]
         logscanfinal["log-scan-final<br/>runs even after a failure"]:::mainOnly
     end
-    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8 --> s9
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8 --> s9 --> s10
     classDef mainOnly stroke-width:3px,stroke-dasharray:6 3
 ```
 
-Dashed boxes run only on protected `main`. `coverage-report` waits for both test suites, and
+Dashed boxes run only on protected `main`, and only when the push changed something that ends up in the
+image or the cluster (`.on-main-release`); the rollback buttons are in every `main` pipeline.
+`validate-helm` runs on every push, branches included. `coverage-report` waits for both test suites, and
 `secrets-scan` has `needs: []`, so it starts as soon as the pipeline does instead of waiting for the
 earlier stages.
 
@@ -547,12 +552,20 @@ this project's container registry, tagged with `CI_COMMIT_SHORT_SHA`. It runs au
 protected `main` push and is a manual button on other branches; see
 [Containers and Kubernetes](#containers-and-kubernetes).
 
+The `static-analysis` stage's `validate-helm` job renders the Helm chart for staging and production
+and fails on any problem: `helm lint --strict`, `kubeconform` (the rendered objects against the
+Kubernetes JSON schemas) and `pluto` (deprecated or removed apiVersions for the cluster's Kubernetes
+version). The rendered manifests are kept as job artifacts for a week. The deploy jobs come in later
+stages, so a chart that fails validation is never deployed.
+
 The `deploy` stage's `deploy-kubernetes` job runs automatically on a protected
 `main` push pipeline after all preceding stages (including lint, typing, tests,
-coverage, and security jobs) succeed; see
-[Containers and Kubernetes](#containers-and-kubernetes). `resource_group: kubernetes`
-serializes deployments, and `smoke-kubernetes` then checks public `/api/health`.
-No deployment runs on feature branches or merge-request pipelines.
+coverage, security jobs, `validate-helm` and `log-scan`) succeed, and deploys the
+chart to staging with Helm; see [Containers and Kubernetes](#containers-and-kubernetes).
+`resource_group: kubernetes` serializes deployments, and `smoke-kubernetes` then
+checks public `/api/health`. After that, `deploy-production-kubernetes` is a manual
+button that deploys the same image to production. No deployment runs on feature
+branches or merge-request pipelines.
 
 ### Secrets detection
 
@@ -618,8 +631,8 @@ cert-manager create and renew the Let's Encrypt certificate in the `belief-fe-tl
 
 | Resource                       | Values                                                       | Source                      |
 | ------------------------------ | ------------------------------------------------------------ | --------------------------- |
-| ConfigMap `belief-be-config`   | `CORS_ORIGINS`, `SESSION_COOKIE_SECURE`, `PUBLIC_BASE_URL`   | `k8s/belief-be-deployment.yaml` |
-| ConfigMap `belief-db-config`   | `POSTGRES_USER`, `POSTGRES_DB`                               | `k8s/belief-db-deployment.yaml` |
+| ConfigMap `belief-be-config`   | `CORS_ORIGINS`, `SESSION_COOKIE_SECURE`, `PUBLIC_BASE_URL`   | Helm chart: `helm/belief-be/values*.yaml` |
+| ConfigMap `belief-db-config`   | `POSTGRES_USER`, `POSTGRES_DB`                               | Helm chart: `helm/belief-be/values.yaml` |
 | Secret `belief-secrets`        | `POSTGRES_PASSWORD`, `DATABASE_URL`                          | GitLab CI/CD variables      |
 | Secret `belief-gitlab-be`      | Registry deploy token                                        | Created by hand, see below  |
 | Secret `belief-fe-tls`         | TLS certificate and key                                      | cert-manager                |
@@ -632,14 +645,33 @@ automatically on `main` and is a manual button on other branches. It logs in wit
 
 **Tagging.** Each image is tagged with the commit's short SHA and never `latest`, so a manifest always
 names one exact build, and a new tag is what makes Kubernetes replace a pod. The tag is also reported
-as `app_build_info{version}`. The deploy job writes the tag into `k8s/belief-be-deployment.yaml`; the tag
-committed there is only the starting point for applying by hand.
+as `app_build_info{version}`. The deploy jobs pass it to Helm (`--set image.tag=$CI_COMMIT_SHORT_SHA`),
+so the chart's `values*.yaml` hold no tag.
 
-**Deploying from CI.** On `main`, after the image is built, `deploy-kubernetes` creates or updates
-`belief-secrets` from CI/CD variables, updates the database and waits for it, then applies the rest of
-`k8s/`, and `smoke-kubernetes` then checks `/api/health` on the public address. Every deploy uses a new
-tag, so it replaces the backend pod; uploaded images stay on their volume. The pipeline never applies
-`k8s/storage/`.
+**Deploying from CI.** The backend and its database are one Helm chart, `helm/belief-be/`:
+`values.yaml` holds what both environments share, and `values-staging.yaml` / `values-prod.yaml` only
+what differs (the public origin, replicas). `scripts/helm-deploy.sh <staging|prod>` does one deploy:
+
+1. It creates or updates `belief-secrets` from the environment's CI/CD variables with `kubectl`, so the
+   password never enters Helm's release history, and passes Helm only a hash of the values
+   (`secretChecksum`): a changed password changes the pod template, so the backend restarts.
+2. It runs `helm upgrade --install belief-be` with this pipeline's image tag, `--wait --timeout 5m` and
+   `--rollback-on-failure`: if the new pods do not become ready in time (crash, failing readiness
+   probe, missing image), Helm returns to the previous revision and the job fails.
+3. The first deploy into a namespace adopts the objects kubectl created before (`--take-ownership`,
+   `--force-conflicts`) and runs without `--rollback-on-failure`, because rolling back a failed first
+   install would uninstall the release and delete the adopted objects.
+
+On `main`, `deploy-kubernetes` deploys to `ns-belief-staging` and `smoke-kubernetes` then checks
+`/api/health` on the public address. `deploy-production-kubernetes` is a manual button that is offered
+only after both passed; it deploys the same image tag to `ns-belief-prod`, without rebuilding it.
+Every deploy uses a new tag, so it replaces the backend pod; uploaded images stay on their volume. The
+pipeline never applies `k8s/storage/` or `k8s/rbac/`.
+
+When the chart changes the database's ConfigMap or pod template, the database pod restarts in the same
+deploy as the backend (both are `Recreate`), so the backend may restart once or twice until PostgreSQL
+is ready; its startup probe allows 2 minutes. The very first Helm deploy does this, because it adds the
+`checksum/config` annotation to both pods.
 
 The pipelines of both repos use a `cicd-serviceaccount` identity, never a personal account. Staging
 and production each have their own ServiceAccount, Role and token (`k8s/rbac/belief-cicd-rbac.yaml` in
@@ -657,8 +689,8 @@ Compared with the week 11 trim, `list` on Secrets and the `delete` verbs are bac
 release storage and rollback need them; see the CI access analysis in belief-docs. There is still no
 access to RBAC objects, other namespaces, `exec` or `pods/log`.
 
-The Roles are not applied by the CI pipeline, because the pipeline does not recurse into `k8s/rbac/`.
-Apply them once with a personal account:
+The Roles are not applied by the CI pipeline, which deploys only the Helm chart. Apply them once with a
+personal account:
 
 ```bash
 kubectl apply -f k8s/rbac/belief-cicd-rbac.yaml
@@ -671,8 +703,9 @@ Then generate a kubeconfig per namespace outside the repo with the
 (Settings → CI/CD → Variables), all **protected**, each with the **environment scope** shown, so a job
 only receives the values of the environment it deploys to. GitLab gives a job the variable whose scope
 matches its environment most specifically, so the `production` values win over `*` in production jobs.
-The staging values stay on `*` until every job that uses them declares `environment: staging` (the
-`mark-stable`, `restore` and `rollback` jobs do not yet; week 13 plan, H3). For staging, copy the two database values
+The staging values stay on `*`, so jobs without an environment, such as `restore-kubernetes`, still
+get them; only `deploy-production-kubernetes` and `rollback-production-kubernetes` declare
+`environment: production`. For staging, copy the two database values
 from the running Secret, because a different password would no longer match the database; production
 gets new values of its own.
 
@@ -687,7 +720,8 @@ gets new values of its own.
 
 Each namespace also needs its registry pull Secrets (`belief-gitlab-be`, `belief-gitlab-fe`), created by
 hand from a separate read-only deploy token per environment, as described under *Pulling from the
-private registry* below. Delete the local kubeconfigs afterwards. Never commit any of these values.
+private registry* below, and its volumes from `k8s/storage/` (see *Persistent storage*). Delete the local
+kubeconfigs afterwards. Never commit any of these values.
 
 **Health checks and probes.** The backend serves `/healthz` (always 200, no I/O) and `/readyz` (200 when
 PostgreSQL answers `SELECT 1`, otherwise 503); see [design.md](design.md#get-health-healthz-readyz).
@@ -734,8 +768,11 @@ stays 200 and the restart count stays the same. It becomes Ready again on its ow
   pipeline can never delete stored data. Deleting a pod or Deployment keeps the data; deleting a claim or
   the namespace deletes it. There are no backups yet.
 
+The files name no namespace, so the same ones serve staging and production:
+
 ```bash
-kubectl apply -f k8s/storage/
+kubectl apply -f k8s/storage/ -n ns-belief-staging
+kubectl apply -f k8s/storage/ -n ns-belief-prod
 kubectl get pvc -n ns-belief-staging
 ```
 
@@ -771,20 +808,21 @@ connected to another, and the uploads volume can only be attached on one node. P
 shared event channel, such as PostgreSQL `LISTEN`/`NOTIFY`, and an object store or a ReadWriteMany
 volume.
 
-**Going back to an earlier version.** `scripts/k8s-release.sh` keeps the last image that passed the smoke
-tests in the ConfigMap `belief-be-release`, along with the one before it:
+**Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
+`belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole
+revision: image, ConfigMaps and Deployments together.
 
 | Situation                                 | What happens                                                                  |
 | ----------------------------------------- | ----------------------------------------------------------------------------- |
-| The new pod never becomes ready           | The old pod keeps serving, and `deploy-kubernetes` returns to the stable image |
-| The smoke tests fail                      | `restore-stable-kubernetes` returns to the stable image                        |
-| The smoke tests pass                      | `mark-stable-kubernetes` records the new image as stable                       |
-| A problem appears later                   | Press `rollback-kubernetes` in a `main` pipeline to go back one stable version |
+| The new pods never become ready           | `--rollback-on-failure` returns to the previous revision and `deploy-kubernetes` fails |
+| The smoke tests fail                      | `restore-kubernetes` returns staging to the previous revision                  |
+| A problem appears later in staging        | Press `rollback-kubernetes` in a `main` pipeline                               |
+| A problem appears later in production     | Press `rollback-production-kubernetes` in a `main` pipeline                    |
 
 The pipeline stays red after an automatic return, and the next merge to `main` deploys again, so fix or
-revert the code too. `rollback-kubernetes` works once, until a new version is marked stable. These jobs
-change only the image: not ConfigMaps, not data, and not the database. An older backend may not fit a
-schema that a newer one changed.
+revert the code too. Each rollback goes back one revision, and pressing it again goes back to the
+revision you started from. A rollback changes no data and does not touch the database's tables: an
+older backend may not fit a schema that a newer one changed.
 
 **Pulling from the private registry.** Pods authenticate with a read-only deploy token: Settings →
 Repository → Deploy tokens, with the `read_registry` scope. Store it in a Kubernetes secret, referenced
@@ -796,13 +834,15 @@ kubectl create secret docker-registry belief-gitlab-be -n ns-belief-staging \
   --docker-username='<deploy token username>' --docker-password='<deploy token>'
 ```
 
-**Manifests.** `k8s/belief-db-deployment.yaml` holds the PostgreSQL ConfigMap, Deployment and Service, and
-`k8s/belief-be-deployment.yaml` the backend's ConfigMap, Deployment and Service. To apply them by hand, the
-`belief-secrets` Secret must already exist. A new password must need no URL encoding, such as the output
-of `openssl rand -hex 24`.
+**The Helm chart.** `helm/belief-be/` holds the PostgreSQL ConfigMap, Deployment and Service and the
+backend's ConfigMap, Deployment and Service; see its [README](../helm/belief-be/README.md). Deploys go
+through the pipeline. To inspect what it would deploy, render it locally (Helm 4); the `belief-secrets`
+Secret is not part of it. A new password must need no URL encoding, such as the output of
+`openssl rand -hex 24`.
 
 ```bash
-kubectl apply -f k8s/ -n ns-belief-staging
+helm template belief-be helm/belief-be -f helm/belief-be/values-staging.yaml --set image.tag=test
+helm history belief-be -n ns-belief-staging
 kubectl get pods -n ns-belief-staging
 ```
 
@@ -810,9 +850,9 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
 
 - **`SESSION_COOKIE_SECURE` is `true`**, so `/auth/*` answers 403 through a plain HTTP port-forward. Test
   sign-in on the public HTTPS address.
-- **Storage** is described under Persistent storage above. The backend creates its tables at startup;
-  the deploy job updates the database first for that reason.
-- **PostgreSQL runs in the cluster** (`k8s/belief-db-deployment.yaml`). It is a standalone Deployment with one replica and takes its user and database name
+- **Storage** is described under Persistent storage above. The backend creates its tables at startup,
+  behind an advisory lock so pods starting together take turns ([design.md](design.md#database)).
+- **PostgreSQL runs in the cluster** (the chart's `db-deployment.yaml`). It is a standalone Deployment with one replica and takes its user and database name
   from the `belief-db-config` ConfigMap, and its password from the `belief-secrets` Secret.
 - **Metrics** are served on `:9464` on all pod interfaces (`METRICS_HOST: 0.0.0.0` in `belief-be-config`)
   and scraped by the course's VictoriaMetrics agent, which finds the pod by the Pod template's
