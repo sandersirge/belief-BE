@@ -12,6 +12,8 @@ spec:
     - name: http
       port: {{ .Values.backend.port }}
       targetPort: http
+      # DEMO (week 13): an unknown field that kubeconform -strict rejects. Never merge this branch.
+      targetPortt: http
     - name: metrics
       port: {{ .Values.backend.metricsPort }}
       targetPort: metrics
