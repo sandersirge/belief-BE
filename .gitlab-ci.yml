@@ -1,7 +1,8 @@
 # AI assistance: pipeline first generated with Claude (Anthropic); Ralf Andreas Vendel's changes
 # were made with GitHub Copilot (auto mode, GPT-6) assisting; the secrets-scan and log-scan jobs
 # and deploy timestamps were written with Claude Code (Oct 2026), and build-image, the Kubernetes
-# jobs and shared templates in Nov 2026. Reviewed and run by the team; see README.md#ai-usage.
+# jobs and shared templates, and the Helm validation and deploy jobs (week 13), in Nov 2026.
+# Reviewed and run by the team; see README.md#ai-usage.
 #
 # The former VM jobs are archived in belief-docs (docs/archive/vm-deployment).
 #
@@ -21,6 +22,7 @@ stages:
   - log-check
   - deploy
   - smoke
+  - production
   - release
 
 include:
@@ -183,49 +185,64 @@ coverage-report:
         coverage_format: cobertura
         path: coverage.xml
 
-# Shared by the jobs that change the cluster: on main only, one at a time, as the cicd-serviceaccount.
-.kubernetes:
-  extends: .on-main-release
+# Pinned deploy tools, each checked against its published SHA-256 (scripts/install-deploy-tools.sh).
+# Renovate does not track these, so bump the version and checksum together by hand.
+.deploy-tools:
   image:
     name: alpine/k8s:1.37.3
     entrypoint: [""]
   dependencies: []
   variables:
-    K8S_NAMESPACE: ns-belief-staging
-    K8S_APP: belief-be
-    K8S_CONTAINER: backend
-  resource_group: kubernetes
+    # The cluster's version (kubectl version), which pluto checks the rendered apiVersions against.
+    KUBERNETES_VERSION: v1.37.2
+    HELM_VERSION: v4.3.2
+    HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+    KUBECONFORM_VERSION: v0.8.0
+    KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+    PLUTO_VERSION: 5.24.5
+    PLUTO_SHA256: 80076e01a320e1f4db30f5dbc927d204e61cd8abed66fa0b4644ca61cd86b39e
 
-# Deploys this pipeline's image, and returns to the stable one if the backend's rollout fails. Needs these
-# protected GitLab CI/CD variables (docs/dev.md#containers-and-kubernetes):
-#   KUBECONFIG            - File variable holding the ServiceAccount's kubeconfig
-#   K8S_POSTGRES_PASSWORD - masked; the database password
-#   K8S_DATABASE_URL      - masked; the backend's postgresql:// connection string
+# Lints and validates the chart as rendered for staging and production, on every push (branches too),
+# so a broken chart fails before review. Deploys are in later stages, so a failure here means no deploy.
+validate-helm:
+  extends: .deploy-tools
+  stage: static-analysis
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+  before_script:
+    - sh scripts/install-deploy-tools.sh helm kubeconform pluto
+    - export PATH="$CI_PROJECT_DIR/.tools/bin:$PATH"
+  script:
+    - sh scripts/validate-helm.sh
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - rendered/
+
+# Shared by the jobs that change the cluster: on main only, one at a time, as that namespace's
+# cicd-serviceaccount, with Helm (helm/belief-be). A job with environment: production receives the
+# production-scoped CI/CD variables; every other job gets the staging ones.
+.helm:
+  extends:
+    - .deploy-tools
+    - .on-main-release
+  resource_group: kubernetes
+  before_script:
+    - sh scripts/install-deploy-tools.sh helm
+    - export PATH="$CI_PROJECT_DIR/.tools/bin:$PATH"
+
+# Deploys this pipeline's image to staging and waits for it to become ready. A release that does not get
+# ready within 5 minutes is rolled back to the previous revision and the job fails (scripts/helm-deploy.sh).
+# No needs:, so it also waits for the tests, validate-helm and log-scan in the earlier stages.
 deploy-kubernetes:
-  extends: .kubernetes
+  extends: .helm
   stage: deploy
   environment:
     name: staging
     url: https://belief.kubernetes.devops.cs.ut.ee
   script:
-    - |
-      : "${KUBECONFIG:?Set KUBECONFIG as a protected GitLab File variable}"
-      : "${K8S_POSTGRES_PASSWORD:?Set the protected, masked K8S_POSTGRES_PASSWORD variable}"
-      : "${K8S_DATABASE_URL:?Set the protected, masked K8S_DATABASE_URL variable}"
-      kubectl create secret generic belief-secrets -n "$K8S_NAMESPACE" \
-        --from-literal=POSTGRES_PASSWORD="$K8S_POSTGRES_PASSWORD" \
-        --from-literal=DATABASE_URL="$K8S_DATABASE_URL" \
-        --dry-run=client -o yaml | kubectl apply -f -
-      sed -i "s#image: $CI_REGISTRY_IMAGE:.*#image: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA#" k8s/belief-be-deployment.yaml
-      # The database first: the backend creates its tables at startup, so it must start against the
-      # database pod that will stay, not one that is about to be replaced.
-      kubectl apply -f k8s/belief-db-deployment.yaml -n "$K8S_NAMESPACE"
-      kubectl rollout status deployment/belief-db -n "$K8S_NAMESPACE" --timeout=180s
-      kubectl apply -f k8s/ -n "$K8S_NAMESPACE"
-      kubectl rollout status deployment/belief-be -n "$K8S_NAMESPACE" --timeout=180s || {
-        sh scripts/k8s-release.sh restore
-        exit 1
-      }
+    - sh scripts/helm-deploy.sh staging
 
 smoke-kubernetes:
   extends: .on-main-release
@@ -235,35 +252,53 @@ smoke-kubernetes:
   script:
     - curl --fail --silent --show-error --location --max-time 30 https://belief.kubernetes.devops.cs.ut.ee/api/health
 
-# Records this image as the one to return to, once the smoke tests have passed.
-mark-stable-kubernetes:
-  extends: .kubernetes
-  stage: release
-  needs:
-    - job: smoke-kubernetes
-      artifacts: false
+# Promotes the image that passed staging, the same commit-SHA tag and never a rebuild, to production.
+# Manual, and only offered once the staging deploy and smoke test have passed.
+deploy-production-kubernetes:
+  extends: .helm
+  stage: production
+  environment:
+    name: production
+    url: https://belief-prod.kubernetes.devops.cs.ut.ee
+  when: manual
   script:
-    - sh scripts/k8s-release.sh mark-stable
+    - sh scripts/helm-deploy.sh prod
 
-# Returns to the last stable image when the smoke tests fail. A failed rollout is handled by the deploy job.
-restore-stable-kubernetes:
-  extends: .kubernetes
+# Returns staging to the previous Helm revision when the smoke test fails after a successful rollout.
+restore-kubernetes:
+  extends: .helm
   stage: release
   needs:
     - job: smoke-kubernetes
       artifacts: false
   when: on_failure
   script:
-    - sh scripts/k8s-release.sh restore
+    - helm rollback belief-be 0 -n ns-belief-staging --wait --timeout 5m
 
-# Button for going back one stable version, when a problem appears after the smoke tests passed.
+# Buttons for going back one Helm revision when a problem appears later. In every main pipeline, also
+# docs-only ones, so they are always in the latest pipeline.
 rollback-kubernetes:
-  extends: .kubernetes
+  extends: .helm
   stage: release
   needs: []
-  # In every main pipeline, also docs-only ones, so the button is always in the latest pipeline.
+  environment:
+    name: staging
+    action: access
   rules:
     - !reference [.on-main, rules]
   when: manual
   script:
-    - sh scripts/k8s-release.sh rollback
+    - helm rollback belief-be 0 -n ns-belief-staging --wait --timeout 5m
+
+rollback-production-kubernetes:
+  extends: .helm
+  stage: release
+  needs: []
+  environment:
+    name: production
+    action: access
+  rules:
+    - !reference [.on-main, rules]
+  when: manual
+  script:
+    - helm rollback belief-be 0 -n ns-belief-prod --wait --timeout 5m

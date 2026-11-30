@@ -43,14 +43,17 @@ PostgreSQL reads `POSTGRES_PASSWORD` only when it initialises an empty data dire
 the database would not change its password. A new database password needs `ALTER USER` first, then
 the new Secret.
 
-The rendered staging output matches `k8s/belief-be-deployment.yaml` and
-`k8s/belief-db-deployment.yaml` apart from the added Helm labels and the `checksum/config`
+The chart replaced `k8s/belief-be-deployment.yaml` and `k8s/belief-db-deployment.yaml` (week 13,
+H3); rendered for staging it matched them apart from the added Helm labels and the `checksum/config`
 annotation, which restarts the pods when a ConfigMap changes.
+
+## Deploying
+
+The pipeline validates the chart (`scripts/validate-helm.sh`), deploys it to staging and offers a manual
+production deploy (`scripts/helm-deploy.sh`); see [docs/dev.md](../../docs/dev.md#containers-and-kubernetes).
+The first Helm deploy into a namespace adopts the objects kubectl created there (`--take-ownership`,
+`--force-conflicts`); after that, a release that does not get ready rolls back by itself.
 
 ## Not done yet (week 13 plan)
 
-- The pipeline still deploys `k8s/` with `kubectl apply` (H3 switches it to
-  `helm upgrade --install --rollback-on-failure`). The objects in staging were created by kubectl, so
-  the first Helm deploy must adopt them, for example with `--take-ownership`.
-- Production hostname in `values-prod.yaml` is a placeholder until the team picks one.
 - Production stays at 1 backend replica until uploads move off the ReadWriteOnce volume (H6).
