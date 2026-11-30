@@ -1,8 +1,11 @@
 # AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and
 # tested by the developer. See README.md#ai-usage.
 #
-# Identity for the GitLab pipelines of both repos (docs/dev.md#containers-and-kubernetes). Apply this by
-# hand with a personal account: it is kept out of k8s/ so that pipelines, which cannot edit Roles, skip it.
+# Identity for the GitLab pipelines of both repos in staging (docs/dev.md#containers-and-kubernetes).
+# Production has its own copy, belief-cicd-rbac-prod.yaml, so the two environments never share a token.
+# Apply this by hand with a personal account: it is kept out of k8s/ so that pipelines, which cannot edit
+# Roles, skip it. The permissions are what Helm needs (week 13); Ralf Andreas Vendel's changes made with
+# Claude (Anthropic, Nov 2026).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -24,22 +27,36 @@ metadata:
   name: cicd-serviceaccount-role
   namespace: ns-belief-staging
 rules:
+  # Helm keeps each release's history in Secrets (sh.helm.release.v1.*): it lists them to find the
+  # current release, updates their status and deletes old ones. The deploy job also writes
+  # belief-secrets with kubectl. Listing Secrets does expose their values to the CI token; that is the
+  # price of Helm's release storage (docs/analysis/phase3-ci-access.md in belief-docs).
   - apiGroups: ['']
-    resources: ['configmaps', 'secrets']
-    verbs: ['get', 'create', 'patch']
+    resources: ['secrets']
+    verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
+  # Objects the charts own. delete: Helm removes what a chart no longer contains and, with
+  # --rollback-on-failure, what a failed release created; update: Helm may replace an object.
+  - apiGroups: ['']
+    resources: ['configmaps', 'services']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
   - apiGroups: ['apps']
     resources: ['deployments']
-    verbs: ['get', 'list', 'watch', 'create', 'patch']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+  - apiGroups: ['networking.k8s.io']
+    resources: ['ingresses']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+  # Read-only: Helm's --wait follows a rollout through its ReplicaSets and pods, and rollback needs
+  # the ReplicaSet history. The pipeline never creates or deletes pods itself.
   - apiGroups: ['apps']
     resources: ['replicasets']
     verbs: ['get', 'list', 'watch']
-  # Beyond the lab's example: the manifests the pipelines apply also hold Services and an Ingress.
   - apiGroups: ['']
-    resources: ['services']
-    verbs: ['get', 'create', 'patch']
-  - apiGroups: ['networking.k8s.io']
-    resources: ['ingresses']
-    verbs: ['get', 'create', 'patch']
+    resources: ['pods']
+    verbs: ['get', 'list', 'watch']
+  # CloudNativePG database cluster (week 13 plan, H8); unused until the chart contains one.
+  - apiGroups: ['postgresql.cnpg.io']
+    resources: ['clusters']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
