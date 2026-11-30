@@ -31,7 +31,7 @@ coverage==7.16.2
     # via pytest-cov
 distlib==0.4.3
     # via virtualenv
-fastapi==0.163.1
+fastapi==0.165.0
     # via -r requirements.in
 filelock==4.2.0
     # via
@@ -43,7 +43,7 @@ h11==0.16.0
     #   uvicorn
 httpcore==1.0.9
     # via httpx
-httpx==0.28.1
+httpx==0.29.0
     # via -r requirements.in
 identify==2.6.20
     # via pre-commit
@@ -112,11 +112,11 @@ pytest-cov==7.1.0
     # via -r requirements-dev.in
 python-discovery==1.6.2
     # via virtualenv
-python-multipart==0.0.33
+python-multipart==0.0.34
     # via -r requirements.in
 pyyaml==6.0.3
     # via pre-commit
-ruff==0.17.5
+ruff==0.17.6
     # via -r requirements.in
 starlette==1.7.0
     # via fastapi
@@ -139,9 +139,9 @@ typing-inspection==0.4.4
     #   pydantic
 tzdata==2026.5 ; sys_platform == 'win32'
     # via psycopg
-uv==0.13.8
+uv==0.13.10
     # via -r requirements-dev.in
-uvicorn==0.54.0
+uvicorn==0.55.0
     # via -r requirements.in
 virtualenv==21.14.7
     # via pre-commit
