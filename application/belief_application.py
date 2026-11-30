@@ -26,6 +26,7 @@ from adapter.observability.belief_metrics import UNMATCHED_ROUTE, get_metrics
 from adapter.web.belief.auth.auth_controller import router as auth_router
 from adapter.web.belief.health.health_controller import router as health_router
 from adapter.web.belief.posts.posts_controller import router as posts_router
+from adapter.web.belief.posts.posts_realtime import post_events
 from adapter.web.belief.posts.posts_websocket_controller import (
     router as posts_ws_router,
 )
@@ -63,8 +64,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         get_app_version(), get_app_deployed_at(), get_app_commit_timestamp()
     )
     try:  # pragma: no cover
+        post_events.start(get_posts_repository())
         yield
     finally:  # pragma: no cover
+        post_events.stop()
         post_count_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await post_count_task

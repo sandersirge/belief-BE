@@ -1,0 +1,143 @@
+"""Tests for the PostgreSQL post event transport.
+
+AI assistance: written with GitHub Copilot (GPT-6) by Georg Lumila, then
+reviewed and tested by the developer. See README.md#ai-usage.
+"""
+
+import json
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from adapter.db.beliefdb.posts import post_event_bus
+
+
+def test_publish_post_event_sends_only_event_type_and_post_id(
+    monkeypatch,
+) -> None:
+    connection = MagicMock()
+    connect = MagicMock()
+    connect.return_value.__enter__.return_value = connection
+    monkeypatch.setattr(post_event_bus.psycopg, "connect", connect)
+    monkeypatch.setattr(post_event_bus, "get_database_url", lambda: "postgresql://db")
+
+    post_event_bus.publish_post_event("post.updated", 42)
+
+    connect.assert_called_once_with("postgresql://db", connect_timeout=2)
+    sql, parameters = connection.execute.call_args.args
+    assert sql == "SELECT pg_notify(%s, %s)"
+    assert parameters[0] == "post_events"
+    assert json.loads(parameters[1]) == {"event_type": "post.updated", "post_id": 42}
+    assert len(parameters[1].encode("utf-8")) < 8000
+
+
+def test_listener_dispatches_notification_and_uses_a_dedicated_connection(
+    monkeypatch,
+) -> None:
+    connection = MagicMock()
+    connection.notifies.return_value = iter(
+        [
+            SimpleNamespace(
+                payload=json.dumps({"event_type": "post.created", "post_id": 7})
+            )
+        ]
+    )
+    connect = MagicMock()
+    connect.return_value.__enter__.return_value = connection
+    monkeypatch.setattr(post_event_bus.psycopg, "connect", connect)
+    monkeypatch.setattr(post_event_bus, "get_database_url", lambda: "postgresql://db")
+    stop_event = Event()
+    ready_event = Event()
+    received: list[tuple[str, int]] = []
+
+    def receive(event_type: str, post_id: int) -> None:
+        received.append((event_type, post_id))
+        stop_event.set()
+
+    post_event_bus.listen_for_post_events(receive, stop_event, ready_event)
+
+    connect.assert_called_once_with(
+        "postgresql://db",
+        autocommit=True,
+        connect_timeout=2,
+        keepalives=1,
+        keepalives_idle=10,
+        keepalives_interval=5,
+        keepalives_count=3,
+    )
+    connection.execute.assert_called_once_with("LISTEN post_events")
+    connection.notifies.assert_called_once_with(timeout=1, stop_after=1)
+    assert received == [("post.created", 7)]
+    assert ready_event.is_set()
+
+
+def test_listener_reconnects_after_database_connection_error(monkeypatch) -> None:
+    connection = MagicMock()
+    connection.notifies.return_value = iter(
+        [
+            SimpleNamespace(
+                payload=json.dumps({"event_type": "post.updated", "post_id": 9})
+            )
+        ]
+    )
+    connect = MagicMock(
+        side_effect=[
+            post_event_bus.psycopg.OperationalError("connection lost"),
+            connection,
+        ]
+    )
+    connection.__enter__.return_value = connection
+    connect.return_value.__enter__.return_value = connection
+    monkeypatch.setattr(post_event_bus.psycopg, "connect", connect)
+    monkeypatch.setattr(post_event_bus, "get_database_url", lambda: "postgresql://db")
+    monkeypatch.setattr(post_event_bus, "_RECONNECT_DELAY_SECONDS", 0)
+    stop_event = Event()
+    ready_event = Event()
+    received: list[tuple[str, int]] = []
+
+    def receive(event_type: str, post_id: int) -> None:
+        received.append((event_type, post_id))
+        stop_event.set()
+
+    post_event_bus.listen_for_post_events(receive, stop_event, ready_event)
+
+    assert connect.call_count == 2
+    assert received == [("post.updated", 9)]
+    assert ready_event.is_set()
+
+
+def test_listener_requests_feed_refresh_after_reconnecting(monkeypatch) -> None:
+    first_connection = MagicMock()
+    first_connection.__enter__.return_value = first_connection
+    first_connection.notifies.side_effect = post_event_bus.psycopg.OperationalError(
+        "connection lost"
+    )
+    second_connection = MagicMock()
+    second_connection.__enter__.return_value = second_connection
+    second_connection.notifies.return_value = iter(
+        [
+            SimpleNamespace(
+                payload=json.dumps({"event_type": "post.updated", "post_id": 9})
+            )
+        ]
+    )
+    connect = MagicMock(side_effect=[first_connection, second_connection])
+    monkeypatch.setattr(post_event_bus.psycopg, "connect", connect)
+    monkeypatch.setattr(post_event_bus, "get_database_url", lambda: "postgresql://db")
+    monkeypatch.setattr(post_event_bus, "_RECONNECT_DELAY_SECONDS", 0)
+    stop_event = Event()
+    ready_event = Event()
+    received: list[tuple[str, int]] = []
+    refreshes: list[None] = []
+
+    def receive(event_type: str, post_id: int) -> None:
+        received.append((event_type, post_id))
+        stop_event.set()
+
+    post_event_bus.listen_for_post_events(
+        receive, stop_event, ready_event, lambda: refreshes.append(None)
+    )
+
+    assert connect.call_count == 2
+    assert received == [("post.updated", 9)]
+    assert refreshes == [None]

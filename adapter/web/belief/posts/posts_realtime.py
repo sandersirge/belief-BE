@@ -9,12 +9,16 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from functools import partial
-from threading import RLock
+from threading import Event, RLock, Thread
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
 
 from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
+from adapter.db.beliefdb.posts.post_event_bus import (
+    listen_for_post_events,
+    publish_post_event,
+)
 from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepository
 from adapter.observability.belief_metrics import get_metrics
 from adapter.web.belief.posts.post_response import PostResponse
@@ -25,7 +29,7 @@ logger = logging.getLogger(__name__)
 @dataclass(slots=True)
 class _PostEvent:
     event_type: str
-    post_id: int
+    post_id: int | None
     repository: PostsRepository
 
 
@@ -46,6 +50,45 @@ class PostEvents:
         self._connections: dict[WebSocket, _Connection] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._lock = RLock()
+        self._listener_stop = Event()
+        self._listener_ready = Event()
+        self._listener_thread: Thread | None = None
+
+    def start(self, repository: PostsRepository) -> None:
+        """Start this replica's PostgreSQL listener before serving requests."""
+        with self._lock:
+            if self._listener_thread is not None and self._listener_thread.is_alive():
+                return
+            self._listener_stop.clear()
+            self._listener_ready.clear()
+            self._listener_thread = Thread(
+                target=listen_for_post_events,
+                args=(
+                    partial(self.receive, repository=repository),
+                    self._listener_stop,
+                    self._listener_ready,
+                    partial(self.reload_clients, repository=repository),
+                ),
+                name="post-event-listener",
+                daemon=True,
+            )
+            self._listener_thread.start()
+        if not self._listener_ready.wait(timeout=5):
+            self.stop()
+            raise RuntimeError("Post event listener did not connect to PostgreSQL")
+
+    def stop(self) -> None:
+        """Stop the listener and wait briefly for its connection to close."""
+        with self._lock:
+            thread = self._listener_thread
+            self._listener_stop.set()
+        if thread is not None:
+            thread.join(timeout=4)
+        with self._lock:
+            if self._listener_thread is thread and (
+                thread is None or not thread.is_alive()
+            ):
+                self._listener_thread = None
 
     async def connect(
         self,
@@ -104,13 +147,23 @@ class PostEvents:
     def _cancel_task(task: asyncio.Task[None]) -> None:
         task.cancel()
 
-    def publish(
+    def publish(self, event_type: str, post_id: int) -> None:
+        """Publish a compact event for every backend replica to receive."""
+        publish_post_event(event_type, post_id)
+
+    def receive(
         self, event_type: str, post_id: int, repository: PostsRepository
     ) -> None:
-        """Schedule a viewer-shaped update for each connected client."""
+        """Schedule a viewer-shaped update for this replica's connected clients."""
+        self._schedule_event(_PostEvent(event_type, post_id, repository))
+
+    def reload_clients(self, repository: PostsRepository) -> None:
+        """Reconnect local clients so they reload the authorized post snapshot."""
+        self._schedule_event(_PostEvent("posts.reload", None, repository))
+
+    def _schedule_event(self, event: _PostEvent) -> None:
         with self._lock:
             connections = tuple(self._connections.items())
-        event = _PostEvent(event_type, post_id, repository)
         for websocket, connection in connections:
             try:
                 connection.loop.call_soon_threadsafe(
@@ -176,6 +229,13 @@ class PostEvents:
             if session_user is None:
                 return await self._close_invalid_session(websocket, connection)
 
+        if event.event_type == "posts.reload":
+            return await self._request_feed_reload(websocket, connection)
+
+        if event.post_id is None:
+            logger.error("Received a post event without a post id")
+            return True
+
         entity = await asyncio.to_thread(
             event.repository.get_for_viewer, event.post_id, connection.user_id
         )
@@ -193,6 +253,17 @@ class PostEvents:
             connection,
             {"type": event.event_type, "post": response.model_dump(mode="json")},
         )
+
+    async def _request_feed_reload(
+        self, websocket: WebSocket, connection: _Connection
+    ) -> bool:
+        try:
+            await websocket.close(code=1012, reason="Post feed resync")
+        except (OSError, RuntimeError, WebSocketDisconnect) as error:
+            self._log_transport_error("requesting a feed refresh", error)
+        finally:
+            self._remove_connection(websocket, connection, cancel_task=False)
+        return False
 
     async def _close_invalid_session(
         self, websocket: WebSocket, connection: _Connection

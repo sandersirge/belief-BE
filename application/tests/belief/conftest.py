@@ -22,6 +22,7 @@ from adapter.db.belief.posts.view_post_image_adapter import ViewPostImageAdapter
 from adapter.db.beliefdb.auth.entity.account_entity import AccountEntity
 from adapter.security.auth_security_adapter import AuthSecurityAdapter
 from adapter.web.belief.auth.auth_dependencies import SESSION_COOKIE
+from adapter.web.belief.posts.posts_realtime import post_events
 from application.belief_application import app
 from application.composition import (
     get_auth_repository,
@@ -78,6 +79,13 @@ def _mocked_storage(
         ),
     }
     app.dependency_overrides.update(overrides)
+    monkeypatch.setattr(
+        post_events,
+        "publish",
+        lambda event_type, post_id: post_events.receive(
+            event_type, post_id, posts_repository
+        ),
+    )
     yield
     for key in overrides:
         app.dependency_overrides.pop(key, None)
