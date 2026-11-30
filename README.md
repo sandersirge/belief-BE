@@ -72,6 +72,12 @@ http://127.0.0.1:8000/health
 
 should see `{"status":"ok"}`.
 
+**Debugging the deployed backend through `kubectl port-forward`?** Its session cookie is `Secure`, so
+every `/auth/*` request answers **403** over the plain-HTTP port-forward, whatever you are debugging. That
+is expected: test sign-in on <https://belief.kubernetes.devops.cs.ut.ee>, and use the port-forward for
+`/healthz`, `/readyz`, the public `/posts` and `/metrics`
+(see [dev.md](docs/dev.md#containers-and-kubernetes)).
+
 The backend exposes health, account, posts, and realtime endpoints. The shared
 [API contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#api-endpoints)
 is the cross-repository contract; see [design.md](docs/design.md#api-endpoints)

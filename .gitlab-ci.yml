@@ -32,6 +32,26 @@ include:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
 
+# Like .on-main, but only when the push changed something that ends up in the image or the cluster, so a
+# commit that touches only docs/, README.md or tests does not rebuild and redeploy. GitLab's changes: has
+# no exclude patterns, so this lists what counts: add a new top-level folder here if the image or the
+# deploy starts using it. The test jobs still run on every push.
+.on-main-release:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+      changes:
+        - adapter/**/*
+        - application/**/*
+        - core/**/*
+        - main.py
+        - requirements.txt
+        - Dockerfile
+        - .dockerignore
+        - k8s/**/*
+        - helm/**/*
+        - scripts/**/*
+        - .gitlab-ci.yml
+
 .python:
   image: python:3.14
   before_script:
@@ -69,7 +89,7 @@ build-image:
     BUILDAH_ISOLATION: chroot
     STORAGE_DRIVER: vfs
   rules:
-    - !reference [.on-main, rules]
+    - !reference [.on-main-release, rules]
     - if: '$CI_COMMIT_BRANCH'
       when: manual
       allow_failure: true
@@ -165,7 +185,7 @@ coverage-report:
 
 # Shared by the jobs that change the cluster: on main only, one at a time, as the cicd-serviceaccount.
 .kubernetes:
-  extends: .on-main
+  extends: .on-main-release
   image:
     name: alpine/k8s:1.37.3
     entrypoint: [""]
@@ -208,7 +228,7 @@ deploy-kubernetes:
       }
 
 smoke-kubernetes:
-  extends: .on-main
+  extends: .on-main-release
   stage: smoke
   image: python:3.14
   dependencies: []
@@ -241,6 +261,9 @@ rollback-kubernetes:
   extends: .kubernetes
   stage: release
   needs: []
+  # In every main pipeline, also docs-only ones, so the button is always in the latest pipeline.
+  rules:
+    - !reference [.on-main, rules]
   when: manual
   script:
     - sh scripts/k8s-release.sh rollback
