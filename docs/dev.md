@@ -641,33 +641,53 @@ committed there is only the starting point for applying by hand.
 tag, so it replaces the backend pod; uploaded images stay on their volume. The pipeline never applies
 `k8s/storage/`.
 
-The pipelines of both repos use the `cicd-serviceaccount` identity, never a personal account. Its Role
-is limited to this namespace and only keeps the permissions the CI job needs for deployment and config
-updates: `configmaps` and `secrets` (`get`, `create`, `patch`), `deployments`
-(`get`, `list`, `watch`, `create`, `patch`), `replicasets` (`get`, `list`, `watch`), `services`
-(`get`, `create`, `patch`), and `ingresses` (`get`, `create`, `patch`). We removed broader `pods` and
-`statefulsets` access, every `delete` verb, and the `extensions` API group because none of those are
-necessary for the pipeline's deployment flow.
+The pipelines of both repos use a `cicd-serviceaccount` identity, never a personal account. Staging
+and production each have their own ServiceAccount, Role and token (`k8s/rbac/belief-cicd-rbac.yaml` in
+`ns-belief-staging`, `k8s/rbac/belief-cicd-rbac-prod.yaml` in `ns-belief-prod`), so a staging token
+cannot reach production. Both Roles hold the same rules, sized for Helm (week 13):
 
-This Role is not applied by the CI pipeline automatically, because the pipeline does not recurse into
-`k8s/rbac/`. Apply it once with a personal admin account:
+| Resources | Verbs | Why |
+| --- | --- | --- |
+| `secrets` | `get`, `list`, `create`, `update`, `patch`, `delete` | Helm stores each release's history in `sh.helm.release.v1.*` Secrets, lists them, updates and prunes them; the deploy job writes `belief-secrets` |
+| `configmaps`, `services`, `deployments`, `ingresses` | `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` | Objects the charts own; Helm deletes what a chart drops and, with `--rollback-on-failure`, what a failed release created |
+| `replicasets`, `pods` | `get`, `list`, `watch` | `--wait` follows the rollout; rollback reads the ReplicaSet history. The pipeline never creates pods |
+| `clusters.postgresql.cnpg.io` | as for Deployments | The CloudNativePG database (week 13 plan, H8) |
+
+Compared with the week 11 trim, `list` on Secrets and the `delete` verbs are back, because Helm's
+release storage and rollback need them; see the CI access analysis in belief-docs. There is still no
+access to RBAC objects, other namespaces, `exec` or `pods/log`.
+
+The Roles are not applied by the CI pipeline, because the pipeline does not recurse into `k8s/rbac/`.
+Apply them once with a personal account:
 
 ```bash
 kubectl apply -f k8s/rbac/belief-cicd-rbac.yaml
+kubectl apply -f k8s/rbac/belief-cicd-rbac-prod.yaml
 ```
 
-Then generate a kubeconfig outside the repo with the
-[course's script](https://devops.cs.ut.ee/phase3/week10/#kubernetes-deployment-inside-the-cicd), using
-`NAMESPACE=ns-belief-staging`, and add these CI/CD variables (Settings → CI/CD → Variables), all protected. Copy the two database
-values from the running Secret, because a different password would no longer match the database:
+Then generate a kubeconfig per namespace outside the repo with the
+[course's script](https://devops.cs.ut.ee/phase3/week10/#kubernetes-deployment-inside-the-cicd)
+(`NAMESPACE=ns-belief-staging`, then `NAMESPACE=ns-belief-prod`), and add these CI/CD variables
+(Settings → CI/CD → Variables), all **protected**, each with the **environment scope** shown, so a job
+only receives the values of the environment it deploys to. GitLab gives a job the variable whose scope
+matches its environment most specifically, so the `production` values win over `*` in production jobs.
+The staging values stay on `*` until every job that uses them declares `environment: staging` (the
+`mark-stable`, `restore` and `rollback` jobs do not yet; week 13 plan, H3). For staging, copy the two database values
+from the running Secret, because a different password would no longer match the database; production
+gets new values of its own.
 
-| Variable                | Type and setting | Projects | Value                                              |
-| ----------------------- | ---------------- | -------- | -------------------------------------------------- |
-| `KUBECONFIG`            | File             | BE, FE   | Contents of the generated kubeconfig               |
-| `K8S_POSTGRES_PASSWORD` | Variable, masked | BE       | `POSTGRES_PASSWORD` from the `belief-secrets` Secret |
-| `K8S_DATABASE_URL`      | Variable, masked | BE       | `DATABASE_URL` from the `belief-secrets` Secret    |
+| Variable                | Type and setting | Scope        | Projects | Value                                                |
+| ----------------------- | ---------------- | ------------ | -------- | ---------------------------------------------------- |
+| `KUBECONFIG`            | File             | `*`          | BE, FE   | The staging kubeconfig                               |
+| `KUBECONFIG`            | File             | `production` | BE, FE   | The production kubeconfig                            |
+| `K8S_POSTGRES_PASSWORD` | Variable, masked | `*`          | BE       | `POSTGRES_PASSWORD` from the staging `belief-secrets` |
+| `K8S_DATABASE_URL`      | Variable, masked | `*`          | BE       | `DATABASE_URL` from the staging `belief-secrets`     |
+| `K8S_POSTGRES_PASSWORD` | Variable, masked | `production` | BE       | A new password for production                        |
+| `K8S_DATABASE_URL`      | Variable, masked | `production` | BE       | `postgresql://belief:<that password>@belief-db:5432/belief` |
 
-Delete the local kubeconfig afterwards. Never commit any of these values.
+Each namespace also needs its registry pull Secrets (`belief-gitlab-be`, `belief-gitlab-fe`), created by
+hand from a separate read-only deploy token per environment, as described under *Pulling from the
+private registry* below. Delete the local kubeconfigs afterwards. Never commit any of these values.
 
 **Health checks and probes.** The backend serves `/healthz` (always 200, no I/O) and `/readyz` (200 when
 PostgreSQL answers `SELECT 1`, otherwise 503); see [design.md](design.md#get-health-healthz-readyz).
