@@ -658,9 +658,10 @@ what differs (the public origin, replicas). `scripts/helm-deploy.sh <staging|pro
 2. It runs `helm upgrade --install belief-be` with this pipeline's image tag, `--wait --timeout 5m` and
    `--rollback-on-failure`: if the new pods do not become ready in time (crash, failing readiness
    probe, missing image), Helm returns to the previous revision and the job fails.
-3. The first deploy into a namespace adopts the objects kubectl created before (`--take-ownership`,
-   `--force-conflicts`) and runs without `--rollback-on-failure`, because rolling back a failed first
-   install would uninstall the release and delete the adopted objects.
+3. The first deploy into a namespace adopts the objects kubectl created before (`--take-ownership`) and
+   runs without `--rollback-on-failure`, because rolling back a failed first install would uninstall the
+   release and delete the adopted objects. Later deploys use `--rollback-on-failure` instead. Every
+   deploy uses `--force-conflicts`, so Helm takes over fields that kubectl set by hand.
 
 On `main`, `deploy-kubernetes` deploys to `ns-belief-staging` and `smoke-kubernetes` then checks
 `/api/health` on the public address. `deploy-production-kubernetes` is a manual button that is offered
@@ -821,7 +822,8 @@ revision: image, ConfigMaps and Deployments together.
 
 The pipeline stays red after an automatic return, and the next merge to `main` deploys again, so fix or
 revert the code too. Each rollback goes back one revision, and pressing it again goes back to the
-revision you started from. A rollback changes no data and does not touch the database's tables: an
+revision you started from. Right after the first deploy into a namespace there is no earlier revision,
+so a rollback fails there. A rollback changes no data and does not touch the database's tables: an
 older backend may not fit a schema that a newer one changed.
 
 **Pulling from the private registry.** Pods authenticate with a read-only deploy token: Settings →

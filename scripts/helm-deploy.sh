@@ -29,11 +29,11 @@ secret_checksum=$(printf '%s\n%s\n' "$K8S_POSTGRES_PASSWORD" "$K8S_DATABASE_URL"
 
 # The first Helm deploy into a namespace adopts the objects kubectl created before (--take-ownership).
 # If that first install failed, --rollback-on-failure would uninstall the release and delete the adopted
-# objects, so automatic rollback is used only once a release exists.
+# objects, so automatic rollback is used only once a release exists, and adoption only before that.
 if helm status belief-be -n "$namespace" >/dev/null 2>&1; then
-  rollback=--rollback-on-failure
+  release_options=--rollback-on-failure
 else
-  rollback=
+  release_options=--take-ownership
   echo "No belief-be release in $namespace yet: first install, adopting the existing objects"
 fi
 
@@ -44,10 +44,9 @@ helm upgrade --install belief-be "$chart" \
   --namespace "$namespace" \
   --set image.tag="$CI_COMMIT_SHORT_SHA" \
   --set secretChecksum="$secret_checksum" \
-  --take-ownership \
   --server-side=true \
   --force-conflicts \
-  $rollback \
+  $release_options \
   --wait \
   --timeout 5m
 

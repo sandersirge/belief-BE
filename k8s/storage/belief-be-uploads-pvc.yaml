@@ -5,9 +5,9 @@
 # namespace, like k8s/rbac/:
 #   kubectl apply -f k8s/storage/ -n ns-belief-staging   (or ns-belief-prod)
 # The pipeline deploys only the Helm chart (helm/belief-be), so it can never delete stored data.
-# Longhorn keeps 3 replicas on different nodes. ReadWriteOnce ties the backend to one pod at a time; running several
-# replicas would need an object store or a ReadWriteMany volume instead. Deleting this claim or the
-# namespace deletes the images.
+# Longhorn keeps 3 replicas on different nodes. ReadWriteOnce ties the backend to one pod at a time;
+# running several replicas would need an object store or a ReadWriteMany volume instead. Deleting this
+# claim or the namespace deletes the images.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
