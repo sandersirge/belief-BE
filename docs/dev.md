@@ -815,14 +815,25 @@ sh scripts/test-rolling-update.sh ns-belief-staging https://belief.kubernetes.de
 ```
 
 The script requires at least two Ready backend replicas, performs `kubectl rollout restart`, polls the
-health URL every 250 ms until rollout completes, and exits non-zero if any sample is not HTTP 200. Record
-the start/end time, request count and failed count below after running it; no live result is claimed yet.
+health URL every 250 ms until rollout completes, and exits non-zero if any sample is not HTTP 200.
 
-**Schema startup locks.** `PostsRepository.ensure_schema()` takes the shared advisory lock, reads existing
-columns from `information_schema`, and only runs `ALTER TABLE ... ADD COLUMN` for missing legacy columns.
-Normal restarts and rollouts therefore do not issue no-op `ALTER TABLE` statements against `posts` or
-`votes`. The repository test verifies this path; the updated code has not yet been deployed for a live
-schema-lock measurement.
+**H5 rollout results (2 December 2026, UTC)**
+
+The tested image was `bc7ad2d0` (including !68). Each run used `kubectl rollout restart deployment/belief-be`
+with two replicas and `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`).
+
+| Endpoint | Started | Finished | Requests | Failed requests |
+| --- | --- | --- | ---: | ---: |
+| `/api/health` | `21:14:26` | `21:14:55` | 57 | 0 |
+| `/api/posts` | `21:15:11` | `21:15:51` | 80 | 0 |
+
+After both runs, the two backend pods were `1/1 Running` with 0 restarts. Their logs contained no
+`lock timeout` or `canceling statement` lines, and the Deployment rollout completed successfully.
+
+Neither rollout had a failed request. The schema fix avoids normal-startup DDL locks by checking existing
+columns in `information_schema` and indexes in `pg_indexes`; `SET LOCAL lock_timeout = '5s'` bounds waits
+for genuinely missing legacy schema changes. The lock-timeout path itself was not tested: all columns and
+indexes already existed, so neither rollout needed to wait for a schema lock.
 
 **Database cluster (week 13, H8).** PostgreSQL runs as a CloudNativePG `Cluster`, `cluster-postgresql`,
 created by the chart: a primary and a streaming replica on different nodes (`podAntiAffinityType:

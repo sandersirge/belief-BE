@@ -1,6 +1,8 @@
+# AI assistance: updated with GitHub Copilot by Georg Lumila; reviewed by the developer.
+#
 # Production: ns-belief-prod, deployed by a manual pipeline job with the image tested in staging.
 backend:
   # Must match the FE chart's production Ingress host (FE helm/belief-fe/values-prod.yaml).
   publicOrigin: https://belief-prod.kubernetes.devops.cs.ut.ee
-  # Uploads are on a shared volume (H6); stays 1 until rolling updates are tested in staging (H5).
+  # Stays at 1 by team decision until the first production deployment is verified.
   replicaCount: 1
