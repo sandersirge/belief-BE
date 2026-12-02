@@ -1,6 +1,7 @@
 {{- /*
 AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and tested by
-the developer. See README.md#ai-usage.
+the developer. The app label fix and smartShutdownTimeout (Dec 2026) by Sander Sirge with GitHub Copilot
+(Claude Opus 5.5). See README.md#ai-usage.
 
 CloudNativePG cluster for the backend's database (week 13 plan, H8). The operator runs one primary and
 cnpg.instances - 1 streaming replicas, fails over to a replica when the primary is lost, and keeps the
@@ -26,6 +27,7 @@ spec:
   imageName: {{ .Values.cnpg.imageName }}
   # Switch over to an updated replica first, then restart the old primary, without waiting for a person.
   primaryUpdateStrategy: unsupervised
+  smartShutdownTimeout: {{ .Values.cnpg.smartShutdownTimeout }}
   enableSuperuserAccess: false
   bootstrap:
     initdb:

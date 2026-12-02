@@ -900,10 +900,11 @@ own. Run it in staging, with a logged-in browser tab open on the feed:
 4. Compare with what is expected:
    - `status.currentPrimary` names the other instance, and the deleted one comes back as a replica.
    - The row counts match step 1, and the browser tab is still logged in.
-   - `/readyz` gave 503 for at most a few seconds, then 200 again, with no backend restart
-     (`kubectl get pods`, the `RESTARTS` column).
-   - The backend log shows `Post event listener disconnected; reconnecting` once, and a post created
-     afterwards in another browser appears in the open tab without reloading:
+   - `/readyz` gave 503 for about 10–20 seconds (`cnpg.smartShutdownTimeout` plus the promotion), then
+     200 again, with no backend restart (`kubectl get pods`, the `RESTARTS` column).
+   - The backend log shows `Post event listener disconnected; reconnecting` (once per reconnect attempt
+     until the new primary accepts connections), and a post created afterwards in another browser
+     appears in the open tab without reloading:
 
      ```bash
      kubectl logs -n ns-belief-staging deployment/belief-be --since=10m | grep -i listener
@@ -911,6 +912,11 @@ own. Run it in staging, with a logged-in browser tab open on the feed:
 
 Write down the times from step 2, the number of 503 answers and how long the switch took. The
 results go into the HA analysis (week 13 plan, H11).
+
+The first run (2 Dec 2026) lost no data and the backend recovered without a restart, but `/readyz`
+answered 503 for about 3 minutes: deleting the primary's pod starts a *smart* shutdown, which waits for
+every client to disconnect, and the backend's `LISTEN` connection never does. CloudNativePG waits up to
+`smartShutdownTimeout` (default 180 s) before a fast shutdown, so the chart sets it to 10 s.
 
 The `Cluster` carries `helm.sh/resource-policy: keep`: Helm never deletes it, not on a rollback, not on
 uninstall and not if the chart stops rendering it, because CloudNativePG would delete the instances'
