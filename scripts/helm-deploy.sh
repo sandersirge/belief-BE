@@ -1,6 +1,7 @@
 #!/bin/sh
 # AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and run
-# by the developer. See README.md#ai-usage.
+# by the developer. The 15-minute timeout and the managed-fields cleanup (Dec 2026) by Sander Sirge with
+# GitHub Copilot (Claude Opus 5.5). See README.md#ai-usage.
 #
 # Deploys the belief-be chart to one environment with the image this pipeline built, and waits until the
 # pods are ready. Usage: sh scripts/helm-deploy.sh <staging|prod>

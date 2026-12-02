@@ -919,6 +919,22 @@ answered 503 for about 3 minutes: deleting the primary's pod starts a *smart* sh
 every client to disconnect, and the backend's `LISTEN` connection never does. CloudNativePG waits up to
 `smartShutdownTimeout` (default 180 s) before a fast shutdown, so the chart sets it to 10 s.
 
+Results, both in staging on 2 Dec 2026 (polling once a second, the second run every 0.5 s through the
+public Ingress, `/api/readyz` and `/api/posts`):
+
+| Run | Primary deleted | New primary | Requests failing | Data | Backend restarts |
+| --- | --- | --- | --- | --- | --- |
+| 1, default `smartShutdownTimeout` (180 s) | 21:34:31 | about 21:37:35 | about 3 min (21:34:33–21:37:40) | unchanged | 0 |
+| 2, `smartShutdownTimeout: 10` | 22:49:00 | 22:49:13 | 16 s (22:49:01–22:49:16), 15 of 80 requests | unchanged | 0 |
+
+In run 2 the old primary came back as a replica on its own node and the cluster was healthy again after
+70 s; the post event listener reconnected on both backend pods. The outage hits both pods at once,
+because `/readyz` checks the database: for part of the window the Ingress had no ready pod and answered
+502. Two backend replicas protect against losing a pod or a node, not against a database failover, so
+the API's availability is bounded by the failover time (week 13 plan, H11). During a failover,
+database errors answer 503 with `Retry-After: 5` instead of 500 (`belief_application.py`); run 2 still
+showed 500 from `/api/posts`, before that handler.
+
 The `Cluster` carries `helm.sh/resource-policy: keep`: Helm never deletes it, not on a rollback, not on
 uninstall and not if the chart stops rendering it, because CloudNativePG would delete the instances'
 volumes with it. Removing the database is a deliberate `kubectl delete`.
