@@ -1,3 +1,8 @@
+{{- /*
+AI assistance: written by Ralf Andreas Vendel with Claude (Anthropic, Nov 2026); graceful shutdown (H5)
+by Georg Lumila with GitHub Copilot; topologySpreadConstraints by Sander Sirge with GitHub Copilot (Claude
+Opus 5.5, Dec 2026). Reviewed and tested by the developers. See README.md#ai-usage.
+*/ -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -39,6 +44,17 @@ spec:
         {{- end }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
+      # Replicas on different nodes where possible, so losing one node leaves a backend serving (H11).
+      # ScheduleAnyway: a rolling update's extra pod still starts when no other node fits.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: belief-be
+          matchLabelKeys:
+            - pod-template-hash
       imagePullSecrets:
         - name: {{ .Values.image.pullSecret }}
       securityContext:
