@@ -7,7 +7,8 @@ contains no business logic of its own; see `core/belief` for that.
 AI assistance: first version generated with Claude (Anthropic), then reviewed,
 run and tested by the developer; later changes by the team, those by Georg
 Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
-assisting. See README.md#ai-usage.
+assisting. The 503 handler for database outages added by Sander Sirge with
+GitHub Copilot (Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
 """
 
 import asyncio
@@ -16,6 +17,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -156,3 +158,17 @@ app.include_router(auth_router)
 app.include_router(health_router)
 app.include_router(posts_router)
 app.include_router(posts_ws_router)
+
+
+@app.exception_handler(psycopg.OperationalError)
+async def database_unavailable(_request: Request, _error: Exception) -> Response:
+    """Answer 503 instead of 500 while the database cannot be reached.
+
+    During a CloudNativePG failover the primary is gone for several seconds;
+    connection failures then mean "try again shortly", not a bug.
+    """
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database unavailable, try again shortly"},
+        headers={"Retry-After": "5"},
+    )

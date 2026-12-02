@@ -1,14 +1,16 @@
 """HTTP integration tests for the posts endpoints and the live post feed.
 
 AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
-Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. See
-README.md#ai-usage.
+Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. The
+database-outage test added by Sander Sirge with GitHub Copilot (Claude Opus 5.5,
+Dec 2026). See README.md#ai-usage.
 """
 
 import time
 from typing import Any
 from unittest.mock import MagicMock
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -134,6 +136,19 @@ def test_visitors_can_browse_without_owner_or_vote_data(
         (False, None)
     ]
     posts_repository.list_posts.assert_called_once_with("")
+
+
+def test_database_outage_answers_503_instead_of_500(
+    client: TestClient, posts_repository: MagicMock
+):
+    posts_repository.list_posts.side_effect = psycopg.OperationalError(
+        "connection refused"
+    )
+
+    response = client.get("/posts")
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
 
 
 def test_signed_in_feed_is_listed_for_the_account(
