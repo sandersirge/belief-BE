@@ -59,4 +59,5 @@ The first Helm deploy into a namespace adopts the objects kubectl created there 
 
 - H8: the failover test in staging ([docs/dev.md](../../docs/dev.md#containers-and-kubernetes), *Database
   cluster*). Backups need an object store or VolumeSnapshots, which the cluster does not offer yet.
-- Production stays at 1 backend replica until uploads move off the ReadWriteOnce volume (H6).
+- Production stays at 1 backend replica until rolling updates are tested in staging (H5); uploads are
+  already on the shared ReadWriteMany claim `belief-be-uploads-shared` (H6).

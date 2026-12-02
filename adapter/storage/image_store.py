@@ -1,7 +1,7 @@
 """Where uploaded post images are kept.
 
 Images live in a directory, `UPLOAD_DIR`, which on Kubernetes is the Longhorn
-volume `belief-be-uploads`. They are stored under object keys such as
+volume `belief-be-uploads-shared`. They are stored under object keys such as
 `posts/<uuid>.png`, which the database keeps as the post's `image_path`. The web
 adapter decides who may see an image; the store only saves and loads bytes. The
 `ImageStore` protocol keeps the controller independent of the storage, so an
