@@ -10,15 +10,16 @@ differs. Requires Helm 4.
 | Object | Name |
 | --- | --- |
 | Backend Deployment, Service, ConfigMap | `belief-be`, `belief-be`, `belief-be-config` |
-| Database Deployment, Service, ConfigMap | `belief-db`, `belief-db`, `belief-db-config` |
+| CloudNativePG database cluster | `cluster-postgresql` (2 instances; Services `cluster-postgresql-rw`, `-ro`, `-r`) |
 
-The names match the manifests in `k8s/`, so the frontend's Nginx (`belief-be:8000`) and the
-`belief-secrets` Secret keep working.
+The backend names match the manifests that were in `k8s/`, so the frontend's Nginx (`belief-be:8000`)
+keeps working. The backend connects to `cluster-postgresql-rw`, which always leads to the primary.
 
 **Not in the chart, created separately in each namespace:**
 
-- `belief-secrets` (`POSTGRES_PASSWORD`, `DATABASE_URL`), written by the deploy job from protected
-  GitLab CI/CD variables. Secret values never go into values files.
+- `belief-db-app` (database owner's user name and password; the backend builds `DATABASE_URL` from it)
+  and `belief-secrets` (`POSTGRES_PASSWORD`, which the staging import used), written by the deploy job
+  from the protected `K8S_POSTGRES_PASSWORD` variable. Secret values never go into values files.
 - `belief-gitlab-be` registry pull Secret, created by hand.
 - The PersistentVolumeClaims in `k8s/storage/`, applied by hand, so `helm uninstall` can never
   delete data.
@@ -35,17 +36,17 @@ helm template belief-be helm/belief-be -f helm/belief-be/values-staging.yaml --s
 
 `backend.publicOrigin` has no default, so rendering without an environment's values file fails.
 
-**How a changed Secret reaches the pods.** The pods read `belief-secrets` only at start. The deploy
-job passes a hash of the Secret's values as `--set secretChecksum=...`; it becomes the
+**How a changed Secret reaches the pods.** The backend reads the password from `belief-db-app` only
+at start. The deploy job passes a hash of it as `--set secretChecksum=...`; it becomes the
 `checksum/secret` pod annotation, so a new password changes the pod template and Helm rolls the pods.
-The hash, not the values, is what lands in the release history. Only the backend gets it:
-PostgreSQL reads `POSTGRES_PASSWORD` only when it initialises an empty data directory, so restarting
-the database would not change its password. A new database password needs `ALTER USER` first, then
-the new Secret.
+The hash, not the value, is what lands in the release history. To change the password, set it in the
+database first (`ALTER USER belief PASSWORD ...` on the primary), then update `K8S_POSTGRES_PASSWORD`
+and deploy.
 
 The chart replaced `k8s/belief-be-deployment.yaml` and `k8s/belief-db-deployment.yaml` (week 13,
 H3); rendered for staging it matched them apart from the added Helm labels and the `checksum/config`
-annotation, which restarts the pods when a ConfigMap changes.
+annotation, which restarts the pods when a ConfigMap changes. The old `belief-db` Deployment, Service
+and ConfigMap left the chart when the backend moved to CloudNativePG (H8).
 
 ## Deploying
 
@@ -56,6 +57,6 @@ The first Helm deploy into a namespace adopts the objects kubectl created there 
 
 ## Not done yet (week 13 plan)
 
-- H8 step 2: point the backend at `cluster-postgresql-rw` and remove `belief-db` from the chart, once
-  the CloudNativePG cluster has imported the staging data.
+- H8: the failover test in staging ([docs/dev.md](../../docs/dev.md#containers-and-kubernetes), *Database
+  cluster*). Backups need an object store or VolumeSnapshots, which the cluster does not offer yet.
 - Production stays at 1 backend replica until uploads move off the ReadWriteOnce volume (H6).

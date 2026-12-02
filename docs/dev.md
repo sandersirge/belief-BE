@@ -619,9 +619,13 @@ outside the cluster:
 Browser -- HTTPS --> Traefik (shared Ingress controller, ends TLS)
   --> Ingress belief-fe --> Service belief-fe:8080 --> frontend Nginx (static files)
         |  /api/, /api/ws/, /uploads/
-        +--> Service belief-be:8000 --> backend --> Service belief-db:5432 --> PostgreSQL
-                                           |                                        |
-                                 Longhorn volume belief-be-uploads    Longhorn volume belief-db-data
+        +--> Service belief-be:8000 --> backend --> Service cluster-postgresql-rw:5432
+                                           |                  |
+                                           |                  v
+                                           |      CloudNativePG cluster-postgresql:
+                                           |      primary <-- streaming replication --> replica
+                                           |      (each on its own node and longhorn-single volume)
+                                 Longhorn volume belief-be-uploads
 ```
 
 The Ingress is in the FE repo. Its `cert-manager.io/cluster-issuer: letsencrypt-prod` annotation makes
@@ -632,9 +636,8 @@ cert-manager create and renew the Let's Encrypt certificate in the `belief-fe-tl
 | Resource                       | Values                                                       | Source                      |
 | ------------------------------ | ------------------------------------------------------------ | --------------------------- |
 | ConfigMap `belief-be-config`   | `CORS_ORIGINS`, `SESSION_COOKIE_SECURE`, `PUBLIC_BASE_URL`   | Helm chart: `helm/belief-be/values*.yaml` |
-| ConfigMap `belief-db-config`   | `POSTGRES_USER`, `POSTGRES_DB`                               | Helm chart: `helm/belief-be/values.yaml` |
-| Secret `belief-secrets`        | `POSTGRES_PASSWORD`, `DATABASE_URL`                          | GitLab CI/CD variables      |
-| Secret `belief-db-app`         | `username`, `password` of the CloudNativePG database owner   | GitLab CI/CD variables      |
+| Secret `belief-db-app`         | `username`, `password` of the CloudNativePG database owner; the backend builds `DATABASE_URL` from it | GitLab CI/CD variables |
+| Secret `belief-secrets`        | `POSTGRES_PASSWORD`, which the staging import used to reach the old database | GitLab CI/CD variables      |
 | Secret `belief-gitlab-be`      | Registry deploy token                                        | Created by hand, see below  |
 | Secret `belief-fe-tls`         | TLS certificate and key                                      | cert-manager                |
 
@@ -708,18 +711,16 @@ only receives the values of the environment it deploys to. GitLab gives a job th
 matches its environment most specifically, so the `production` values win over `*` in production jobs.
 The staging values stay on `*`, so jobs without an environment, such as `restore-kubernetes`, still
 get them; only `deploy-production-kubernetes` and `rollback-production-kubernetes` declare
-`environment: production`. For staging, copy the two database values
-from the running Secret, because a different password would no longer match the database; production
-gets new values of its own.
+`environment: production`. For staging, keep the database password the cluster was created with,
+because a different one would no longer match the database; production gets a new one of its own. The
+backend builds `DATABASE_URL` from it, so there is no separate URL variable.
 
-| Variable                | Type and setting | Scope        | Projects | Value                                                |
-| ----------------------- | ---------------- | ------------ | -------- | ---------------------------------------------------- |
-| `KUBECONFIG`            | File             | `*`          | BE, FE   | The staging kubeconfig                               |
-| `KUBECONFIG`            | File             | `production` | BE, FE   | The production kubeconfig                            |
-| `K8S_POSTGRES_PASSWORD` | Variable, masked | `*`          | BE       | `POSTGRES_PASSWORD` from the staging `belief-secrets` |
-| `K8S_DATABASE_URL`      | Variable, masked | `*`          | BE       | `DATABASE_URL` from the staging `belief-secrets`     |
-| `K8S_POSTGRES_PASSWORD` | Variable, masked | `production` | BE       | A new password for production                        |
-| `K8S_DATABASE_URL`      | Variable, masked | `production` | BE       | `postgresql://belief:<that password>@belief-db:5432/belief` |
+| Variable                | Type and setting | Scope        | Projects | Value                                                 |
+| ----------------------- | ---------------- | ------------ | -------- | ----------------------------------------------------- |
+| `KUBECONFIG`            | File             | `*`          | BE, FE   | The staging kubeconfig                                |
+| `KUBECONFIG`            | File             | `production` | BE, FE   | The production kubeconfig                             |
+| `K8S_POSTGRES_PASSWORD` | Variable, masked | `*`          | BE       | The staging database owner's password                 |
+| `K8S_POSTGRES_PASSWORD` | Variable, masked | `production` | BE       | A new password for production, such as `openssl rand -hex 24` |
 
 Each namespace also needs its registry pull Secrets (`belief-gitlab-be`, `belief-gitlab-fe`), created by
 hand from a separate read-only deploy token per environment, as described under *Pulling from the
@@ -733,43 +734,47 @@ The Deployments use them like this:
 | Workload    | Startup                          | Liveness                        | Readiness                                  |
 | ----------- | -------------------------------- | ------------------------------- | ------------------------------------------ |
 | `belief-be` | `/healthz`, every 5 s, up to 2 min | `/healthz`, every 10 s, 3 misses | `/readyz`, every 5 s, 2 misses, 3 s timeout |
-| `belief-db` | `pg_isready`, up to 2 min          | TCP on 5432, every 10 s          | `pg_isready`, every 5 s                      |
+| `cluster-postgresql-<n>` | Set by CloudNativePG: its instance manager answers the startup, liveness and readiness probes | | |
 | `belief-fe` | none (Nginx starts at once)      | `/healthz` from Nginx            | `/healthz` from Nginx                        |
 
 Liveness never checks the database, so a database outage takes the backend out of the Service instead of
-restarting it. To see that, scale the database to 0 and back:
+restarting it. In week 11 this was tested by scaling the old single `belief-db` Deployment to 0. With
+CloudNativePG, the same outage is a hibernation, which stops every instance and keeps the volumes:
 
 ```bash
 kubectl port-forward -n ns-belief-staging svc/belief-be 8000:http
 curl -i http://localhost:8000/readyz
-kubectl scale deployment/belief-db -n ns-belief-staging --replicas=0
+kubectl annotate clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-staging cnpg.io/hibernation=on
 kubectl get pods -n ns-belief-staging -w
-kubectl scale deployment/belief-db -n ns-belief-staging --replicas=1
+kubectl annotate clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-staging cnpg.io/hibernation=off --overwrite
 ```
 
 While the database is down, `/readyz` answers 503 and the backend shows `0/1` Ready, while `/healthz`
-stays 200 and the restart count stays the same. It becomes Ready again on its own.
+stays 200 and the restart count stays the same. It becomes Ready again on its own. Losing only the
+primary is a different case, a failover, described under *Database cluster* below.
 
 **Persistent storage.** Nothing that must survive a pod being replaced lives in a container or an
-`emptyDir`. Both volumes are Longhorn PersistentVolumeClaims, with 3 replicas on different nodes:
+`emptyDir`. All volumes are Longhorn PersistentVolumeClaims:
 
-| Data                             | Volume              | Size | Mounted at                          |
-| -------------------------------- | ------------------- | ---- | ----------------------------------- |
-| Users, sessions, posts and votes | `belief-db-data`    | 1Gi  | `/var/lib/postgresql` in `belief-db` |
-| Uploaded images                  | `belief-be-uploads` | 2Gi  | `/var/lib/belief/uploads` in `belief-be` |
+| Data                             | Volume                                | Size      | Copies                                      |
+| -------------------------------- | ------------------------------------- | --------- | ------------------------------------------- |
+| Users, sessions, posts and votes | `cluster-postgresql-<n>`, one per instance | 1Gi each | `longhorn-single`: 1 per volume; PostgreSQL streams to the other instance |
+| Uploaded images                  | `belief-be-uploads`                   | 2Gi       | `longhorn`: 3 replicas on different nodes   |
 
-- **ReadWriteOnce:** each volume attaches to one node at a time, so both Deployments use
+- **ReadWriteOnce:** each volume attaches to one node at a time, so the backend Deployment uses
   `strategy: Recreate`; a rolling update would leave the new pod waiting for the volume. Every deploy
-  of the backend, and every database change, therefore has a short outage.
+  of the backend therefore has a short outage. The database instances never share a volume: CloudNativePG
+  creates one per instance and replaces instances one at a time.
 - **Images:** the backend stores each image through `adapter/storage/image_store.py` under the key the
   database keeps as `image_path`, such as `posts/<uuid>.png`, and serves it only after the usual
   visibility check.
 - **One replica:** the uploads volume ties the backend to one pod. Several replicas would need an
   object store such as S3. The MinIO operator in the cluster can't run, because MinIO no longer
   publishes free public images.
-- **Applied by hand:** `k8s/storage/` is applied once with a personal account, like `k8s/rbac/`, so the
-  pipeline can never delete stored data. Deleting a pod or Deployment keeps the data; deleting a claim or
-  the namespace deletes it. There are no backups yet.
+- **Applied by hand:** the uploads claim in `k8s/storage/` is applied once with a personal account, like
+  `k8s/rbac/`, so the pipeline can never delete it. CloudNativePG creates the database volumes, and the
+  `Cluster` that owns them is never deleted by Helm (see *Database cluster* below). Deleting a pod or
+  Deployment keeps the data; deleting a claim or the namespace deletes it. There are no backups yet.
 
 The files name no namespace, so the same ones serve staging and production:
 
@@ -779,30 +784,104 @@ kubectl apply -f k8s/storage/ -n ns-belief-prod
 kubectl get pvc -n ns-belief-staging
 ```
 
-To check that data survives, create a post with an image, then delete both pods and wait until they are
-Ready again. The post and its image must still be there, and the claims keep their age:
+To check that uploads survive, create a post with an image, then delete the backend pod and wait until
+it is Ready again. The post and its image must still be there, and the claim keeps its age. Losing a
+database pod is the failover test below.
 
 ```bash
-kubectl delete pod -n ns-belief-staging -l app=belief-db
 kubectl delete pod -n ns-belief-staging -l app=belief-be
 kubectl get pods -n ns-belief-staging -w
 kubectl get pvc -n ns-belief-staging
 ```
 
-**Database cluster (week 13, H8, in progress).** The chart also creates a CloudNativePG `Cluster`,
-`cluster-postgresql`: a primary and a streaming replica on different nodes (`podAntiAffinityType:
-required`), each on a 1Gi `longhorn-single` volume, because the operator replicates the data itself.
-Its owner password comes from `K8S_POSTGRES_PASSWORD` through the `belief-db-app` Secret, which the
-deploy job writes. In staging it copies the existing `belief-db` database once, when it is created
-(`initdb.import`, type `microservice`), so users and posts carry over. In this step the backend still
-uses `belief-db`; the next step points it at `cluster-postgresql-rw`, which always leads to the
-primary, and removes `belief-db`. Anything written to `belief-db` after the import is not copied, so
-the next step should follow soon. Check the cluster with:
+**Database cluster (week 13, H8).** PostgreSQL runs as a CloudNativePG `Cluster`, `cluster-postgresql`,
+created by the chart: a primary and a streaming replica on different nodes (`podAntiAffinityType:
+required`), each on a 1Gi `longhorn-single` volume, because PostgreSQL already keeps a second copy. The
+name matches the course's `cluster-postgresql-cnpg-policy` NetworkPolicy. The owner password comes from
+`K8S_POSTGRES_PASSWORD` through the `belief-db-app` Secret, which the deploy job writes, and the backend
+builds `DATABASE_URL` from it. The backend connects to `cluster-postgresql-rw`, a Service that
+CloudNativePG keeps pointed at the current primary, so after a failover new connections reach the
+promoted replica without any change to the backend.
+
+The change came in two steps. The first created the cluster next to the old single `belief-db`
+Deployment and, in staging, copied its database once (`initdb.import`, type `microservice`), so users
+and posts carried over. The second pointed the backend at the cluster and removed `belief-db` from the
+chart. Production starts with an empty database.
+
+*Switching staging without losing data.* The import is a one-time copy: whatever the backend writes to
+`belief-db` after it (a post, a vote, a login) is not in the cluster and is gone once the backend moves.
+So writes stop before the switch, and the two databases are compared:
+
+1. Once the first step is deployed and the cluster is Ready, stop the backend, which is the only writer:
+
+   ```bash
+   kubectl scale deployment/belief-be -n ns-belief-staging --replicas=0
+   ```
+
+2. Compare every row of the four tables in both databases (needs `psql`; prints counts and hashes, never
+   the password):
+
+   ```bash
+   bash scripts/compare-databases.sh ns-belief-staging belief-db cluster-postgresql-rw
+   ```
+
+3. If it reports the same rows, merge the second step. Its deploy starts the backend again, on the cluster.
+4. If the tables differ, copy again: delete the cluster (`kubectl delete clusters.postgresql.cnpg.io
+   cluster-postgresql -n ns-belief-staging`, which also deletes its volumes) and retry `deploy-kubernetes`
+   in the latest `main` pipeline. That creates the cluster and imports again, and also starts the backend,
+   so go back to step 1.
+
+Staging is down from step 1 until the second step's deploy finishes. Delete the old `belief-db-data`
+claim only after the backend works on the cluster: until then, a failed deploy rolls back to `belief-db`
+with its data intact.
+
+Check the cluster with:
 
 ```bash
 kubectl get clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-staging
-kubectl get pods -n ns-belief-staging -l cnpg.io/cluster=cluster-postgresql
+kubectl get pods -n ns-belief-staging -l cnpg.io/cluster=cluster-postgresql -o wide -L cnpg.io/instanceRole
 ```
+
+*Failover test.* It shows that losing the primary loses no data and that the backend recovers on its
+own. Run it in staging, with a logged-in browser tab open on the feed:
+
+1. Note the row counts and the current primary, and check that the two instances run on different nodes
+   (the `-o wide` command above):
+
+   ```bash
+   kubectl get clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-staging \
+     -o jsonpath='{.status.currentPrimary}{"\n"}'
+   ```
+
+2. In a second terminal, poll readiness once a second and keep the output:
+
+   ```bash
+   kubectl port-forward -n ns-belief-staging svc/belief-be 8000:http
+   while true; do printf '%s %s\n' "$(date +%T)" \
+     "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/readyz)"; sleep 1; done
+   ```
+
+3. Delete the primary pod and watch the replica take over:
+
+   ```bash
+   kubectl delete pod -n ns-belief-staging <current primary>
+   kubectl get clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-staging -w
+   ```
+
+4. Compare with what is expected:
+   - `status.currentPrimary` names the other instance, and the deleted one comes back as a replica.
+   - The row counts match step 1, and the browser tab is still logged in.
+   - `/readyz` gave 503 for at most a few seconds, then 200 again, with no backend restart
+     (`kubectl get pods`, the `RESTARTS` column).
+   - The backend log shows `Post event listener disconnected; reconnecting` once, and a post created
+     afterwards in another browser appears in the open tab without reloading:
+
+     ```bash
+     kubectl logs -n ns-belief-staging deployment/belief-be --since=10m | grep -i listener
+     ```
+
+Write down the times from step 2, the number of 503 answers and how long the switch took. The
+results go into the HA analysis (week 13 plan, H11).
 
 The `Cluster` carries `helm.sh/resource-policy: keep`: Helm never deletes it, not on a rollback, not on
 uninstall and not if the chart stops rendering it, because CloudNativePG would delete the instances'
@@ -820,18 +899,23 @@ database, so no backend process holds sessions in memory.
 | Event                                  | What happens to logins                                  | Status    |
 | -------------------------------------- | ------------------------------------------------------- | --------- |
 | Backend pod replaced (deploy, crash)   | Kept: they are in the database                          | Tested    |
-| Database pod replaced                  | Kept: the table is on the `belief-db-data` volume       | Tested    |
+| Database pod replaced                  | Kept: the table is on the instances' volumes            | Tested (week 11, single `belief-db`) |
+| Database primary lost                  | Kept: the replica has the table and takes over          | Predicted until the failover test |
 | Database down                          | Nobody can log in or stay logged in; `/readyz` is 503   | Tested    |
 | Two or more backend replicas           | Kept: every replica reads the same table                | Predicted |
-| `belief-db-data` or namespace deleted  | Everyone is logged out, with all other data             | Predicted |
+| Both database volumes or namespace deleted | Everyone is logged out, with all other data         | Predicted |
 
 The "Tested" rows come from deleting both pods with a logged-in session, which stayed valid, and from
-scaling the database to 0. Sessions are therefore ready for more replicas. What breaks at two replicas
-is elsewhere: live updates are sent from an in-process list of WebSocket connections
-(`adapter/web/belief/posts/posts_realtime.py`), so a post made through one pod never reaches browsers
-connected to another, and the uploads volume can only be attached on one node. Phase 4 would need a
-shared event channel, such as PostgreSQL `LISTEN`/`NOTIFY`, and an object store or a ReadWriteMany
-volume.
+scaling the single `belief-db` to 0 in week 11. Sessions are therefore ready for more replicas.
+
+Live updates no longer depend on one pod either (week 13 plan, H7): a change to a post is sent through
+PostgreSQL `NOTIFY`, and every backend replica `LISTEN`s and forwards it to its own WebSocket clients
+(`adapter/db/beliefdb/posts/post_event_bus.py`, `adapter/web/belief/posts/posts_realtime.py`). After a
+lost connection the listener reconnects and tells its clients to reload. This is in the code and covered
+by unit tests, but not yet shown in staging: the backend still runs one replica, because the uploads
+volume is ReadWriteOnce and attaches to one node (H6). Proving it needs two replicas and a post made
+through one of them appearing in a browser connected to the other; the failover test above covers the
+reconnect.
 
 **Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
 `belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole
@@ -860,10 +944,10 @@ kubectl create secret docker-registry belief-gitlab-be -n ns-belief-staging \
   --docker-username='<deploy token username>' --docker-password='<deploy token>'
 ```
 
-**The Helm chart.** `helm/belief-be/` holds the PostgreSQL ConfigMap, Deployment and Service and the
-backend's ConfigMap, Deployment and Service; see its [README](../helm/belief-be/README.md). Deploys go
-through the pipeline. To inspect what it would deploy, render it locally (Helm 4); the `belief-secrets`
-Secret is not part of it. A new password must need no URL encoding, such as the output of
+**The Helm chart.** `helm/belief-be/` holds the backend's ConfigMap, Deployment and Service and the
+CloudNativePG `Cluster`; see its [README](../helm/belief-be/README.md). Deploys go through the pipeline.
+To inspect what it would deploy, render it locally (Helm 4); the `belief-db-app` and `belief-secrets`
+Secrets are not part of it. A new password must need no URL encoding, such as the output of
 `openssl rand -hex 24`.
 
 ```bash
@@ -878,8 +962,9 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
   sign-in on the public HTTPS address.
 - **Storage** is described under Persistent storage above. The backend creates its tables at startup,
   behind an advisory lock so pods starting together take turns ([design.md](design.md#database)).
-- **PostgreSQL runs in the cluster** (the chart's `db-deployment.yaml`). It is a standalone Deployment with one replica and takes its user and database name
-  from the `belief-db-config` ConfigMap, and its password from the `belief-secrets` Secret.
+- **PostgreSQL runs in the cluster** as the CloudNativePG `Cluster` `cluster-postgresql` (the chart's
+  `cnpg-cluster.yaml`), with two instances. The user and database name come from `database` in the
+  values, and the password from the `belief-db-app` Secret; see *Database cluster* above.
 - **Metrics** are served on `:9464` on all pod interfaces (`METRICS_HOST: 0.0.0.0` in `belief-be-config`)
   and scraped by the course's VictoriaMetrics agent, which finds the pod by the Pod template's
   `agent.victoriametrics.io/*` annotations (team `belife`). The port is also on the ClusterIP Service for
