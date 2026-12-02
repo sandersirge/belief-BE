@@ -90,6 +90,24 @@ class PostEvents:
             ):
                 self._listener_thread = None
 
+    async def shutdown(self) -> None:
+        """Stop event intake and clean up workers during process shutdown."""
+        self.stop()
+        with self._lock:
+            connections = tuple(self._connections.items())
+
+        for websocket, connection in connections:
+            try:
+                await websocket.close(code=1001, reason="Server shutting down")
+            except (OSError, RuntimeError, WebSocketDisconnect) as error:
+                self._log_transport_error("closing during server shutdown", error)
+            finally:
+                self._remove_connection(websocket, connection)
+
+        tasks = tuple(self._tasks)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     async def connect(
         self,
         websocket: WebSocket,

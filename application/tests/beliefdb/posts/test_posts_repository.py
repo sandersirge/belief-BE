@@ -39,6 +39,14 @@ def test_ensure_schema_creates_auth_posts_and_votes_tables(db: FakeDb):
     statements = " ".join(db.statements())
     for table in ("users", "user_sessions", "posts", "votes"):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in statements
+    assert (
+        "ALTER TABLE posts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''"
+        in statements
+    )
+    assert (
+        "ALTER TABLE votes ADD COLUMN IF NOT EXISTS user_id INTEGER "
+        "REFERENCES users(id) ON DELETE CASCADE"
+    ) in statements
     assert "CREATE UNIQUE INDEX IF NOT EXISTS votes_post_user_idx" in statements
     assert db.connection.commit.call_count == 2
 
@@ -56,6 +64,23 @@ def test_ensure_schema_locks_each_transaction_before_creating_tables(db: FakeDb)
     assert first_lock == 0
     after_second_lock = statements[second_lock + 1].strip()
     assert after_second_lock.startswith("CREATE TABLE IF NOT EXISTS posts")
+
+
+def test_ensure_schema_skips_alter_locks_when_columns_already_exist(db: FakeDb):
+    db.cursor.fetchall.side_effect = [
+        [
+            ("title",),
+            ("image_path",),
+            ("owner_id",),
+            ("is_private",),
+            ("is_anonymous",),
+        ],
+        [("user_id",)],
+    ]
+
+    PostsRepository().ensure_schema()
+
+    assert not any(statement.startswith("ALTER TABLE") for statement in db.statements())
 
 
 @pytest.mark.parametrize(("row", "expected"), [((12,), 12), (None, 0)])

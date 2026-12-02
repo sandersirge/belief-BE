@@ -28,4 +28,4 @@ RUN mkdir -p /var/lib/belief/uploads/posts && chown -R 1000:1000 /var/lib/belief
 USER 1000:1000
 
 EXPOSE 8000
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "20"]
