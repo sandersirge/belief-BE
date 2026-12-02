@@ -2,7 +2,9 @@
 
 AI assistance: developed by the team: Sander Sirge's changes made with Claude
 (Anthropic) and those by Ralf Andreas Vendel with GitHub Copilot (auto mode,
-GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+GPT-6) assisting, then reviewed and tested by the team. The `pg_indexes` check
+in `ensure_schema` added by Sander Sirge with GitHub Copilot (Claude Opus 5.5,
+Dec 2026). See README.md#ai-usage.
 """
 
 from psycopg.rows import class_row
@@ -10,7 +12,11 @@ from psycopg.rows import class_row
 from adapter.db.beliefdb.auth.entity.account_entity import AccountEntity
 from adapter.db.beliefdb.auth.entity.session_entity import SessionEntity
 from adapter.db.beliefdb.auth.entity.user_entity import UserEntity
-from adapter.db.beliefdb.connection import get_connection, lock_schema
+from adapter.db.beliefdb.connection import (
+    existing_indexes,
+    get_connection,
+    lock_schema,
+)
 
 _CREATE_USERS_SQL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -46,12 +52,17 @@ class AuthRepository:
         with get_connection() as connection, connection.cursor() as cursor:
             lock_schema(cursor)
             cursor.execute(_CREATE_USERS_SQL)
-            cursor.execute(_CREATE_USERNAME_INDEX_SQL)
             cursor.execute(_CREATE_SESSIONS_SQL)
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS user_sessions_expiry_idx "
-                "ON user_sessions (expires_at)"
+            indexes = existing_indexes(
+                cursor, ("users_username_lower_idx", "user_sessions_expiry_idx")
             )
+            if "users_username_lower_idx" not in indexes:
+                cursor.execute(_CREATE_USERNAME_INDEX_SQL)
+            if "user_sessions_expiry_idx" not in indexes:
+                cursor.execute(
+                    "CREATE INDEX IF NOT EXISTS user_sessions_expiry_idx "
+                    "ON user_sessions (expires_at)"
+                )
             connection.commit()
 
     def create_user(self, username: str, password_hash: str) -> UserEntity | None:

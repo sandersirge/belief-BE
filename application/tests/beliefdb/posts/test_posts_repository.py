@@ -3,6 +3,10 @@
 The `db` fixture (see `../conftest.py`) stands in for PostgreSQL, so these
 tests pin down the statements, parameters, commits and row mapping the
 repository relies on, without needing a running database.
+
+AI assistance: the `lock_timeout` assertion and the index-skip test added by
+Sander Sirge with GitHub Copilot (Claude Opus 5.5, Dec 2026). See
+README.md#ai-usage.
 """
 
 # ruff: noqa: S608 -- f-strings build expected SQL text to compare; nothing executes
@@ -62,12 +66,14 @@ def test_ensure_schema_locks_each_transaction_before_creating_tables(db: FakeDb)
     first_lock = statements.index(lock)
     second_lock = statements.index(lock, first_lock + 1)
     assert first_lock == 0
-    after_second_lock = statements[second_lock + 1].strip()
+    assert statements[second_lock + 1] == "SET LOCAL lock_timeout = '5s'"
+    after_second_lock = statements[second_lock + 2].strip()
     assert after_second_lock.startswith("CREATE TABLE IF NOT EXISTS posts")
 
 
-def test_ensure_schema_skips_alter_locks_when_columns_already_exist(db: FakeDb):
+def test_ensure_schema_skips_alter_and_index_locks_when_schema_exists(db: FakeDb):
     db.cursor.fetchall.side_effect = [
+        [("users_username_lower_idx",), ("user_sessions_expiry_idx",)],
         [
             ("title",),
             ("image_path",),
@@ -76,11 +82,15 @@ def test_ensure_schema_skips_alter_locks_when_columns_already_exist(db: FakeDb):
             ("is_anonymous",),
         ],
         [("user_id",)],
+        [("votes_post_user_idx",)],
     ]
 
     PostsRepository().ensure_schema()
 
-    assert not any(statement.startswith("ALTER TABLE") for statement in db.statements())
+    assert not any(
+        statement.startswith(("ALTER TABLE", "CREATE INDEX", "CREATE UNIQUE INDEX"))
+        for statement in db.statements()
+    )
 
 
 @pytest.mark.parametrize(("row", "expected"), [((12,), 12), (None, 0)])
