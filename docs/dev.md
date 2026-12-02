@@ -634,6 +634,7 @@ cert-manager create and renew the Let's Encrypt certificate in the `belief-fe-tl
 | ConfigMap `belief-be-config`   | `CORS_ORIGINS`, `SESSION_COOKIE_SECURE`, `PUBLIC_BASE_URL`   | Helm chart: `helm/belief-be/values*.yaml` |
 | ConfigMap `belief-db-config`   | `POSTGRES_USER`, `POSTGRES_DB`                               | Helm chart: `helm/belief-be/values.yaml` |
 | Secret `belief-secrets`        | `POSTGRES_PASSWORD`, `DATABASE_URL`                          | GitLab CI/CD variables      |
+| Secret `belief-db-app`         | `username`, `password` of the CloudNativePG database owner   | GitLab CI/CD variables      |
 | Secret `belief-gitlab-be`      | Registry deploy token                                        | Created by hand, see below  |
 | Secret `belief-fe-tls`         | TLS certificate and key                                      | cert-manager                |
 
@@ -786,6 +787,28 @@ kubectl delete pod -n ns-belief-staging -l app=belief-be
 kubectl get pods -n ns-belief-staging -w
 kubectl get pvc -n ns-belief-staging
 ```
+
+**Database cluster (week 13, H8, in progress).** The chart also creates a CloudNativePG `Cluster`,
+`cluster-postgresql`: a primary and a streaming replica on different nodes (`podAntiAffinityType:
+required`), each on a 1Gi `longhorn-single` volume, because the operator replicates the data itself.
+Its owner password comes from `K8S_POSTGRES_PASSWORD` through the `belief-db-app` Secret, which the
+deploy job writes. In staging it copies the existing `belief-db` database once, when it is created
+(`initdb.import`, type `microservice`), so users and posts carry over. In this step the backend still
+uses `belief-db`; the next step points it at `cluster-postgresql-rw`, which always leads to the
+primary, and removes `belief-db`. Anything written to `belief-db` after the import is not copied, so
+the next step should follow soon. Check the cluster with:
+
+```bash
+kubectl get clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-staging
+kubectl get pods -n ns-belief-staging -l cnpg.io/cluster=cluster-postgresql
+```
+
+The `Cluster` carries `helm.sh/resource-policy: keep`: Helm never deletes it, not on a rollback, not on
+uninstall and not if the chart stops rendering it, because CloudNativePG would delete the instances'
+volumes with it. Removing the database is a deliberate `kubectl delete`.
+
+The cluster has no VolumeSnapshot API and the course's MinIO cannot run, so CloudNativePG has nowhere
+to send backups yet: losing both instances' volumes or the namespace still loses the data.
 
 **Sessions.** Sessions use the database as a shared store, the second of the three approaches in the
 week 11 lecture. Logging in or registering creates a random 256-bit token. The browser keeps it in an

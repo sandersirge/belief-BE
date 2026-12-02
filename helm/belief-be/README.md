@@ -56,4 +56,6 @@ The first Helm deploy into a namespace adopts the objects kubectl created there 
 
 ## Not done yet (week 13 plan)
 
+- H8 step 2: point the backend at `cluster-postgresql-rw` and remove `belief-db` from the chart, once
+  the CloudNativePG cluster has imported the staging data.
 - Production stays at 1 backend replica until uploads move off the ReadWriteOnce volume (H6).

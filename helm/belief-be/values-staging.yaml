@@ -1,3 +1,8 @@
 # Staging: ns-belief-staging, deployed automatically from main.
 backend:
   publicOrigin: https://belief.kubernetes.devops.cs.ut.ee
+cnpg:
+  # Staging keeps its users and posts: the new cluster copies the old belief-db database once, when it
+  # is created (pg_dump/pg_restore through CloudNativePG's microservice import).
+  import:
+    enabled: true

@@ -24,6 +24,12 @@ kubectl create secret generic belief-secrets -n "$namespace" \
   --from-literal=POSTGRES_PASSWORD="$K8S_POSTGRES_PASSWORD" \
   --from-literal=DATABASE_URL="$K8S_DATABASE_URL" \
   --dry-run=client -o yaml | kubectl apply -f -
+# The CloudNativePG cluster's owner credentials (cnpg.appSecret), from the same variable. The operator
+# reads them when it creates the database; the user name matches database.user in the chart.
+kubectl create secret generic belief-db-app -n "$namespace" --type=kubernetes.io/basic-auth \
+  --from-literal=username=belief \
+  --from-literal=password="$K8S_POSTGRES_PASSWORD" \
+  --dry-run=client -o yaml | kubectl apply -f -
 # Only a hash reaches the chart: a changed value changes the pod template, so the backend restarts.
 secret_checksum=$(printf '%s\n%s\n' "$K8S_POSTGRES_PASSWORD" "$K8S_DATABASE_URL" | sha256sum | cut -d' ' -f1)
 
