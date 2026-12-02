@@ -7,8 +7,7 @@
 #
 # Needs the environment's protected CI/CD variables (docs/dev.md#containers-and-kubernetes):
 #   KUBECONFIG            File variable: that namespace's cicd-serviceaccount kubeconfig
-#   K8S_POSTGRES_PASSWORD masked: the database password
-#   K8S_DATABASE_URL      masked: the backend's postgresql:// connection string
+#   K8S_POSTGRES_PASSWORD masked: the database owner's password; the chart builds DATABASE_URL from it
 set -eu
 
 env="$1"
@@ -17,21 +16,21 @@ chart=helm/belief-be
 
 : "${KUBECONFIG:?Set KUBECONFIG as a protected GitLab File variable}"
 : "${K8S_POSTGRES_PASSWORD:?Set the protected, masked K8S_POSTGRES_PASSWORD variable}"
-: "${K8S_DATABASE_URL:?Set the protected, masked K8S_DATABASE_URL variable}"
 
-# The Secret stays outside the chart, so its values never enter Helm's release history.
+# Secrets stay outside the chart, so their values never enter Helm's release history.
+# belief-secrets: the password the staging import used to reach the old database (cnpg.import).
 kubectl create secret generic belief-secrets -n "$namespace" \
   --from-literal=POSTGRES_PASSWORD="$K8S_POSTGRES_PASSWORD" \
-  --from-literal=DATABASE_URL="$K8S_DATABASE_URL" \
   --dry-run=client -o yaml | kubectl apply -f -
-# The CloudNativePG cluster's owner credentials (cnpg.appSecret), from the same variable. The operator
-# reads them when it creates the database; the user name matches database.user in the chart.
+# The CloudNativePG cluster's owner credentials (cnpg.appSecret): the operator reads them when it creates
+# the database, and the backend builds DATABASE_URL from the password. The user name matches
+# database.user in the chart.
 kubectl create secret generic belief-db-app -n "$namespace" --type=kubernetes.io/basic-auth \
   --from-literal=username=belief \
   --from-literal=password="$K8S_POSTGRES_PASSWORD" \
   --dry-run=client -o yaml | kubectl apply -f -
 # Only a hash reaches the chart: a changed value changes the pod template, so the backend restarts.
-secret_checksum=$(printf '%s\n%s\n' "$K8S_POSTGRES_PASSWORD" "$K8S_DATABASE_URL" | sha256sum | cut -d' ' -f1)
+secret_checksum=$(printf '%s\n' "$K8S_POSTGRES_PASSWORD" | sha256sum | cut -d' ' -f1)
 
 # The first Helm deploy into a namespace adopts the objects kubectl created before (--take-ownership).
 # If that first install failed, --rollback-on-failure would uninstall the release and delete the adopted

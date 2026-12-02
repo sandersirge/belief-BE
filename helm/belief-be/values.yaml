@@ -2,8 +2,8 @@
 # tested by the developer. See README.md#ai-usage.
 #
 # Settings shared by every environment. values-staging.yaml and values-prod.yaml override only what
-# differs. Never put secret values here: the database password and DATABASE_URL live in the
-# belief-secrets Secret, which the pipeline creates from protected GitLab CI/CD variables.
+# differs. Never put secret values here: the database password lives in Secrets that the pipeline
+# creates from protected GitLab CI/CD variables (belief-db-app, belief-secrets).
 
 image:
   repository: registry.gitlab.cs.ut.ee/devops/teams/belief/be
@@ -13,9 +13,9 @@ image:
   # Read-only GitLab deploy token, created by hand in each namespace (docs/dev.md).
   pullSecret: belief-gitlab-be
 
-# Created by the deploy job with kubectl, never by the chart: holds POSTGRES_PASSWORD and
-# DATABASE_URL. Keeping the values out of Helm keeps them out of the release history
-# (sh.helm.release.v1.* Secrets).
+# Created by the deploy job with kubectl, never by the chart: holds POSTGRES_PASSWORD, which the staging
+# import reads to connect to the old database. Keeping the values out of Helm keeps them out of the
+# release history (sh.helm.release.v1.* Secrets).
 secretName: belief-secrets
 # A hash of the Secret's values, passed by the deploy job (--set secretChecksum=...). It is a pod
 # annotation, so a changed password restarts the pods; the hash reveals nothing about the values.
@@ -41,19 +41,13 @@ backend:
       cpu: 500m
       memory: 256Mi
 
+# The application database inside the CloudNativePG cluster below. The backend builds DATABASE_URL
+# from these values and the password in cnpg.appSecret.
 database:
-  image: postgres:18
   user: belief
   name: belief
-  # PersistentVolumeClaim from k8s/storage/, applied by hand like the uploads claim.
-  dataClaim: belief-db-data
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
+  # CloudNativePG's read-write Service always leads to the current primary, also after a failover.
+  host: cluster-postgresql-rw
 
 # CloudNativePG database cluster (week 13 plan, H8): PostgreSQL with a primary and a streaming replica on
 # different nodes, so losing one pod does not lose the database. The operator replicates the data, so

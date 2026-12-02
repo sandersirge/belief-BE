@@ -258,7 +258,7 @@ Test through a port-forward:
 ```bash
 kubectl port-forward -n ns-belief-staging svc/belief-be 8000:8000
 curl -i localhost:8000/healthz   # 200
-curl -i localhost:8000/readyz    # 200, or 503 while belief-db is scaled to 0
+curl -i localhost:8000/readyz    # 200, or 503 while the database cluster is hibernated
 ``` See the shared [endpoint list](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#api-endpoints).
 
 ### Authentication
