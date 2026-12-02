@@ -1,0 +1,85 @@
+# AI assistance: written by Ralf Andreas Vendel with Claude (Anthropic, Dec 2026); see
+# README.md#ai-usage.
+#
+# One-time copy of the uploaded images from the old ReadWriteOnce claim (belief-be-uploads) to the
+# shared ReadWriteMany one (belief-be-uploads-shared), week 13 plan, H6. Only staging has old images;
+# production starts with the shared claim and needs no copy. Applied by hand, never by the pipeline:
+#   kubectl apply -f k8s/storage/belief-be-uploads-shared-pvc.yaml -n ns-belief-staging
+#   kubectl apply -f k8s/oneoff/copy-uploads-to-shared.yaml -n ns-belief-staging
+#   kubectl wait --for=condition=complete job/copy-uploads-to-shared -n ns-belief-staging --timeout=5m
+#   kubectl logs job/copy-uploads-to-shared -n ns-belief-staging
+# The old volume attaches to one node only, so the Job runs on the node of the running backend pod and
+# mounts the volume read-only next to it: the backend keeps serving during the copy. An image uploaded
+# after the copy and before the chart switches claims would be missing, so nobody uploads in between.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: copy-uploads-to-shared
+  labels:
+    app: belief-be-uploads-copy
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: belief-be-uploads-copy
+    spec:
+      restartPolicy: Never
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: belief-be
+              topologyKey: kubernetes.io/hostname
+      # The backend's user and group, so the copied files keep the owner the backend writes with.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: copy
+          image: busybox:1.37.0
+          # Only posts/ is copied: the images live there (adapter/storage/image_store.py), and the
+          # volume's root-owned lost+found is unreadable to this user. diff -r fails the Job on any
+          # difference, so a Complete Job means an identical copy.
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              if [ ! -d /old/posts ]; then echo "no images to copy"; exit 0; fi
+              cp -a /old/posts /new/
+              echo "old: $(find /old/posts -type f | wc -l) files, $(du -s /old/posts | cut -f1) KiB"
+              echo "new: $(find /new/posts -type f | wc -l) files, $(du -s /new/posts | cut -f1) KiB"
+              diff -r /old/posts /new/posts
+              echo "identical"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+          volumeMounts:
+            - name: old
+              mountPath: /old
+              readOnly: true
+            - name: new
+              mountPath: /new
+      volumes:
+        - name: old
+          persistentVolumeClaim:
+            claimName: belief-be-uploads
+            readOnly: true
+        - name: new
+          persistentVolumeClaim:
+            claimName: belief-be-uploads-shared

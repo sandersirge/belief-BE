@@ -75,7 +75,7 @@ def get_upload_dir() -> str:
     directory under the process's working directory (matching historical
     local-dev behavior). The container image sets this to
     `/var/lib/belief/uploads`, where Kubernetes mounts the Longhorn volume
-    `belief-be-uploads` -- see `docs/dev.md#containers-and-kubernetes`.
+    `belief-be-uploads-shared` -- see `docs/dev.md#containers-and-kubernetes`.
 
     Returns:
         str: Filesystem path to the uploads root directory.

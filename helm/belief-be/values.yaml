@@ -31,8 +31,9 @@ backend:
   sessionCookieSecure: true
   port: 8000
   metricsPort: 9464
-  # PersistentVolumeClaim from k8s/storage/, applied by hand so a Helm release can never delete it.
-  uploadsClaim: belief-be-uploads
+  # ReadWriteMany PersistentVolumeClaim from k8s/storage/, applied by hand so a Helm release can never
+  # delete it. Shared by all backend pods, on any node (week 13 plan, H6).
+  uploadsClaim: belief-be-uploads-shared
   resources:
     requests:
       cpu: 100m

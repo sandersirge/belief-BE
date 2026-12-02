@@ -2,5 +2,5 @@
 backend:
   # Must match the FE chart's production Ingress host (FE helm/belief-fe/values-prod.yaml).
   publicOrigin: https://belief-prod.kubernetes.devops.cs.ut.ee
-  # Stays 1 until uploads move off the ReadWriteOnce volume (week 13 plan, H6).
+  # Uploads are on a shared volume (H6); stays 1 until rolling updates are tested in staging (H5).
   replicaCount: 1

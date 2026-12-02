@@ -625,7 +625,7 @@ Browser -- HTTPS --> Traefik (shared Ingress controller, ends TLS)
                                            |      CloudNativePG cluster-postgresql:
                                            |      primary <-- streaming replication --> replica
                                            |      (each on its own node and longhorn-single volume)
-                                 Longhorn volume belief-be-uploads
+                                 Longhorn ReadWriteMany volume belief-be-uploads-shared
 ```
 
 The Ingress is in the FE repo. Its `cert-manager.io/cluster-issuer: letsencrypt-prod` annotation makes
@@ -759,18 +759,21 @@ primary is a different case, a failover, described under *Database cluster* belo
 | Data                             | Volume                                | Size      | Copies                                      |
 | -------------------------------- | ------------------------------------- | --------- | ------------------------------------------- |
 | Users, sessions, posts and votes | `cluster-postgresql-<n>`, one per instance | 1Gi each | `longhorn-single`: 1 per volume; PostgreSQL streams to the other instance |
-| Uploaded images                  | `belief-be-uploads`                   | 2Gi       | `longhorn`: 3 replicas on different nodes   |
+| Uploaded images                  | `belief-be-uploads-shared` (ReadWriteMany) | 2Gi  | `longhorn`: 3 replicas on different nodes, served over NFS by Longhorn's share-manager |
 
-- **ReadWriteOnce:** each volume attaches to one node at a time, so the backend Deployment uses
-  `strategy: Recreate`; a rolling update would leave the new pod waiting for the volume. Every deploy
-  of the backend therefore has a short outage. The database instances never share a volume: CloudNativePG
+- **ReadWriteMany for images (week 13 plan, H6):** every backend pod mounts the same uploads volume,
+  on any node, so a rolling update (H5) and a second replica no longer wait for the volume. Longhorn
+  serves it over NFS from a share-manager pod in `longhorn-system`; if that pod restarts, image reads
+  and uploads pause until it is back, while the rest of the API keeps working. Until H5 switches the
+  strategy, the Deployment still uses `Recreate`, so every backend deploy has a short outage.
+- **ReadWriteOnce for the database:** the database instances never share a volume: CloudNativePG
   creates one per instance and replaces instances one at a time.
 - **Images:** the backend stores each image through `adapter/storage/image_store.py` under the key the
   database keeps as `image_path`, such as `posts/<uuid>.png`, and serves it only after the usual
   visibility check.
-- **One replica:** the uploads volume ties the backend to one pod. Several replicas would need an
-  object store such as S3. The MinIO operator in the cluster can't run, because MinIO no longer
-  publishes free public images.
+- **Why not an object store:** S3-style storage would be the usual choice for several replicas, but the
+  MinIO operator in the cluster can't run, because MinIO no longer publishes free public images. A
+  ReadWriteMany volume needs no code change: `image_store.py` keeps writing files.
 - **Applied by hand:** the uploads claim in `k8s/storage/` is applied once with a personal account, like
   `k8s/rbac/`, so the pipeline can never delete it. CloudNativePG creates the database volumes, and the
   `Cluster` that owns them is never deleted by Helm (see *Database cluster* below). Deleting a pod or
@@ -783,6 +786,14 @@ kubectl apply -f k8s/storage/ -n ns-belief-staging
 kubectl apply -f k8s/storage/ -n ns-belief-prod
 kubectl get pvc -n ns-belief-staging
 ```
+
+**Moving staging's images to the shared volume (done once, H6).** Staging first stored images on the
+ReadWriteOnce claim `belief-be-uploads`. `k8s/oneoff/copy-uploads-to-shared.yaml` copies them to
+`belief-be-uploads-shared` while the backend keeps running (the Job runs on the backend's node and mounts
+the old volume read-only); the commands are in the file. The Job fails unless `diff -r` finds the copy
+identical. Nobody uploads between the copy and the deploy that switches the chart to the new claim. After
+that deploy, open an old post's image to check it, then delete the old claim by hand:
+`kubectl delete pvc belief-be-uploads -n ns-belief-staging`. Production never had the old claim.
 
 To check that uploads survive, create a post with an image, then delete the backend pod and wait until
 it is Ready again. The post and its image must still be there, and the claim keeps its age. Losing a

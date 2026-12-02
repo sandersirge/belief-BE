@@ -158,7 +158,7 @@ def get_image_store() -> ImageStore:
     """Return where uploaded images are kept: the `UPLOAD_DIR` directory.
 
     Read on every call, so tests can point `UPLOAD_DIR` at a temporary directory.
-    On Kubernetes it is the Longhorn volume `belief-be-uploads`.
+    On Kubernetes it is the Longhorn volume `belief-be-uploads-shared`.
 
     Returns:
         ImageStore: The store for this process's configuration.
