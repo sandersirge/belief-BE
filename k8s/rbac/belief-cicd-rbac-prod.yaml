@@ -1,5 +1,6 @@
 # AI assistance: written by Ralf Andreas Vendel with Claude (Anthropic, Nov 2026), based on Sander
-# Sirge's staging file, then reviewed and tested by the developer. See README.md#ai-usage.
+# Sirge's staging file, then reviewed and tested by the developer. The poddisruptionbudgets rule
+# (Dec 2026) by Sander Sirge with GitHub Copilot (Claude Opus 5.5). See README.md#ai-usage.
 #
 # Identity for the GitLab pipelines of both repos in production (docs/dev.md#containers-and-kubernetes).
 # The same Role as belief-cicd-rbac.yaml for staging, in its own namespace with its own token, so a
@@ -55,6 +56,9 @@ rules:
   # CloudNativePG database cluster (week 13 plan, H8); unused until the chart contains one.
   - apiGroups: ['postgresql.cnpg.io']
     resources: ['clusters']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+  - apiGroups: ['policy']
+    resources: ['poddisruptionbudgets']
     verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
 ---
 apiVersion: rbac.authorization.k8s.io/v1

@@ -1,0 +1,22 @@
+{{- /*
+AI assistance: written by Sander Sirge with GitHub Copilot (Claude Opus 5.5, Dec 2026). See
+README.md#ai-usage.
+
+Evictions (kubectl drain, node maintenance, the eviction API) leave at least one backend pod serving.
+It does not cover kubectl delete pod or a node failing: a chaos test that deletes pods bypasses it.
+Only with more than one replica: with one, minAvailable 1 would block every drain of its node.
+*/ -}}
+{{- if gt (int .Values.backend.replicaCount) 1 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: belief-be
+  labels:
+    app: belief-be
+    {{- include "belief-be.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: belief-be
+{{- end }}

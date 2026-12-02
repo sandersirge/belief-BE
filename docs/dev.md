@@ -690,6 +690,7 @@ cannot reach production. Both Roles hold the same rules, sized for Helm (week 13
 | `configmaps`, `services`, `deployments`, `ingresses` | `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` | Objects the charts own; Helm deletes what a chart drops and, with `--rollback-on-failure`, what a failed release created |
 | `replicasets`, `pods` | `get`, `list`, `watch` | `--wait` follows the rollout; rollback reads the ReplicaSet history. The pipeline never creates pods |
 | `clusters.postgresql.cnpg.io` | as for Deployments | The CloudNativePG database (week 13 plan, H8) |
+| `poddisruptionbudgets` | as for Deployments | The backend's PodDisruptionBudget, rendered only with more than one replica |
 
 Compared with the week 11 trim, `list` on Secrets and the `delete` verbs are back, because Helm's
 release storage and rollback need them; see the CI access analysis in belief-docs. There is still no
