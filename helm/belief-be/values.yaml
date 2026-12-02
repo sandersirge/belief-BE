@@ -1,5 +1,6 @@
 # AI assistance: written by Ralf Andreas Vendel with Claude (Anthropic, Nov 2026), then reviewed and
-# tested by the developer. See README.md#ai-usage.
+# tested by the developer. cnpg.smartShutdownTimeout added by Sander Sirge with GitHub Copilot (Claude
+# Opus 5.5, Dec 2026). See README.md#ai-usage.
 #
 # Settings shared by every environment. values-staging.yaml and values-prod.yaml override only what
 # differs. Never put secret values here: the database password lives in Secrets that the pipeline
@@ -68,6 +69,10 @@ cnpg:
   # with exactly this name.
   name: cluster-postgresql
   instances: 2
+  # Seconds PostgreSQL waits for clients to disconnect before a fast shutdown, also when the primary's
+  # pod is deleted. The backend's LISTEN connection never disconnects by itself, so CloudNativePG's
+  # default of 180 s delayed every failover by 3 minutes (staging test, 2 Dec 2026).
+  smartShutdownTimeout: 10
   # PostgreSQL 18 like the database it replaces; pg_dump for the import must not be older than the source.
   imageName: ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie
   storage:
