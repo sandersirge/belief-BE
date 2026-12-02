@@ -1,0 +1,72 @@
+{{- /*
+AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and tested by
+the developer. See README.md#ai-usage.
+
+CloudNativePG cluster for the backend's database (week 13 plan, H8). The operator runs one primary and
+cnpg.instances - 1 streaming replicas, fails over to a replica when the primary is lost, and keeps the
+<name>-rw Service pointed at the primary.
+*/ -}}
+{{- if .Values.cnpg.enabled }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Values.cnpg.name }}
+  labels:
+    app: belief-db
+    {{- include "belief-be.labels" . | nindent 4 }}
+  annotations:
+    # Helm never deletes the cluster, not on a rollback to a revision without it, not on uninstall and
+    # not if the chart stops rendering it: CloudNativePG would delete the instances' volumes with it.
+    # Removing the database is a deliberate kubectl delete.
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ .Values.cnpg.instances }}
+  imageName: {{ .Values.cnpg.imageName }}
+  # Switch over to an updated replica first, then restart the old primary, without waiting for a person.
+  primaryUpdateStrategy: unsupervised
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb:
+      database: {{ .Values.database.name }}
+      owner: {{ .Values.database.user }}
+      secret:
+        name: {{ .Values.cnpg.appSecret }}
+      {{- if .Values.cnpg.import.enabled }}
+      # Copies the existing database once, when the cluster is created; ignored afterwards.
+      import:
+        type: microservice
+        databases:
+          - {{ .Values.database.name }}
+        source:
+          externalCluster: previous-db
+      {{- end }}
+  {{- if .Values.cnpg.import.enabled }}
+  externalClusters:
+    - name: previous-db
+      connectionParameters:
+        host: {{ .Values.cnpg.import.host }}
+        user: {{ .Values.database.user }}
+        dbname: {{ .Values.database.name }}
+        sslmode: disable
+      password:
+        name: {{ .Values.secretName }}
+        key: POSTGRES_PASSWORD
+  {{- end }}
+  storage:
+    size: {{ .Values.cnpg.storage.size }}
+    storageClass: {{ .Values.cnpg.storage.storageClass }}
+  resources:
+    {{- toYaml .Values.cnpg.resources | nindent 4 }}
+  # Instances on different nodes, so one node failing leaves a database to fail over to.
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+  # Added to the instance pods, so the course's VictoriaMetrics agent scrapes CloudNativePG's exporter.
+  inheritedMetadata:
+    annotations:
+      agent.victoriametrics.io/scrape: 'true'
+      agent.victoriametrics.io/port: '9187'
+      agent.victoriametrics.io/path: /metrics
+      agent.victoriametrics.io/team: belife
+{{- end }}

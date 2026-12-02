@@ -54,3 +54,34 @@ database:
     limits:
       cpu: 500m
       memory: 512Mi
+
+# CloudNativePG database cluster (week 13 plan, H8): PostgreSQL with a primary and a streaming replica on
+# different nodes, so losing one pod does not lose the database. The operator replicates the data, so
+# each instance's volume is longhorn-single (one Longhorn copy), as the week 11 storage guide advises.
+# The backend reaches the primary through the <name>-rw Service.
+cnpg:
+  enabled: true
+  # The course's NetworkPolicy cluster-postgresql-cnpg-policy lets the operator reach pods of a cluster
+  # with exactly this name.
+  name: cluster-postgresql
+  instances: 2
+  # PostgreSQL 18 like the database it replaces; pg_dump for the import must not be older than the source.
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie
+  storage:
+    size: 1Gi
+    storageClass: longhorn-single
+  # kubernetes.io/basic-auth Secret with the owner's username and password, written by the deploy job
+  # from the same CI/CD variable as belief-secrets, so the password never enters Git or Helm values.
+  appSecret: belief-db-app
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  # Copy an existing database into the new cluster when it is created (staging only; see
+  # values-staging.yaml). Read only at bootstrap: later releases do not import again.
+  import:
+    enabled: false
+    host: belief-db
