@@ -54,6 +54,6 @@ helm upgrade --install belief-be "$chart" \
   --force-conflicts \
   $release_options \
   --wait \
-  --timeout 5m
+  --timeout 15m
 
 helm history belief-be -n "$namespace" --max 5

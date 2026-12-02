@@ -12,7 +12,9 @@ kind: Cluster
 metadata:
   name: {{ .Values.cnpg.name }}
   labels:
-    app: belief-db
+    # Not app: belief-db: CloudNativePG copies these labels to its pods, and the belief-db Service would
+    # then route the import's pg_dump back to the import pod itself.
+    app: belief-cnpg
     {{- include "belief-be.labels" . | nindent 4 }}
   annotations:
     # Helm never deletes the cluster, not on a rollback to a revision without it, not on uninstall and
