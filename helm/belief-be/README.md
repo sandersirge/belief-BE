@@ -66,11 +66,10 @@ is 5.
 
 The chart defaults to `Recreate`; staging overrides this with two replicas and `RollingUpdate`
 (`maxSurge: 1`, `maxUnavailable: 0`) now that H6 shared upload storage is available. The zero-failed-request
-`rollout restart` test is pending; production remains at one replica until the staging test passes.
+`rollout restart` test passed in staging. Production remains at one replica by team decision until its
+first production deploy is verified. Whether production moves to two replicas with `RollingUpdate` is a
+separate team decision; the production CI Role already has PodDisruptionBudget permission.
 
 ## Not done yet (week 13 plan)
 
-- H8: the failover test in staging ([docs/dev.md](../../docs/dev.md#containers-and-kubernetes), *Database
-  cluster*). Backups need an object store or VolumeSnapshots, which the cluster does not offer yet.
-- Production stays at 1 backend replica until rolling updates are tested in staging (H5); uploads are
-  already on the shared ReadWriteMany claim `belief-be-uploads-shared` (H6).
+- Database backups are not configured: the cluster has no available object store or VolumeSnapshots.
