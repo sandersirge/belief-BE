@@ -807,33 +807,48 @@ kubectl get pods -n ns-belief-staging -w
 kubectl get pvc -n ns-belief-staging
 ```
 
-**H5 rolling-update check.** Staging chart values now select two replicas and `RollingUpdate`. After those
-values are deployed, run a public health request loop during a backend restart:
+**H5 rolling-update check.** Staging chart values select two backend and two frontend replicas with
+`RollingUpdate` and `maxUnavailable: 0`. The following tests were run on 2026-12-02 in
+`ns-belief-staging`, with no pod restarts at the start:
 
-```bash
-sh scripts/test-rolling-update.sh ns-belief-staging https://belief.kubernetes.devops.cs.ut.ee/api/health
-```
+| Test | Started (UTC) | Finished (UTC) | Requests | Failed requests | Restarts after |
+| --- | --- | --- | ---: | ---: | --- |
+| Backend `/api/health` (image `e1cfa544`) | 21:53:18 | 21:53:42 | 49 | 0 | BE: 0 |
+| Backend `/api/posts` (image `e1cfa544`) | 21:53:52 | 21:54:23 | 62 | 0 | BE: 0 |
+| Frontend `/` (image `d6f0284c`) | 21:55:37 | 21:55:52 | 43 | 0 | FE: 0 |
 
-The script requires at least two Ready backend replicas, performs `kubectl rollout restart`, polls the
-health URL every 250 ms until rollout completes, and exits non-zero if any sample is not HTTP 200.
-
-**H5 rollout results (2 December 2026, UTC)**
-
-The tested image was `bc7ad2d0` (including !68). Each run used `kubectl rollout restart deployment/belief-be`
-with two replicas and `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`).
+**Earlier BE run (2 December 2026, UTC).** Image `bc7ad2d0` (including !68), two replicas, and
+`RollingUpdate` with `maxSurge: 1` and `maxUnavailable: 0`. Each run used
+`kubectl rollout restart deployment/belief-be`:
 
 | Endpoint | Started | Finished | Requests | Failed requests |
 | --- | --- | --- | ---: | ---: |
 | `/api/health` | `21:14:26` | `21:14:55` | 57 | 0 |
 | `/api/posts` | `21:15:11` | `21:15:51` | 80 | 0 |
 
-After both runs, the two backend pods were `1/1 Running` with 0 restarts. Their logs contained no
-`lock timeout` or `canceling statement` lines, and the Deployment rollout completed successfully.
+The earlier run ended with 0 pod restarts and no lock-error log lines. The script requires at least two
+Ready backend replicas, polls every 250 ms, and fails if any health response is not HTTP 200.
 
-Neither rollout had a failed request. The schema fix avoids normal-startup DDL locks by checking existing
-columns in `information_schema` and indexes in `pg_indexes`; `SET LOCAL lock_timeout = '5s'` bounds waits
-for genuinely missing legacy schema changes. The lock-timeout path itself was not tested: all columns and
-indexes already existed, so neither rollout needed to wait for a schema lock.
+Both backend runs used `scripts/test-rolling-update.sh` with the public staging URL. The frontend run
+used the same 250 ms polling loop while running `kubectl rollout restart deployment/belief-fe -n
+ns-belief-staging`. The FE run overlapped with the BE deploy of Helm revision 16 (image `6367bb5a`),
+which started at 21:55:34 UTC, three seconds before FE polling began; the BE pods were being replaced
+during that interval. The FE `/` result remains valid because Nginx serves that static path without
+depending on the backend. After the BE and FE runs, their pods were `1/1 Running` with 0 restarts. No
+`lock timeout` or `canceling statement` lines appeared in the backend logs.
+
+A feed tab was kept open during separate backend and frontend `rollout restart` operations. After the BE
+restart, a test post created in a second tab appeared in the open feed without a reload. The two tabs
+shared the same browser context; delivery across independent browser sessions was not tested. The test
+post was made private after verification. No post was created after the FE-only restart, so live event
+delivery after that restart is not claimed.
+
+**Schema startup locks.** Both `AuthRepository.ensure_schema()` and `PostsRepository.ensure_schema()` use
+the shared advisory lock and `SET LOCAL lock_timeout = '5s'` for DDL. They check existing indexes in
+`pg_indexes`; `PostsRepository` also checks columns in `information_schema`. This avoids normal-startup
+DDL locks and bounds waits for missing legacy objects. The 62-request `/api/posts` rollout had 0 failures
+and no lock-error logs. The timeout/failure path itself remains untested because all columns and indexes
+already existed, so no migration needed to wait for a schema lock.
 
 **Database cluster (week 13, H8).** PostgreSQL runs as a CloudNativePG `Cluster`, `cluster-postgresql`,
 created by the chart: a primary and a streaming replica on different nodes (`podAntiAffinityType:
