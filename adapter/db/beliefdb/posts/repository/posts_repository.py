@@ -8,8 +8,9 @@ Tests replace it with `create_autospec(PostsRepository)` fixtures rather than a
 second in-memory implementation.
 
 AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
-Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. See
-README.md#ai-usage.
+Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. The
+`pg_indexes` check in `ensure_schema` added by Sander Sirge with GitHub Copilot
+(Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
 """
 
 from typing import Any
@@ -18,7 +19,11 @@ from psycopg.rows import dict_row
 from psycopg.sql import SQL, Identifier
 
 from adapter.db.beliefdb.auth.repository.auth_repository import AuthRepository
-from adapter.db.beliefdb.connection import get_connection, lock_schema
+from adapter.db.beliefdb.connection import (
+    existing_indexes,
+    get_connection,
+    lock_schema,
+)
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 
 _CREATE_TABLE_SQL = """
@@ -113,10 +118,13 @@ class PostsRepository:
                     "ALTER TABLE votes ADD COLUMN IF NOT EXISTS user_id INTEGER "
                     "REFERENCES users(id) ON DELETE CASCADE"
                 )
-            cursor.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS votes_post_user_idx "
-                "ON votes (post_id, user_id) WHERE user_id IS NOT NULL"
-            )
+            if "votes_post_user_idx" not in existing_indexes(
+                cursor, ("votes_post_user_idx",)
+            ):
+                cursor.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS votes_post_user_idx "
+                    "ON votes (post_id, user_id) WHERE user_id IS NOT NULL"
+                )
             connection.commit()
 
     def create_post(

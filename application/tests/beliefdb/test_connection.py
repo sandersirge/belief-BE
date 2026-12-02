@@ -1,6 +1,10 @@
-"""Unit tests for the shared `get_connection()` helper."""
+"""Unit tests for the shared `get_connection()` helper.
 
-from unittest.mock import MagicMock
+AI assistance: the `lock_timeout` test updated by Sander Sirge with GitHub
+Copilot (Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
+"""
+
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -38,11 +42,12 @@ def test_get_connection_passes_a_connect_timeout(monkeypatch: pytest.MonkeyPatch
     connect.assert_called_once_with("postgresql://db/app", connect_timeout=1)
 
 
-def test_lock_schema_takes_a_transaction_scoped_advisory_lock():
+def test_lock_schema_takes_the_advisory_lock_then_limits_lock_waits():
     cursor = MagicMock()
 
     connection_module.lock_schema(cursor)
 
-    cursor.execute.assert_called_once_with(
-        "SELECT pg_advisory_xact_lock(%s)", (connection_module.SCHEMA_LOCK_KEY,)
-    )
+    assert cursor.execute.call_args_list == [
+        call("SELECT pg_advisory_xact_lock(%s)", (connection_module.SCHEMA_LOCK_KEY,)),
+        call("SET LOCAL lock_timeout = '5s'"),
+    ]
