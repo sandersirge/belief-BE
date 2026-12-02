@@ -67,11 +67,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         post_events.start(get_posts_repository())
         yield
     finally:  # pragma: no cover
-        post_events.stop()
-        post_count_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await post_count_task
-        metrics_server.shutdown()
+        try:
+            await post_events.shutdown()
+        finally:
+            post_count_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await post_count_task
+            metrics_server.shutdown()
 
 
 app = FastAPI(

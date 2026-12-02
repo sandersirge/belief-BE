@@ -46,6 +46,28 @@ CREATE TABLE IF NOT EXISTS votes (
     PRIMARY KEY (post_id, voter_id)
 )
 """
+_POSTS_COLUMN_MIGRATIONS = (
+    (
+        "title",
+        "ALTER TABLE posts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT ''",
+    ),
+    ("image_path", "ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_path TEXT"),
+    (
+        "owner_id",
+        "ALTER TABLE posts ADD COLUMN IF NOT EXISTS owner_id INTEGER "
+        "REFERENCES users(id) ON DELETE SET NULL",
+    ),
+    (
+        "is_private",
+        "ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_private BOOLEAN "
+        "NOT NULL DEFAULT false",
+    ),
+    (
+        "is_anonymous",
+        "ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_anonymous BOOLEAN "
+        "NOT NULL DEFAULT false",
+    ),
+)
 
 
 class PostsRepository:
@@ -54,10 +76,10 @@ class PostsRepository:
     def ensure_schema(self) -> None:
         """Create the `posts` and `votes` tables if they don't already exist.
 
-        Also adds the `title` and `image_path` columns to `posts` via
-        `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` for older tables that
-        pre-date them. `votes` holds one row per post/voter pair and backs
-        the per-voter upvote/downvote toggle behavior.
+        Adds columns to older tables when they are missing. Existing columns
+        are checked through `information_schema` so normal pod starts avoid
+        unnecessary `ALTER TABLE` locks. `votes` holds one row per post/voter
+        pair and backs the per-voter upvote/downvote toggle behavior.
 
         Safe to call on every application startup; intentionally plain
         `CREATE TABLE`/`ALTER TABLE ... IF NOT EXISTS` statements rather than
@@ -71,27 +93,26 @@ class PostsRepository:
             lock_schema(cursor)
             cursor.execute(_CREATE_TABLE_SQL)
             cursor.execute(
-                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS title TEXT NOT NULL "
-                "DEFAULT ''"
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = %s",
+                ("posts",),
             )
-            cursor.execute("ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_path TEXT")
-            cursor.execute(
-                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS owner_id INTEGER "
-                "REFERENCES users(id) ON DELETE SET NULL"
-            )
-            cursor.execute(
-                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_private BOOLEAN "
-                "NOT NULL DEFAULT false"
-            )
-            cursor.execute(
-                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_anonymous BOOLEAN "
-                "NOT NULL DEFAULT false"
-            )
+            posts_columns = {row[0] for row in cursor.fetchall()}
+            for column_name, statement in _POSTS_COLUMN_MIGRATIONS:
+                if column_name not in posts_columns:
+                    cursor.execute(statement)
             cursor.execute(_CREATE_VOTES_TABLE_SQL)
             cursor.execute(
-                "ALTER TABLE votes ADD COLUMN IF NOT EXISTS user_id INTEGER "
-                "REFERENCES users(id) ON DELETE CASCADE"
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = %s",
+                ("votes",),
             )
+            votes_columns = {row[0] for row in cursor.fetchall()}
+            if "user_id" not in votes_columns:
+                cursor.execute(
+                    "ALTER TABLE votes ADD COLUMN IF NOT EXISTS user_id INTEGER "
+                    "REFERENCES users(id) ON DELETE CASCADE"
+                )
             cursor.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS votes_post_user_idx "
                 "ON votes (post_id, user_id) WHERE user_id IS NOT NULL"

@@ -24,6 +24,14 @@ secretChecksum: ''
 
 backend:
   replicaCount: 1
+  strategy:
+    type: Recreate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  minReadySeconds: 5
+  preStopDelaySeconds: 5
+  terminationGracePeriodSeconds: 30
   # The browser origin served by the frontend's Ingress; used for CORS and the origin check. No
   # default: each environment's values file must set it, so a deploy without one fails instead of
   # getting another environment's origin.

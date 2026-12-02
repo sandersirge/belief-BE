@@ -214,6 +214,21 @@ def test_reload_clients_close_sockets_to_request_a_fresh_snapshot():
     asyncio.run(run())
 
 
+def test_shutdown_closes_sockets_and_cleans_up_workers():
+    async def run() -> None:
+        events = PostEvents()
+        websocket = _Socket()
+        await events.connect(websocket, 2, None, _auth_repository())
+
+        await events.shutdown()
+
+        assert websocket.close_code == 1001
+        assert not events._connections
+        assert not events._tasks
+
+    asyncio.run(run())
+
+
 def test_postgres_notification_reaches_only_websocket_viewers_with_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

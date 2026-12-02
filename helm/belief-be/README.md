@@ -55,6 +55,18 @@ production deploy (`scripts/helm-deploy.sh`); see [docs/dev.md](../../docs/dev.m
 The first Helm deploy into a namespace adopts the objects kubectl created there (`--take-ownership`,
 `--force-conflicts`); after that, a release that does not get ready rolls back by itself.
 
+## Graceful shutdown and rollout
+
+The backend runs Uvicorn in exec form with a 20-second graceful-shutdown timeout. On pod termination,
+the `preStop` hook waits 5 seconds for endpoint removal, then Kubernetes sends SIGTERM. The pod has a
+30-second termination grace period for the hook and Uvicorn to finish. Uvicorn handles WebSocket shutdown;
+FastAPI lifespan shutdown stops the listener and cleans up the tracked WebSocket workers. `minReadySeconds`
+is 5.
+
+The chart defaults to `Recreate`; staging overrides this with two replicas and `RollingUpdate`
+(`maxSurge: 1`, `maxUnavailable: 0`) now that H6 shared upload storage is available. The zero-failed-request
+`rollout restart` test is pending; production remains at one replica until the staging test passes.
+
 ## Not done yet (week 13 plan)
 
 - H8: the failover test in staging ([docs/dev.md](../../docs/dev.md#containers-and-kubernetes), *Database

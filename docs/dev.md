@@ -764,8 +764,9 @@ primary is a different case, a failover, described under *Database cluster* belo
 - **ReadWriteMany for images (week 13 plan, H6):** every backend pod mounts the same uploads volume,
   on any node, so a rolling update (H5) and a second replica no longer wait for the volume. Longhorn
   serves it over NFS from a share-manager pod in `longhorn-system`; if that pod restarts, image reads
-  and uploads pause until it is back, while the rest of the API keeps working. Until H5 switches the
-  strategy, the Deployment still uses `Recreate`, so every backend deploy has a short outage.
+  and uploads pause until it is back, while the rest of the API keeps working. Staging values configure
+  two replicas with `RollingUpdate`; production stays at one replica with `Recreate` until staging H5
+  validation passes.
 - **ReadWriteOnce for the database:** the database instances never share a volume: CloudNativePG
   creates one per instance and replaces instances one at a time.
 - **Images:** the backend stores each image through `adapter/storage/image_store.py` under the key the
@@ -775,9 +776,9 @@ primary is a different case, a failover, described under *Database cluster* belo
   MinIO operator in the cluster can't run, because MinIO no longer publishes free public images. A
   ReadWriteMany volume needs no code change: `image_store.py` keeps writing files.
 - **Applied by hand:** the uploads claim in `k8s/storage/` is applied once with a personal account, like
-  `k8s/rbac/`, so the pipeline can never delete it. CloudNativePG creates the database volumes, and the
-  `Cluster` that owns them is never deleted by Helm (see *Database cluster* below). Deleting a pod or
-  Deployment keeps the data; deleting a claim or the namespace deletes it. There are no backups yet.
+  `k8s/rbac/`, so the pipeline can never delete stored data. CloudNativePG creates the database volumes,
+  and the `Cluster` that owns them is never deleted by Helm (see *Database cluster* below). Deleting a
+  pod or Deployment keeps the data; deleting a claim or the namespace deletes it. There are no backups yet.
 
 The files name no namespace, so the same ones serve staging and production:
 
@@ -804,6 +805,23 @@ kubectl delete pod -n ns-belief-staging -l app=belief-be
 kubectl get pods -n ns-belief-staging -w
 kubectl get pvc -n ns-belief-staging
 ```
+
+**H5 rolling-update check.** Staging chart values now select two replicas and `RollingUpdate`. After those
+values are deployed, run a public health request loop during a backend restart:
+
+```bash
+sh scripts/test-rolling-update.sh ns-belief-staging https://belief.kubernetes.devops.cs.ut.ee/api/health
+```
+
+The script requires at least two Ready backend replicas, performs `kubectl rollout restart`, polls the
+health URL every 250 ms until rollout completes, and exits non-zero if any sample is not HTTP 200. Record
+the start/end time, request count and failed count below after running it; no live result is claimed yet.
+
+**Schema startup locks.** `PostsRepository.ensure_schema()` takes the shared advisory lock, reads existing
+columns from `information_schema`, and only runs `ALTER TABLE ... ADD COLUMN` for missing legacy columns.
+Normal restarts and rollouts therefore do not issue no-op `ALTER TABLE` statements against `posts` or
+`votes`. The repository test verifies this path; the updated code has not yet been deployed for a live
+schema-lock measurement.
 
 **Database cluster (week 13, H8).** PostgreSQL runs as a CloudNativePG `Cluster`, `cluster-postgresql`,
 created by the chart: a primary and a streaming replica on different nodes (`podAntiAffinityType:
