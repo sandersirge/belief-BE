@@ -32,6 +32,21 @@ kubectl create secret generic belief-db-app -n "$namespace" --type=kubernetes.io
 # Only a hash reaches the chart: a changed value changes the pod template, so the backend restarts.
 secret_checksum=$(printf '%s\n' "$K8S_POSTGRES_PASSWORD" | sha256sum | cut -d' ' -f1)
 
+# The backend Deployment was first created with kubectl apply, whose field manager still co-owns fields
+# the chart has since dropped (DATABASE_URL's old valueFrom). Server-side apply removes a dropped field
+# only when Helm is its sole owner, so forget kubectl's ownership; Helm then removes what it no longer sets.
+# One entry per patch; the test op makes the patch fail rather than remove another manager's entry.
+for _ in 1 2 3; do
+  csa_index=$(kubectl get deployment belief-be -n "$namespace" --ignore-not-found --show-managed-fields \
+    -o jsonpath='{range .metadata.managedFields[*]}{.manager}{"\n"}{end}' |
+    grep -n -x kubectl-client-side-apply | head -n1 | cut -d: -f1 || true)
+  [ -n "$csa_index" ] || break
+  csa_path="/metadata/managedFields/$((csa_index - 1))"
+  kubectl patch deployment belief-be -n "$namespace" --type=json -p "[
+    {\"op\":\"test\",\"path\":\"$csa_path/manager\",\"value\":\"kubectl-client-side-apply\"},
+    {\"op\":\"remove\",\"path\":\"$csa_path\"}]"
+done
+
 # The first Helm deploy into a namespace adopts the objects kubectl created before (--take-ownership).
 # If that first install failed, --rollback-on-failure would uninstall the release and delete the adopted
 # objects, so automatic rollback is used only once a release exists, and adoption only before that.
