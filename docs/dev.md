@@ -16,6 +16,7 @@
 - [Tooling status](#tooling-status)
 - [Run tests](#run-tests)
 - [View metrics](#view-metrics)
+- [View traces](#view-traces)
 - [Update dependencies](#update-dependencies)
 - [Run smoke tests](#run-smoke-tests)
 - [Run code coverage](#run-code-coverage)
@@ -381,6 +382,57 @@ deploy and commit times. Locally they report `unknown` and 0.
 Tests never open the port: `testsupport/metrics.py` provides a
 `recorded_metrics` fixture that records into an in-memory reader, e.g.
 `recorded_metrics.value("belief.votes", direction="up")`.
+
+## View traces
+
+Staging and production send one trace per HTTP request to the team's VictoriaTraces tenant (week 14).
+In Grafana (team organisation), open **Drilldown → Traces** or **Explore** with the **VictoriaTraces
+(Tempo)** datasource and filter on the service name: `backend-staging` or `backend-prod`. Traces are kept
+for **3 days**, so save screenshots and trace IDs that an analysis needs right away.
+
+**Approach: the SDK set up in code** (week 14 page, approach A), in `application/telemetry.py`, next to the
+metrics pipeline that already used the OpenTelemetry SDK. Reasons: the backend already serves its own
+`/metrics` on port 9464, the port auto-instrumentation would take by default; FastAPI has OpenTelemetry
+support built in, so the request spans need no extra package; and every choice (what is traced, what is
+dropped) is visible in the code instead of in an agent.
+
+What a trace contains:
+
+| Span                                                     | From                                                                                    | Notes                                                                                                                                                                      |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /posts`, `POST /posts/{post_id}/upvote`, … (SERVER) | FastAPI's built-in telemetry (`telemetry={"tracing": True}` in `belief_application.py`) | One per request; the probes `/healthz`, `/readyz` and `/health` and the `/ws/posts` WebSocket (its span would last as long as the connection) are excluded (`is_untraced`) |
+| `SELECT`, `INSERT`, `UPDATE` … (CLIENT)                  | `opentelemetry-instrumentation-psycopg`                                                 | Every query as a child of its request, with the SQL text (placeholders, never the values)                                                                                  |
+| `cast-vote` (INTERNAL)                                   | `adapter/observability/belief_tracing.py`, used by the upvote and downvote endpoints    | Custom span around the vote: `post.id`, `vote.direction`, `vote.result` (`recorded`, `removed` or `not_found`); an exception is recorded on it and marks it as an error    |
+
+`cast-vote` is there because voting is the backend's busiest write: one request locks the post row, reads
+the voter's previous vote and then inserts, deletes or switches it. The span groups those queries and says
+what the vote did, which the request span alone does not.
+
+**Only requests start traces.** A query outside a request (the readiness probe's `SELECT 1` every 5 s,
+the post-count refresh every minute, the `LISTEN` listener) would otherwise become a trace of its own and
+hide the real requests. `RequestRootSampler` keeps a trace only when its first span is a request (SERVER)
+span, and `ParentBased` makes every span inside a request follow it.
+
+**Exporter configuration.** Nothing about the destination is in the code: the Helm chart's
+`belief-be-config` ConfigMap sets the standard variables, and the SDK reads them.
+
+| Variable                                      | Value                                                                       | Why                                                                                                                 |
+| --------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `OTEL_TRACES_EXPORTER`                        | `otlp`                                                                      | Without it (local runs, tests) `start_tracing` is never called and nothing is exported                              |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`          | `https://metrics.kubernetes.devops.cs.ut.ee/belife/opentelemetry/v1/traces` | `belife` is the team slug, as in the `agent.victoriametrics.io/team` annotation; the endpoint has no authentication |
+| `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`          | `http/protobuf`                                                             | The only protocol accepted (no gRPC)                                                                                |
+| `OTEL_SERVICE_NAME`                           | `backend-staging` / `backend-prod`                                          | Both environments share one tenant; `tracing.serviceName` in `values-staging.yaml` / `values-prod.yaml`             |
+| `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `none`                                                                      | Metrics are scraped from `/metrics`; logs are not accepted                                                          |
+
+Spans leave the pod in batches (`BatchSpanProcessor`); the provider is shut down at the end of the FastAPI
+lifespan, so the last spans are sent before the pod stops. Set `tracing.enabled: false` in a values file to
+turn tracing off.
+
+**Checking it.** Open one trace of `GET /posts`: its `SELECT` spans must be children of the request span,
+each with its own duration. Vote on a post and find its `cast-vote` span with the three attributes.
+
+Tests never export: `testsupport/traces.py` provides a `recorded_spans` fixture that records the custom
+spans in memory, e.g. `recorded_spans.named("cast-vote")`.
 
 ## Update dependencies
 
@@ -828,8 +880,11 @@ ReadWriteOnce claim `belief-be-uploads`. `k8s/oneoff/copy-uploads-to-shared.yaml
 `belief-be-uploads-shared` while the backend keeps running (the Job runs on the backend's node and mounts
 the old volume read-only); the commands are in the file. The Job fails unless `diff -r` finds the copy
 identical. Nobody uploads between the copy and the deploy that switches the chart to the new claim. After
-that deploy, open an old post's image to check it, then delete the old claim by hand:
-`kubectl delete pvc belief-be-uploads -n ns-belief-staging`. Production never had the old claim.
+that deploy, open an old post's image to check it, then delete by hand, the Job first: its finished pod
+still mounts the old claim, and Kubernetes keeps a claim in `Terminating` while any pod uses it.
+`kubectl delete job copy-uploads-to-shared -n ns-belief-staging`, then
+`kubectl delete pvc belief-be-uploads -n ns-belief-staging` (done on 2 December). Production never had
+the old claim.
 
 To check that uploads survive, create a post with an image, then delete the backend pod and wait until
 it is Ready again. The post and its image must still be there, and the claim keeps its age. Losing a

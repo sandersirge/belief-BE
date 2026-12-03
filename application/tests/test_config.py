@@ -22,6 +22,7 @@ from application.config import (
     get_metrics_port,
     get_public_base_url,
     get_session_cookie_secure,
+    get_tracing_enabled,
     get_upload_dir,
 )
 
@@ -154,3 +155,23 @@ def test_build_info_ignores_blank_or_malformed_values(monkeypatch) -> None:
     assert get_app_version() == "unknown"
     assert get_app_deployed_at() == 0
     assert get_app_commit_timestamp() == 0
+
+
+def test_tracing_is_off_without_an_otlp_endpoint(monkeypatch) -> None:
+    monkeypatch.delenv("OTEL_TRACES_EXPORTER", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    assert get_tracing_enabled() is False
+
+    monkeypatch.setenv("OTEL_TRACES_EXPORTER", "otlp")
+    assert get_tracing_enabled() is False
+
+
+def test_tracing_is_on_with_the_otlp_exporter_and_an_endpoint(monkeypatch) -> None:
+    monkeypatch.setenv("OTEL_TRACES_EXPORTER", "otlp")
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://example.test/v1/traces"
+    )
+    assert get_tracing_enabled() is True
+
+    monkeypatch.setenv("OTEL_TRACES_EXPORTER", "none")
+    assert get_tracing_enabled() is False

@@ -8,14 +8,16 @@ AI assistance: first version generated with Claude (Anthropic), then reviewed,
 run and tested by the developer; later changes by the team, those by Georg
 Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
 assisting. The 503 handler for database outages added by Sander Sirge with
-GitHub Copilot (Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
+GitHub Copilot (Claude Opus 5.5, Dec 2026). Request tracing (week 14) added by
+Ralf Andreas Vendel with Claude (Anthropic, Dec 2026). See README.md#ai-usage.
 """
 
 import asyncio
 import contextlib
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, MutableMapping
 from contextlib import asynccontextmanager
+from typing import Any
 
 import psycopg
 from fastapi import FastAPI, Request
@@ -41,19 +43,40 @@ from application.config import (
     get_metrics_host,
     get_metrics_port,
     get_session_cookie_secure,
+    get_tracing_enabled,
 )
-from application.telemetry import refresh_post_count, start_metrics_server
+from application.telemetry import (
+    refresh_post_count,
+    start_metrics_server,
+    start_tracing,
+    stop_tracing,
+)
+
+# Kubernetes calls the probes every few seconds; as traces they would hide the
+# requests users make. A WebSocket connection's span would last as long as the
+# connection, minutes or hours, and skew the latency overview. /metrics is
+# served on its own port, outside FastAPI.
+UNTRACED_PATHS = frozenset({"/healthz", "/readyz", "/health", "/ws/posts"})
+
+
+def is_untraced(scope: MutableMapping[str, Any]) -> bool:
+    """Return True for probes and the live feed, which FastAPI then does not trace."""
+    return scope.get("path") in UNTRACED_PATHS
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Prepare storage and metrics before serving requests.
 
-    Ensures account, session, post, and vote tables exist with a plain
-    `CREATE TABLE IF NOT EXISTS`, not a migration tool — see `docs/design.md`
-    for why that's the right amount of tooling for now. Then serves
-    Prometheus metrics on their own loopback-only port until shutdown.
+    Starts request tracing when the environment configures an OTLP endpoint
+    (staging and production). Ensures account, session, post, and vote tables
+    exist with a plain `CREATE TABLE IF NOT EXISTS`, not a migration tool — see
+    `docs/design.md` for why that's the right amount of tooling for now. Then
+    serves Prometheus metrics on their own loopback-only port until shutdown.
     """
+    tracer_provider = (  # pragma: no cover
+        start_tracing() if get_tracing_enabled() else None
+    )
     get_posts_repository().ensure_schema()  # pragma: no cover
     metrics_server = start_metrics_server(  # pragma: no cover
         get_metrics_host(), get_metrics_port()
@@ -76,6 +99,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             with contextlib.suppress(asyncio.CancelledError):
                 await post_count_task
             metrics_server.shutdown()
+            if tracer_provider is not None:
+                stop_tracing(tracer_provider)
 
 
 app = FastAPI(
@@ -83,14 +108,18 @@ app = FastAPI(
     version="0.1.0",
     description="BELIEF backend with accounts, posts, and live feed updates.",
     lifespan=lifespan,
-    # FastAPI's built-in OpenTelemetry support records the standard HTTP
-    # duration histogram and active-requests gauge through the global meter
-    # provider installed in `lifespan`. Tracing and log export are not set up.
+    # FastAPI's built-in OpenTelemetry support creates one SERVER span per
+    # request through the global tracer provider (a no-op until `start_tracing`
+    # installs it); probes are not traced. Its built-in HTTP metrics are off:
+    # they would duplicate our own latency and traffic metrics, which the SLOs,
+    # dashboards and autoscaler use (week 14). Log export is not set up.
     telemetry={
-        "metrics": True,
-        "tracing": False,
+        "metrics": False,
+        "tracing": True,
         "logs": False,
         "operation_spans": False,
+        "auto_configure": False,
+        "exclude": is_untraced,
     },
 )
 

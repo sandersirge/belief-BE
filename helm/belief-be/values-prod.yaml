@@ -10,3 +10,5 @@ backend:
   replicaCount: 2
   strategy:
     type: RollingUpdate
+tracing:
+  serviceName: backend-prod

@@ -51,6 +51,14 @@ backend:
       cpu: 500m
       memory: 256Mi
 
+# Request tracing (week 14). Staging and production send to the same team tenant and are told apart
+# by service name, so each environment's values file sets serviceName. The team slug in the URL is the
+# same as the agent.victoriametrics.io/team annotation; the endpoint has no authentication.
+tracing:
+  enabled: true
+  endpoint: https://metrics.kubernetes.devops.cs.ut.ee/belife/opentelemetry/v1/traces
+  serviceName: ''
+
 # The application database inside the CloudNativePG cluster below. The backend builds DATABASE_URL
 # from these values and the password in cnpg.appSecret.
 database:

@@ -3,7 +3,8 @@
 AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
 Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. The
 database-outage test added by Sander Sirge with GitHub Copilot (Claude Opus 5.5,
-Dec 2026). See README.md#ai-usage.
+Dec 2026). The `cast-vote` span tests added by Ralf Andreas Vendel with Claude
+(Anthropic, Dec 2026). See README.md#ai-usage.
 """
 
 import time
@@ -21,6 +22,7 @@ from application.belief_application import app
 from testsupport.http import SignIn
 from testsupport.metrics import RecordedMetrics
 from testsupport.repositories import MakePost
+from testsupport.traces import RecordedSpans
 
 OWNER = AccountEntity(id=1, username="test_user")
 OTHER = AccountEntity(id=2, username="other_user")
@@ -507,3 +509,43 @@ def test_websocket_is_closed_after_its_session_is_revoked(
         other.post("/posts", data={"title": "Title", "content": "Update"})
         with pytest.raises(WebSocketDisconnect):
             websocket.receive_json()
+
+
+@pytest.mark.parametrize(
+    ("direction", "user_vote", "result"),
+    [
+        ("upvote", "up", "recorded"),
+        ("upvote", None, "removed"),
+        ("downvote", "down", "recorded"),
+    ],
+)
+def test_vote_is_traced_as_a_cast_vote_span(
+    owner: TestClient,
+    posts_repository: MagicMock,
+    make_post: MakePost,
+    recorded_spans: RecordedSpans,
+    direction: str,
+    user_vote: str | None,
+    result: str,
+):
+    getattr(posts_repository, direction).return_value = make_post(user_vote=user_vote)
+
+    assert owner.post(f"/posts/1/{direction}").status_code == 200
+
+    [span] = recorded_spans.named("cast-vote")
+    assert dict(span.attributes or {}) == {
+        "post.id": 1,
+        "vote.direction": direction[:-4],
+        "vote.result": result,
+    }
+
+
+def test_vote_on_a_missing_post_is_traced_as_not_found(
+    owner: TestClient, posts_repository: MagicMock, recorded_spans: RecordedSpans
+):
+    posts_repository.upvote.return_value = None
+
+    assert owner.post("/posts/999999/upvote").status_code == 404
+
+    [span] = recorded_spans.named("cast-vote")
+    assert (span.attributes or {})["vote.result"] == "not_found"

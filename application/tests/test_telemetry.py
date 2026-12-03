@@ -6,6 +6,10 @@ from collections.abc import Iterator
 from unittest.mock import MagicMock
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
+from opentelemetry.trace import SpanKind
 
 from adapter.observability.belief_metrics import METER_NAME, BeliefMetrics
 from application import telemetry
@@ -116,3 +120,50 @@ def test_post_count_refresh_keeps_last_value_on_failure():
     asyncio.run(_run_refresher(metrics_, [3, ConnectionError("db down")]))
 
     metrics_.set_post_count.assert_called_once_with(3)
+
+
+def test_request_root_sampler_traces_requests_and_their_queries_only():
+    exporter = InMemorySpanExporter()
+    provider = telemetry.build_tracer_provider(exporter)
+    tracer = provider.get_tracer("test")
+
+    with tracer.start_as_current_span("SELECT", kind=SpanKind.CLIENT):
+        pass  # a query outside any request, like the readiness probe's
+    with (
+        tracer.start_as_current_span("GET /posts", kind=SpanKind.SERVER),
+        tracer.start_as_current_span("SELECT", kind=SpanKind.CLIENT),
+    ):
+        pass
+    provider.force_flush()
+
+    names = [(span.name, span.kind) for span in exporter.get_finished_spans()]
+    assert names == [("SELECT", SpanKind.CLIENT), ("GET /posts", SpanKind.SERVER)]
+    provider.shutdown()
+
+
+def test_tracer_provider_takes_the_service_name_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "backend-staging")
+
+    provider = telemetry.build_tracer_provider(InMemorySpanExporter())
+
+    assert provider.resource.attributes["service.name"] == "backend-staging"
+    provider.shutdown()
+
+
+def test_start_and_stop_tracing_install_and_remove_the_pipeline(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    set_tracer_provider = MagicMock()
+    instrumentor = MagicMock()
+    monkeypatch.setattr(telemetry.trace, "set_tracer_provider", set_tracer_provider)
+    monkeypatch.setattr(telemetry, "PsycopgInstrumentor", lambda: instrumentor)
+    monkeypatch.setattr(telemetry, "OTLPSpanExporter", InMemorySpanExporter)
+
+    provider = telemetry.start_tracing()
+    telemetry.stop_tracing(provider)
+
+    set_tracer_provider.assert_called_once_with(provider)
+    instrumentor.instrument.assert_called_once_with(tracer_provider=provider)
+    instrumentor.uninstrument.assert_called_once_with()

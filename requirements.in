@@ -15,3 +15,6 @@ opentelemetry-api==1.45.2
 opentelemetry-sdk==1.45.2
 # Pre-release versioning only: the Python Prometheus exporter has no 1.x yet.
 opentelemetry-exporter-prometheus==0.66b2
+# Tracing (week 14): spans exported over OTLP/HTTP, and PostgreSQL queries as child spans.
+opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-instrumentation-psycopg==0.66b2

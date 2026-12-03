@@ -408,24 +408,21 @@ from the application port (8000). This section is the canonical metrics
 catalogue; shared monitoring rules are in the
 shared [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
 
-| Prometheus name                        | OTel instrument (type)                                 | Measures                                                                | Labels                                                                                                                                                                          |
-| -------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `belief_votes_total`                   | `belief.votes` (Counter)                               | Accepted upvote/downvote actions (including toggles and switches)       | `direction` = `up` \| `down`                                                                                                                                                    |
-| `belief_logins_total`                  | `belief.logins` (Counter)                              | Login attempts                                                          | `result` = `success` \| `failure`                                                                                                                                               |
-| `belief_websocket_connections`         | `belief.websocket.connections` (UpDownCounter → gauge) | Currently open `/ws/posts` connections                                  | none                                                                                                                                                                            |
-| `belief_post_image_size_bytes`         | `belief.post.image.size` (Histogram, bytes)            | Size of each image accepted with a new post                             | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif`                                                                                                     |
-| `belief_http_request_duration_seconds` | `belief.http.request.duration` (Histogram, seconds)    | **Latency**: time to handle each HTTP request (our middleware)          | `route` (template, or `unmatched`), `method`                                                                                                                                    |
-| `http_requests_total`                  | `http.requests` (Counter)                              | **Traffic**: handled HTTP requests                                      | `route`, `method`, `status_class` = `2xx` \| `3xx` \| `4xx` \| `5xx`                                                                                                            |
-| `http_request_errors_total`            | `http.request.errors` (Counter)                        | **Errors**: requests answered with a 5xx status, health checks excluded | none (exported at 0 from startup)                                                                                                                                               |
-| `belief_posts`                         | `belief.posts` (ObservableGauge)                       | Posts stored in PostgreSQL, refreshed in the background every 60 s      | none                                                                                                                                                                            |
-| `http_server_request_duration_seconds` | `http.server.request.duration` (Histogram, seconds)    | Duration of every HTTP request (FastAPI built-in)                       | `http_request_method`, `http_route` (route template, e.g. `/posts/{post_id}/upvote`; empty if unmatched), `http_response_status_code`, `url_scheme`, `network_protocol_version` |
-| `http_server_active_requests`          | `http.server.active_requests` (UpDownCounter → gauge)  | In-flight HTTP requests (FastAPI built-in)                              | `http_request_method`, `url_scheme`                                                                                                                                             |
-| `app_build_info`                       | `app.build.info` (Gauge)                               | Always 1; names the running build                                       | `version` = the deployed commit's short SHA (one value per deploy)                                                                                                              |
-| `app_deploy_timestamp_seconds`         | `app.deploy.timestamp` (Gauge, seconds)                | Unix time the running version was deployed                              | none                                                                                                                                                                            |
-| `app_commit_timestamp_seconds`         | `app.commit.timestamp` (Gauge, seconds)                | Unix time of the deployed commit                                        | none                                                                                                                                                                            |
+| Prometheus name                        | OTel instrument (type)                                 | Measures                                                                | Labels                                                                      |
+| -------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `belief_votes_total`                   | `belief.votes` (Counter)                               | Accepted upvote/downvote actions (including toggles and switches)       | `direction` = `up` \| `down`                                                |
+| `belief_logins_total`                  | `belief.logins` (Counter)                              | Login attempts                                                          | `result` = `success` \| `failure`                                           |
+| `belief_websocket_connections`         | `belief.websocket.connections` (UpDownCounter → gauge) | Currently open `/ws/posts` connections                                  | none                                                                        |
+| `belief_post_image_size_bytes`         | `belief.post.image.size` (Histogram, bytes)            | Size of each image accepted with a new post                             | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif` |
+| `belief_http_request_duration_seconds` | `belief.http.request.duration` (Histogram, seconds)    | **Latency**: time to handle each HTTP request (our middleware)          | `route` (template, or `unmatched`), `method`                                |
+| `http_requests_total`                  | `http.requests` (Counter)                              | **Traffic**: handled HTTP requests                                      | `route`, `method`, `status_class` = `2xx` \| `3xx` \| `4xx` \| `5xx`        |
+| `http_request_errors_total`            | `http.request.errors` (Counter)                        | **Errors**: requests answered with a 5xx status, health checks excluded | none (exported at 0 from startup)                                           |
+| `belief_posts`                         | `belief.posts` (ObservableGauge)                       | Posts stored in PostgreSQL, refreshed in the background every 60 s      | none                                                                        |
+| `app_build_info`                       | `app.build.info` (Gauge)                               | Always 1; names the running build                                       | `version` = the deployed commit's short SHA (one value per deploy)          |
+| `app_deploy_timestamp_seconds`         | `app.deploy.timestamp` (Gauge, seconds)                | Unix time the running version was deployed                              | none                                                                        |
+| `app_commit_timestamp_seconds`         | `app.commit.timestamp` (Gauge, seconds)                | Unix time of the deployed commit                                        | none                                                                        |
 
-Every series also carries `otel_scope_name` (`belief` for our instruments,
-`fastapi` for the built-in ones), and `target_info{service_name="belief-backend"}`
+Every series also carries `otel_scope_name` (`belief`), and `target_info{service_name="belief-backend"}`
 names the service. The registry also includes the standard `process_*` and
 `python_*` collectors.
 
@@ -436,7 +433,7 @@ are a gauge (an OTel UpDownCounter incremented on connect and decremented once
 on disconnect). Request duration and image size are distributions where
 averages hide outliers, so they are histograms: `histogram_quantile()` gives p95
 latency or upload size. Durations are recorded in seconds and sizes in bytes;
-both histograms use explicit boundaries (FastAPI: 0.005 … 10 s; images: 10 kB …
+both histograms use explicit boundaries (requests: 0.005 … 10 s; images: 10 kB …
 10 MiB, the upload limit) because the SDK's millisecond-style defaults
 (0, 5, 10, 25 … 10000) would put every observation in one bucket.
 
@@ -458,9 +455,13 @@ total.
 `application/belief_application.py`, registered last so it is the outermost one
 and also sees requests the origin check rejects; an unhandled exception counts
 as a 500. Saturation is read from the pod's CPU and memory in Grafana. The
-latency histogram is exported as `belief_http_request_duration_seconds`, so it
-does not collide with FastAPI's built-in `http_server_request_duration_seconds`;
-its name, labels and buckets are ours and do not change with FastAPI. Errors are
+latency histogram is exported as `belief_http_request_duration_seconds`; its
+name, labels and buckets are ours and do not change with FastAPI. FastAPI's
+built-in HTTP metrics (`http_server_request_duration_seconds`,
+`http_server_active_requests`) measured the same requests a second time; they
+are switched off since week 14 (`telemetry={"metrics": False}`), so each thing
+has one metric. FastAPI still creates the request spans for tracing; see
+[dev.md](dev.md#view-traces). Errors are
 counted by `http_request_errors_total`, which goes up by one for every 5xx
 response. 4xx responses are expected client behaviour (a visitor's `/auth/me`
 returns 401), so they are not counted as errors, and neither are the health checks
@@ -566,24 +567,25 @@ belief_logins_total{otel_scope_name="belief",result="failure"} 0.0
 # HELP belief_websocket_connections Currently open post-feed WebSocket connections.
 # TYPE belief_websocket_connections gauge
 belief_websocket_connections{otel_scope_name="belief"} 1.0
-# HELP http_server_request_duration_seconds Duration of HTTP server requests.
-# TYPE http_server_request_duration_seconds histogram
-http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.005",otel_scope_name="fastapi",url_scheme="https"} 0.0
-http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.01",otel_scope_name="fastapi",url_scheme="https"} 6.0
-http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="0.025",otel_scope_name="fastapi",url_scheme="https"} 9.0
-http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/posts",le="+Inf",otel_scope_name="fastapi",url_scheme="https"} 9.0
-http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/posts",otel_scope_name="fastapi",url_scheme="https"} 9.0
-http_server_request_duration_seconds_sum{http_request_method="GET",http_response_status_code="200",http_route="/posts",otel_scope_name="fastapi",url_scheme="https"} 0.08449104498140514
-http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="401",http_route="/auth/me",otel_scope_name="fastapi",url_scheme="https"} 4.0
-http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/uploads/{image_path}",otel_scope_name="fastapi",url_scheme="https"} 21.0
+# HELP belief_http_request_duration_seconds Time to handle an HTTP request, by route and method.
+# TYPE belief_http_request_duration_seconds histogram
+belief_http_request_duration_seconds_bucket{le="0.005",method="GET",otel_scope_name="belief",route="/posts"} 0.0
+belief_http_request_duration_seconds_bucket{le="0.01",method="GET",otel_scope_name="belief",route="/posts"} 6.0
+belief_http_request_duration_seconds_bucket{le="0.025",method="GET",otel_scope_name="belief",route="/posts"} 9.0
+belief_http_request_duration_seconds_bucket{le="+Inf",method="GET",otel_scope_name="belief",route="/posts"} 9.0
+belief_http_request_duration_seconds_count{method="GET",otel_scope_name="belief",route="/posts"} 9.0
+belief_http_request_duration_seconds_sum{method="GET",otel_scope_name="belief",route="/posts"} 0.08449104498140514
+# HELP http_requests_total Handled HTTP requests, by route, method and status class.
+# TYPE http_requests_total counter
+http_requests_total{method="GET",otel_scope_name="belief",route="/posts",status_class="2xx"} 9.0
+http_requests_total{method="GET",otel_scope_name="belief",route="/auth/me",status_class="4xx"} 4.0
+http_requests_total{method="GET",otel_scope_name="belief",route="/uploads/{image_path}",status_class="2xx"} 21.0
 ```
 
 Reading it: the open browser tab holds one WebSocket connection; nine feed
 loads averaged about 9 ms (`_sum / _count`), six of them under 10 ms; images
 are labelled by the route template `/uploads/{image_path}`, never by file name;
 and the counters are exported at 0 before anyone has voted or logged in.
-`url_scheme="https"` comes from Nginx's forwarded protocol, and a direct local request
-shows up as `url_scheme="http"`.
 
 `belief_post_image_size_bytes` appears after the first image upload (histograms
 cannot be pre-initialized). How to view metrics locally is in

@@ -1,7 +1,8 @@
-"""Tests for the app-level request-metrics middleware.
+"""Tests for the app-level request-metrics middleware and the traced paths.
 
 AI assistance: written with Claude (Anthropic, Nov 2026), then reviewed, run
-and tested by the developer. See README.md#ai-usage.
+and tested by the developer; the traced-paths test added by Ralf Andreas
+Vendel with Claude (Anthropic, Dec 2026). See README.md#ai-usage.
 """
 
 from collections.abc import Iterator
@@ -10,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from adapter.web.belief.health.health_controller import get_health_check_usecase
-from application.belief_application import app
+from application.belief_application import app, is_untraced
 from testsupport.metrics import RecordedMetrics
 
 
@@ -65,3 +66,17 @@ def test_unhandled_exceptions_count_as_server_errors(
     assert _requests(recorded_metrics, "/health", "5xx") == 1
     # A failing health check is not a failed user request.
     assert recorded_metrics.value("http.request.errors") == 0
+
+
+@pytest.mark.parametrize(
+    ("path", "untraced"),
+    [
+        ("/healthz", True),
+        ("/readyz", True),
+        ("/health", True),
+        ("/ws/posts", True),
+        ("/posts", False),
+    ],
+)
+def test_probes_and_the_live_feed_are_left_out_of_tracing(path: str, untraced: bool):
+    assert is_untraced({"type": "http", "path": path}) is untraced

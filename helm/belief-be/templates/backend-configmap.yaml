@@ -15,3 +15,13 @@ data:
   # ClusterIP Service; the Ingress routes to the frontend, never to the metrics port.
   METRICS_HOST: 0.0.0.0
   METRICS_PORT: {{ .Values.backend.metricsPort | quote }}
+  {{- if .Values.tracing.enabled }}
+  # Request traces to VictoriaTraces (week 14), through the standard OpenTelemetry variables that the
+  # SDK reads. Only traces are pushed: metrics are still scraped from /metrics, and logs are not accepted.
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: {{ .Values.tracing.endpoint | quote }}
+  OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: http/protobuf
+  OTEL_SERVICE_NAME: {{ required "tracing.serviceName is required: use -f values-staging.yaml or values-prod.yaml" .Values.tracing.serviceName | quote }}
+  OTEL_METRICS_EXPORTER: none
+  OTEL_LOGS_EXPORTER: none
+  {{- end }}
