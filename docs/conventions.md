@@ -129,7 +129,7 @@ and are registered by the root `conftest.py`:
   in-memory reader; `value(name, **labels)` and `histogram(name, **labels)`
   read back what the test recorded.
 
-Import fixture *types* (`MakePost`, `FakeDb`, `SignIn`, `RecordedMetrics`) from `testsupport`,
+Import fixture _types_ (`MakePost`, `FakeDb`, `SignIn`, `RecordedMetrics`) from `testsupport`,
 never from a `conftest.py`. Mocks can't prove that the SQL itself behaves as
 intended (e.g. vote toggling against real rows); check that manually against
 the local dev database when changing queries.
@@ -156,7 +156,7 @@ owner identifiers.
   OpenTelemetry API, and record them from web adapters through
   `get_metrics()`. Core usecases do not record metrics.
 - Labels must come from a small, fixed set (`direction`, `result`,
-  `content_type`, route *templates*). Never label with usernames, user/post/
+  `content_type`, route _templates_). Never label with usernames, user/post/
   session ids, raw URLs, error messages or timestamps.
 - Record durations in seconds (`unit="s"`) and sizes in bytes (`unit="By"`),
   and give every histogram explicit bucket boundaries in that unit.
