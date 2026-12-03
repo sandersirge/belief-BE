@@ -1,7 +1,8 @@
 # AI assistance: pipeline first generated with Claude (Anthropic); Ralf Andreas Vendel's changes
 # were made with GitHub Copilot (auto mode, GPT-6) assisting; the secrets-scan and log-scan jobs
 # and deploy timestamps were written with Claude Code (Oct 2026), and build-image, the Kubernetes
-# jobs and shared templates, and the Helm validation and deploy jobs (week 13), in Nov 2026.
+# jobs and shared templates, and the Helm validation and deploy jobs (week 13), in Nov 2026;
+# smoke-production-kubernetes with GitHub Copilot (Claude Opus 5.5, Dec 2026).
 # Reviewed and run by the team; see README.md#ai-usage.
 #
 # The former VM jobs are archived in belief-docs (docs/archive/vm-deployment).
@@ -263,6 +264,21 @@ deploy-production-kubernetes:
   when: manual
   script:
     - sh scripts/helm-deploy.sh prod
+
+# Checks production through its public address once the button above has deployed it. needs: keeps it
+# waiting for that manual job: without it, it would run in every main pipeline, also when nobody deployed.
+# The address is the FE's Ingress, so on the very first production deploy, before the FE is there, it
+# fails; retry it after the FE deploy.
+smoke-production-kubernetes:
+  extends: .on-main-release
+  stage: production
+  image: python:3.14
+  needs:
+    - job: deploy-production-kubernetes
+      artifacts: false
+  dependencies: []
+  script:
+    - curl --fail --silent --show-error --location --max-time 30 --retry 10 --retry-delay 6 --retry-all-errors https://belief-prod.kubernetes.devops.cs.ut.ee/api/health
 
 # Returns staging to the previous Helm revision when the smoke test fails after a successful rollout.
 restore-kubernetes:

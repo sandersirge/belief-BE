@@ -64,11 +64,10 @@ the `preStop` hook waits 5 seconds for endpoint removal, then Kubernetes sends S
 FastAPI lifespan shutdown stops the listener and cleans up the tracked WebSocket workers. `minReadySeconds`
 is 5.
 
-The chart defaults to `Recreate`; staging overrides this with two replicas and `RollingUpdate`
-(`maxSurge: 1`, `maxUnavailable: 0`) now that H6 shared upload storage is available. The zero-failed-request
-`rollout restart` test passed in staging. Production remains at one replica by team decision until its
-first production deploy is verified. Whether production moves to two replicas with `RollingUpdate` is a
-separate team decision; the production CI Role already has PodDisruptionBudget permission.
+The chart defaults to `Recreate`; staging and production override this with two replicas and
+`RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) now that H6 shared upload storage is available. The
+zero-failed-request `rollout restart` test passed in staging. Both environments therefore also get the
+PodDisruptionBudget; both CI Roles have the permission for it.
 
 ## Not done yet (week 13 plan)
 
