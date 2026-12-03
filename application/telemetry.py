@@ -1,22 +1,46 @@
-"""OpenTelemetry SDK setup: serves backend metrics in Prometheus text format.
+"""OpenTelemetry SDK setup: Prometheus metrics and OTLP request traces.
 
 Kept in the composition layer because it chooses concrete infrastructure (the
-OpenTelemetry SDK, the Prometheus exporter and an HTTP listener); the
-instruments themselves live in `adapter.observability.belief_metrics` and only
-depend on the OpenTelemetry API.
+OpenTelemetry SDK, the Prometheus exporter, the OTLP span exporter and an HTTP
+listener); the instruments and spans themselves live in `adapter.observability`
+and only depend on the OpenTelemetry API.
+
+Traces (week 14): FastAPI's built-in telemetry creates one SERVER span per
+request, the psycopg instrumentation adds every query as a child span, and the
+SDK sends them to VictoriaTraces over OTLP/HTTP. Only requests start traces:
+background database work (readiness probes, the post-count refresh, the
+`LISTEN` listener) is dropped by `RequestRootSampler`.
+
+AI assistance: the tracing setup (start_tracing, RequestRootSampler) was written
+by Ralf Andreas Vendel with Claude (Anthropic, Dec 2026), then reviewed, run and
+tested by the developer. See README.md#ai-usage.
 """
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from threading import Thread
+from typing import override
 from wsgiref.simple_server import WSGIServer
 
-from opentelemetry import metrics
+from opentelemetry import metrics, trace
+from opentelemetry.context import Context
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.prometheus import PrometheusMetricReader
+from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
+from opentelemetry.sdk.trace.sampling import (
+    Decision,
+    ParentBased,
+    Sampler,
+    SamplingResult,
+)
+from opentelemetry.trace import Link, SpanKind, TraceState
+from opentelemetry.util.types import Attributes
 from prometheus_client import (
     GC_COLLECTOR,
     PLATFORM_COLLECTOR,
@@ -111,3 +135,70 @@ def start_metrics_server(host: str, port: int) -> MetricsServer:
     return MetricsServer(
         provider=provider, registry=registry, server=server, thread=thread
     )
+
+
+class RequestRootSampler(Sampler):
+    """Start a trace only for an incoming request (a SERVER span).
+
+    Used as the root sampler of `ParentBased`, so every span inside a request
+    (queries, the `cast-vote` span) follows its request. A database query
+    outside any request would otherwise start a trace of its own: the
+    readiness probe every 5 s, the post-count refresh every minute and the
+    `LISTEN` listener would hide the real requests.
+    """
+
+    @override
+    def should_sample(
+        self,
+        parent_context: Context | None,
+        trace_id: int,
+        name: str,
+        kind: SpanKind | None = None,
+        attributes: Attributes = None,
+        links: Sequence[Link] | None = None,
+        trace_state: TraceState | None = None,
+    ) -> SamplingResult:
+        """Record and export SERVER spans; drop every other root span."""
+        if kind is SpanKind.SERVER:
+            return SamplingResult(Decision.RECORD_AND_SAMPLE, attributes, trace_state)
+        return SamplingResult(Decision.DROP, None, trace_state)
+
+    @override
+    def get_description(self) -> str:
+        """Name shown in the SDK's sampler description."""
+        return "RequestRootSampler"
+
+
+def build_tracer_provider(exporter: SpanExporter) -> TracerProvider:
+    """Create an SDK `TracerProvider` that batches spans into `exporter`.
+
+    The service name comes from `OTEL_SERVICE_NAME` (`backend-staging`,
+    `backend-prod`), which `Resource.create` reads from the environment.
+    """
+    provider = TracerProvider(
+        resource=Resource.create(), sampler=ParentBased(root=RequestRootSampler())
+    )
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    return provider
+
+
+def start_tracing() -> TracerProvider:
+    """Install request tracing globally and trace PostgreSQL queries.
+
+    The OTLP exporter reads its endpoint and protocol from the standard
+    `OTEL_EXPORTER_OTLP_TRACES_*` variables set by the Helm chart, so no
+    address is in the code. Call only when `config.get_tracing_enabled()`.
+
+    Returns:
+        TracerProvider: Shut it down on exit to send the last spans.
+    """
+    provider = build_tracer_provider(OTLPSpanExporter())
+    trace.set_tracer_provider(provider)
+    PsycopgInstrumentor().instrument(tracer_provider=provider)
+    return provider
+
+
+def stop_tracing(provider: TracerProvider) -> None:
+    """Remove the psycopg instrumentation and flush the remaining spans."""
+    PsycopgInstrumentor().uninstrument()
+    provider.shutdown()

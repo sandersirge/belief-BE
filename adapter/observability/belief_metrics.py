@@ -5,15 +5,12 @@ Only the OpenTelemetry *API* is used here, so recording is a cheap no-op until
 Prometheus exporter. Instruments are created once and reused by the web
 adapters; core usecases never record metrics themselves.
 
-FastAPI's built-in OpenTelemetry support additionally records the standard
-`http.server.request.duration` histogram and `http.server.active_requests`
-gauge once the SDK is installed; those are not defined here.
-
 `belief.http.request.duration` (latency), `http.requests` (traffic) and
 `http.request.errors` (errors: 5xx responses) are the team's own golden-signal
-metrics, recorded by one middleware in `application.belief_application`. The
-histogram's exported name, `belief_http_request_duration_seconds`, does not
-collide with FastAPI's built-in `http_server_request_duration_seconds`.
+metrics, recorded by one middleware in `application.belief_application`.
+FastAPI's built-in HTTP metrics (`http_server_request_duration_seconds`,
+`http_server_active_requests`) are switched off since week 14, so there is one
+metric per thing: ours are the ones the SLOs, dashboards and autoscaler use.
 
 `belief.posts` is an observable gauge that reports a cached post count. The
 count is refreshed from PostgreSQL in the background (see

@@ -106,6 +106,18 @@ def get_metrics_port() -> int:
     return int(os.environ.get("METRICS_PORT", str(DEFAULT_METRICS_PORT)))
 
 
+def get_tracing_enabled() -> bool:
+    """Return whether request traces are exported over OTLP.
+
+    True only when `OTEL_TRACES_EXPORTER` is `otlp` and
+    `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, as the Helm chart does in
+    staging and production. Local runs and tests export nothing by default.
+    """
+    return os.environ.get("OTEL_TRACES_EXPORTER", "none").lower() == "otlp" and bool(
+        os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    )
+
+
 def get_app_version() -> str:
     """Return the deployed application version for `app_build_info`.
 

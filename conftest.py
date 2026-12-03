@@ -4,4 +4,5 @@ pytest_plugins = [
     "testsupport.repositories",
     "testsupport.database",
     "testsupport.metrics",
+    "testsupport.traces",
 ]

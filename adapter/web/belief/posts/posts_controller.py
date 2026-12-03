@@ -7,8 +7,9 @@ domain "not found") onto response DTOs / HTTP status codes.
 AI assistance: first version generated with Claude (Anthropic), then reviewed,
 run and tested by the developer; later changes by the team, those by Georg
 Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
-assisting; the image store wiring was written with Claude Code (Nov 2026). See
-README.md#ai-usage.
+assisting; the image store wiring was written with Claude Code (Nov 2026); the
+`cast-vote` spans added by Ralf Andreas Vendel with Claude (Anthropic, Dec
+2026). See README.md#ai-usage.
 """
 
 import uuid
@@ -27,6 +28,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from adapter.observability.belief_metrics import get_metrics
+from adapter.observability.belief_tracing import cast_vote_span, vote_result
 from adapter.storage.image_store import ImageStore
 from adapter.web.belief.auth.auth_dependencies import CurrentUserDep, OptionalUserDep
 from adapter.web.belief.posts.post_response import PostResponse
@@ -212,9 +214,14 @@ def upvote_post(
     Returns:
         PostResponse: The updated post.
     """
-    entity = usecase.execute(
-        UpvotePostUsecase.RequestDto(post_id=post_id, voter_id=str(user.id))
-    )
+    with cast_vote_span(post_id, "up") as span:
+        entity = usecase.execute(
+            UpvotePostUsecase.RequestDto(post_id=post_id, voter_id=str(user.id))
+        )
+        span.set_attribute(
+            "vote.result",
+            "not_found" if entity is None else vote_result(entity.user_vote, "up"),
+        )
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
     get_metrics().record_vote("up")
@@ -237,9 +244,14 @@ def downvote_post(
     Returns:
         PostResponse: The updated post.
     """
-    entity = usecase.execute(
-        DownvotePostUsecase.RequestDto(post_id=post_id, voter_id=str(user.id))
-    )
+    with cast_vote_span(post_id, "down") as span:
+        entity = usecase.execute(
+            DownvotePostUsecase.RequestDto(post_id=post_id, voter_id=str(user.id))
+        )
+        span.set_attribute(
+            "vote.result",
+            "not_found" if entity is None else vote_result(entity.user_vote, "down"),
+        )
     if entity is None:
         raise HTTPException(status_code=404, detail="Post not found")
     get_metrics().record_vote("down")

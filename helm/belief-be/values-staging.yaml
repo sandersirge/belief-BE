@@ -4,6 +4,8 @@ backend:
   replicaCount: 2
   strategy:
     type: RollingUpdate
+tracing:
+  serviceName: backend-staging
 cnpg:
   # Staging kept its users and posts: the cluster copied the old belief-db database once, when it was
   # created (pg_dump/pg_restore through CloudNativePG's microservice import). CloudNativePG reads the
