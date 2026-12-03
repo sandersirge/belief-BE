@@ -138,7 +138,7 @@ Coverage is measured with branch coverage over `core/`, `adapter/`,
 `application/`, and `main.py`, with a 90% minimum. The only exclusion is
 `tests/smoke/*`. CI combines unit and integration coverage before checking
 the threshold. Local coverage commands and CI behavior are documented in [dev.md](dev.md#run-code-coverage)
-and [dev.md](dev.md#gitlab-cicd-build-test-deploy-and-smoke-stages).
+and [dev.md](dev.md#gitlab-cicd-build-test-staging-and-production-stages).
 
 ## Async and realtime behavior
 

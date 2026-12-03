@@ -23,7 +23,7 @@
 - [Run formatting](#run-formatting)
 - [Run type checks](#run-type-checks)
 - [Run pre-commit checks](#run-pre-commit-checks)
-- [GitLab CI/CD (build, test, deploy, and smoke stages)](#gitlab-cicd-build-test-deploy-and-smoke-stages)
+- [GitLab CI/CD (build, test, deploy, and smoke stages)](#gitlab-cicd-build-test-staging-and-production-stages)
   - [Secrets detection](#secrets-detection)
 - [Containers and Kubernetes](#containers-and-kubernetes)
 - [Development workflow](#development-workflow)
@@ -482,7 +482,7 @@ Once installed, Git runs trailing-whitespace/end-of-file hygiene checks and a [g
 
 If the formatter changes files, review and stage those changes, then retry the commit. Lint errors must be resolved before committing. After changing dependencies (see [Update dependencies](#update-dependencies)), rerun `python -m pip install -r requirements-dev.txt`.
 
-## GitLab CI/CD (build, test, deploy, and smoke stages)
+## GitLab CI/CD (build, test, staging and production stages)
 
 Each box is a stage and runs after the one before it succeeds; jobs inside a stage run side by side.
 
@@ -511,33 +511,32 @@ flowchart TB
     subgraph s5["log-check"]
         logscan["log-scan"]
     end
-    subgraph s6["deploy"]
-        deploy["deploy-kubernetes<br/>Helm, staging"]:::mainOnly
-    end
-    subgraph s7["smoke"]
-        smoke["smoke-kubernetes"]:::mainOnly
-    end
-    subgraph s8["production"]
-        production["deploy-production-kubernetes<br/>manual, same image"]:::mainOnly
-        smokeprod["smoke-production-kubernetes<br/>after the prod deploy"]:::mainOnly
-    end
-    subgraph s9["release"]
+    subgraph s6["staging"]
         direction TB
-        restore["restore-kubernetes<br/>after smoke fails"]:::mainOnly
-        rollback["rollback-kubernetes<br/>rollback-production-kubernetes<br/>manual"]:::mainOnly
+        deploy["deploy-staging<br/>Helm"]:::mainOnly --> smoke["smoke-staging"]:::mainOnly
     end
-    subgraph s10[".post"]
+    subgraph s7["production"]
+        direction TB
+        production["deploy-production<br/>manual, same image"]:::mainOnly --> smokeprod["smoke-production"]:::mainOnly
+    end
+    subgraph s8["release"]
+        direction TB
+        restore["restore-staging<br/>after smoke-staging fails"]:::mainOnly
+        rollback["rollback-staging<br/>rollback-production<br/>manual"]:::mainOnly
+    end
+    subgraph s9["post-log-check"]
         logscanfinal["log-scan-final<br/>runs even after a failure"]:::mainOnly
     end
-    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8 --> s9 --> s10
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8 --> s9
     classDef mainOnly stroke-width:3px,stroke-dasharray:6 3
 ```
 
-Dashed boxes run only on protected `main`, and only when the push changed something that ends up in the
-image or the cluster (`.on-main-release`); the rollback buttons are in every `main` pipeline.
-`validate-helm` runs on every push, branches included. `coverage-report` waits for both test suites, and
-`secrets-scan` has `needs: []`, so it starts as soon as the pipeline does instead of waiting for the
-earlier stages.
+Dashed boxes run only on protected `main` (a push or a manual "Run pipeline"), and only when the push
+changed something that ends up in the image or the cluster (`.on-main-release`); the rollback buttons are
+in every `main` pipeline. `validate-helm` runs on every push, branches included. `coverage-report` waits
+for both test suites, `secrets-scan` has `needs: []`, so it starts as soon as the pipeline does instead of
+waiting for the earlier stages, and each smoke test waits for its own environment's deploy (`needs:`).
+The FE pipeline has the same stages and job names.
 
 `../.gitlab-ci.yml` runs a `build` job in the `build` stage, Ruff linting with a non-mutating formatting check (`lint`) and mypy (`type-check`) in the `static-analysis` stage, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates), and `secrets-scan` runs gitleaks as a blocking check (see [Secrets detection](#secrets-detection)). No job needs a database: the repositories and `connection.py` are covered by mocked-connection tests, so CI runs the same suite as local development and nothing is omitted from the coverage gate. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
 
@@ -559,13 +558,13 @@ Kubernetes JSON schemas) and `pluto` (deprecated or removed apiVersions for the 
 version). The rendered manifests are kept as job artifacts for a week. The deploy jobs come in later
 stages, so a chart that fails validation is never deployed.
 
-The `deploy` stage's `deploy-kubernetes` job runs automatically on a protected
-`main` push pipeline after all preceding stages (including lint, typing, tests,
+The `staging` stage's `deploy-staging` job runs automatically on a protected
+`main` pipeline after all preceding stages (including lint, typing, tests,
 coverage, security jobs, `validate-helm` and `log-scan`) succeed, and deploys the
 chart to staging with Helm; see [Containers and Kubernetes](#containers-and-kubernetes).
-`resource_group: kubernetes` serializes deployments, and `smoke-kubernetes` then
-checks public `/api/health`. After that, `deploy-production-kubernetes` is a manual
-button that deploys the same image to production, and `smoke-production-kubernetes`
+`resource_group: kubernetes` serializes deployments, and `smoke-staging` then
+checks public `/api/health`. After that, the `production` stage's `deploy-production` is a manual
+button that deploys the same image to production, and `smoke-production`
 then checks production's public `/api/health`. No deployment runs on feature
 branches or merge-request pipelines.
 
@@ -577,7 +576,7 @@ Secrets never live in the repository or in job output:
   → Variables), listed under [Containers and Kubernetes](#containers-and-kubernetes).
   Protected variables reach only protected `main` pipelines, and GitLab replaces
   masked values with `[MASKED]` if they are ever printed.
-- **Use.** `deploy-kubernetes` passes the database values straight into a
+- **Use.** `deploy-staging` and `deploy-production` pass the database values straight into a
   Kubernetes Secret through a pipe. No job runs `set -x`, `env` or `printenv`, or
   echoes a secret.
 - **Before a commit.** The gitleaks pre-commit hook (see
@@ -591,10 +590,10 @@ Secrets never live in the repository or in job output:
   `secret_detection` additionally feeds GitLab's security report but never
   fails a pipeline on its own.
 - **In the job logs.** `log-scan` (own `log-check` stage, after the tests and
-  before `deploy`) runs `scripts/scan-job-logs.sh`: it downloads the log of
+  before `staging`) runs `scripts/scan-job-logs.sh`: it downloads the log of
   every finished job in the pipeline through the GitLab API and runs gitleaks
   over them, so a secret printed in any log fails the pipeline and blocks the
-  deploy. `log-scan-final` repeats this in `.post` on `main` to cover the
+  deploy. `log-scan-final` repeats this in the last stage, `post-log-check`, on `main` to cover the
   deploy and smoke logs. Logs are read as GitLab displays them, so a
   masked variable shows as `[MASKED]` and does not trigger it; only a value
   printed unmasked does. It needs `LOG_SCAN_TOKEN`, a project access token (role **Reporter**, scope
@@ -669,11 +668,16 @@ what differs (the public origin, replicas). `scripts/helm-deploy.sh <staging|pro
    runs without `--rollback-on-failure`, because rolling back a failed first install would uninstall the
    release and delete the adopted objects. Later deploys use `--rollback-on-failure` instead. Every
    deploy uses `--force-conflicts`, so Helm takes over fields that kubectl set by hand.
+   On a namespace's very first install (production, 3 Dec 2026) the backend pods start before
+   CloudNativePG has created the database: each exits with `Connection refused` in `ensure_schema()`
+   and Kubernetes restarts it (4 times each, about 90 s) until the primary is up. `--wait` covers that,
+   and later deploys find the database running. The restarts stay in the restart counter, so the
+   production dashboard shows them.
 
-On `main`, `deploy-kubernetes` deploys to `ns-belief-staging` and `smoke-kubernetes` then checks
-`/api/health` on the public address. `deploy-production-kubernetes` is a manual button that is offered
+On `main`, `deploy-staging` deploys to `ns-belief-staging` and `smoke-staging` then checks
+`/api/health` on the public address. `deploy-production` is a manual button that is offered
 only after both passed; it deploys the same image tag to `ns-belief-prod`, without rebuilding it.
-`smoke-production-kubernetes` waits for that button (`needs:`) and then checks production's public
+`smoke-production` waits for that button (`needs:`) and then checks production's public
 `/api/health`, retrying for about a minute. It goes through the FE's Ingress, so on the very first
 production deploy, before the FE is deployed there, it fails; retry it after the FE deploy.
 Every deploy uses a new tag, so it replaces the backend pod; uploaded images stay on their volume. The
@@ -715,8 +719,8 @@ Then generate a kubeconfig per namespace outside the repo with the
 (Settings → CI/CD → Variables), all **protected**, each with the **environment scope** shown, so a job
 only receives the values of the environment it deploys to. GitLab gives a job the variable whose scope
 matches its environment most specifically, so the `production` values win over `*` in production jobs.
-The staging values stay on `*`, so jobs without an environment, such as `restore-kubernetes`, still
-get them; only `deploy-production-kubernetes` and `rollback-production-kubernetes` declare
+The staging values stay on `*`, so jobs without an environment, such as `restore-staging`, still
+get them; only `deploy-production` and `rollback-production` declare
 `environment: production`. For staging, keep the database password the cluster was created with,
 because a different one would no longer match the database; production gets a new one of its own. The
 backend builds `DATABASE_URL` from it, so there is no separate URL variable.
@@ -887,13 +891,14 @@ So writes stop before the switch, and the two databases are compared:
 
 3. If it reports the same rows, merge the second step. Its deploy starts the backend again, on the cluster.
 4. If the tables differ, copy again: delete the cluster (`kubectl delete clusters.postgresql.cnpg.io
-   cluster-postgresql -n ns-belief-staging`, which also deletes its volumes) and retry `deploy-kubernetes`
+   cluster-postgresql -n ns-belief-staging`, which also deletes its volumes) and retry `deploy-staging`
    in the latest `main` pipeline. That creates the cluster and imports again, and also starts the backend,
    so go back to step 1.
 
 Staging is down from step 1 until the second step's deploy finishes. Delete the old `belief-db-data`
 claim only after the backend works on the cluster: until then, a failed deploy rolls back to `belief-db`
-with its data intact.
+with its data intact. (Done on 3 Dec 2026, after two failover tests without data loss; production never
+used it, and its unused `belief-db-data` and `belief-be-uploads` claims were deleted the same day.)
 
 Check the cluster with:
 
@@ -949,21 +954,23 @@ answered 503 for about 3 minutes: deleting the primary's pod starts a *smart* sh
 every client to disconnect, and the backend's `LISTEN` connection never does. CloudNativePG waits up to
 `smartShutdownTimeout` (default 180 s) before a fast shutdown, so the chart sets it to 10 s.
 
-Results, both in staging on 2 Dec 2026 (polling once a second, the second run every 0.5 s through the
-public Ingress, `/api/readyz` and `/api/posts`):
+Results (polling once a second in run 1, every 0.5 s afterwards, through the public Ingress,
+`/api/readyz` and `/api/posts`; times UTC+2 for staging and UTC for production):
 
 | Run | Primary deleted | New primary | Requests failing | Data | Backend restarts |
 | --- | --- | --- | --- | --- | --- |
-| 1, default `smartShutdownTimeout` (180 s) | 21:34:31 | about 21:37:35 | about 3 min (21:34:33–21:37:40) | unchanged | 0 |
-| 2, `smartShutdownTimeout: 10` | 22:49:00 | 22:49:13 | 16 s (22:49:01–22:49:16), 15 of 80 requests | unchanged | 0 |
+| 1, staging, default `smartShutdownTimeout` (180 s) | 21:34:31 | about 21:37:35 | about 3 min (21:34:33–21:37:40) | unchanged | 0 |
+| 2, staging, `smartShutdownTimeout: 10` | 22:49:00 | 22:49:13 | 16 s (22:49:01–22:49:16), 15 of 80 polls | unchanged | 0 |
+| 3, staging, with the 503 handler | 23:25:03 | 23:25:18 | 16 s (23:25:04–23:25:20), 16 of 96 polls: 7 × 503, 9 × 502 | unchanged | 0 |
+| 4, **production** (3 Dec) | 10:27:49 UTC | 10:28:02 UTC | 14 s (10:27:50–10:28:03), 13 of 93 polls: 9 × 503, 4 × 502 | unchanged (2 users, 1 post, 2 votes) | 0 |
 
-In run 2 the old primary came back as a replica on its own node and the cluster was healthy again after
-70 s; the post event listener reconnected on both backend pods. The outage hits both pods at once,
-because `/readyz` checks the database: for part of the window the Ingress had no ready pod and answered
-502. Two backend replicas protect against losing a pod or a node, not against a database failover, so
-the API's availability is bounded by the failover time (week 13 plan, H11). During a failover,
-database errors answer 503 with `Retry-After: 5` instead of 500 (`belief_application.py`); run 2 still
-showed 500 from `/api/posts`, before that handler.
+In runs 2–4 the old primary came back as a replica on its own node and the cluster was healthy again
+after 60–70 s; the post event listener reconnected on both backend pods. The outage hits both pods at
+once, because `/readyz` checks the database: for part of the window the Ingress had no ready pod and
+answered 502. Two backend replicas protect against losing a pod or a node, not against a database
+failover, so the API's availability is bounded by the failover time (week 13 plan, H11). During a
+failover, database errors answer 503 with `Retry-After: 5` instead of 500 (`belief_application.py`);
+run 2 still showed 500 from `/api/posts`, before that handler.
 
 The `Cluster` carries `helm.sh/resource-policy: keep`: Helm never deletes it, not on a rollback, not on
 uninstall and not if the chart stops rendering it, because CloudNativePG would delete the instances'
@@ -993,11 +1000,11 @@ scaling the single `belief-db` to 0 in week 11. Sessions are therefore ready for
 Live updates no longer depend on one pod either (week 13 plan, H7): a change to a post is sent through
 PostgreSQL `NOTIFY`, and every backend replica `LISTEN`s and forwards it to its own WebSocket clients
 (`adapter/db/beliefdb/posts/post_event_bus.py`, `adapter/web/belief/posts/posts_realtime.py`). After a
-lost connection the listener reconnects and tells its clients to reload. This is in the code and covered
-by unit tests, but not yet shown in staging: the backend still runs one replica, because the uploads
-volume is ReadWriteOnce and attaches to one node (H6). Proving it needs two replicas and a post made
-through one of them appearing in a browser connected to the other; the failover test above covers the
-reconnect.
+lost connection the listener reconnects and tells its clients to reload. Both environments now run two
+backend replicas on the shared uploads volume (H6). In the production check on 3 Dec 2026 a post created
+in one browser appeared live in a second one, but which backend pod each browser's WebSocket used was not
+recorded, so delivery *across* pods is likely but not proven. Proving it means pinning a browser to one
+pod and posting through the other; the failover tests above cover the reconnect.
 
 **Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
 `belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole
@@ -1005,10 +1012,10 @@ revision: image, ConfigMaps and Deployments together.
 
 | Situation                                 | What happens                                                                  |
 | ----------------------------------------- | ----------------------------------------------------------------------------- |
-| The new pods never become ready           | `--rollback-on-failure` returns to the previous revision and `deploy-kubernetes` fails |
-| The smoke tests fail                      | `restore-kubernetes` returns staging to the previous revision                  |
-| A problem appears later in staging        | Press `rollback-kubernetes` in a `main` pipeline                               |
-| A problem appears later in production     | Press `rollback-production-kubernetes` in a `main` pipeline                    |
+| The new pods never become ready           | `--rollback-on-failure` returns to the previous revision and `deploy-staging` fails    |
+| The smoke tests fail                      | `restore-staging` returns staging to the previous revision                     |
+| A problem appears later in staging        | Press `rollback-staging` in a `main` pipeline                                  |
+| A problem appears later in production     | Press `rollback-production` in a `main` pipeline                               |
 
 The pipeline stays red after an automatic return, and the next merge to `main` deploys again, so fix or
 revert the code too. Each rollback goes back one revision, and pressing it again goes back to the
@@ -1069,6 +1076,17 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
   in the `belife` folder. The monitoring workflow, every panel with its query, and how to re-import the
   board are in the shared
   [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
+
+  Production (and staging, through the `namespace` variable) has the
+  [BELIEF production board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-prod/belief-production-slos-golden-signals-ha?orgId=62),
+  made for the week 14 chaos tests: the three SLIs of
+  [phase4-slo.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/phase4-slo.md)
+  over seven days with their targets as thresholds, the four golden signals, ready replicas per
+  component, pod restarts, and CloudNativePG health (current primary, instances up, streaming replicas,
+  replication lag, connections, volume usage). Its JSON is versioned in belief-docs
+  (`docs/analysis/grafana/phase4-prod-dashboard.json`). The CloudNativePG metrics are scraped twice
+  (`job="pods"` and through the `cluster-postgresql-r` Service), so its database panels filter on
+  `job="pods"`.
 
 ## Development workflow
 

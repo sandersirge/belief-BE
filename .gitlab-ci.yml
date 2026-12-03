@@ -2,7 +2,8 @@
 # were made with GitHub Copilot (auto mode, GPT-6) assisting; the secrets-scan and log-scan jobs
 # and deploy timestamps were written with Claude Code (Oct 2026), and build-image, the Kubernetes
 # jobs and shared templates, and the Helm validation and deploy jobs (week 13), in Nov 2026;
-# smoke-production-kubernetes with GitHub Copilot (Claude Opus 5.5, Dec 2026).
+# smoke-production, and the stage layout shared with the FE pipeline, with GitHub Copilot
+# (Claude Opus 5.5, Dec 2026).
 # Reviewed and run by the team; see README.md#ai-usage.
 #
 # The former VM jobs are archived in belief-docs (docs/archive/vm-deployment).
@@ -15,33 +16,36 @@
 # Note that environment variables can be set in several places
 # See https://docs.gitlab.com/ci/variables/#cicd-variable-precedence
 
+# The same stages and job names as the FE pipeline: each environment's deploy and smoke test share a
+# stage, and the last log scan has its own stage at the end.
 stages:
   - build
   - static-analysis
   - test
   - docker
   - log-check
-  - deploy
-  - smoke
+  - staging
   - production
   - release
+  - post-log-check
 
 include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml
 
-# Runs only for a push on the protected main branch.
+# Runs only for a push or a manual "Run pipeline" on the protected main branch.
 .on-main:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web") && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
 
 # Like .on-main, but only when the push changed something that ends up in the image or the cluster, so a
 # commit that touches only docs/, README.md or tests does not rebuild and redeploy. GitLab's changes: has
 # no exclude patterns, so this lists what counts: add a new top-level folder here if the image or the
-# deploy starts using it. The test jobs still run on every push.
+# deploy starts using it. A manual "Run pipeline" on main still deploys (changes: is always true for it),
+# and the test jobs run on every push.
 .on-main-release:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web") && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
       changes:
         - adapter/**/*
         - application/**/*
@@ -123,7 +127,7 @@ log-scan-final:
   extends:
     - .log-scan
     - .on-main
-  stage: .post
+  stage: post-log-check
   when: always
 
 # Byte-compiles everything to catch syntax and import errors early, on every push.
@@ -234,28 +238,32 @@ validate-helm:
     - export PATH="$CI_PROJECT_DIR/.tools/bin:$PATH"
 
 # Deploys this pipeline's image to staging and waits for it to become ready. A release that does not get
-# ready within 5 minutes is rolled back to the previous revision and the job fails (scripts/helm-deploy.sh).
+# ready within 15 minutes is rolled back to the previous revision and the job fails (scripts/helm-deploy.sh).
 # No needs:, so it also waits for the tests, validate-helm and log-scan in the earlier stages.
-deploy-kubernetes:
+deploy-staging:
   extends: .helm
-  stage: deploy
+  stage: staging
   environment:
     name: staging
     url: https://belief.kubernetes.devops.cs.ut.ee
   script:
     - sh scripts/helm-deploy.sh staging
 
-smoke-kubernetes:
+# Checks staging through its public address once deploy-staging has finished (same stage, so needs:).
+smoke-staging:
   extends: .on-main-release
-  stage: smoke
+  stage: staging
   image: python:3.14
+  needs:
+    - job: deploy-staging
+      artifacts: false
   dependencies: []
   script:
     - curl --fail --silent --show-error --location --max-time 30 https://belief.kubernetes.devops.cs.ut.ee/api/health
 
 # Promotes the image that passed staging, the same commit-SHA tag and never a rebuild, to production.
-# Manual, and only offered once the staging deploy and smoke test have passed.
-deploy-production-kubernetes:
+# Manual, and only offered once the whole staging stage (deploy and smoke test) has passed.
+deploy-production:
   extends: .helm
   stage: production
   environment:
@@ -267,25 +275,25 @@ deploy-production-kubernetes:
 
 # Checks production through its public address once the button above has deployed it. needs: keeps it
 # waiting for that manual job: without it, it would run in every main pipeline, also when nobody deployed.
-# The address is the FE's Ingress, so on the very first production deploy, before the FE is there, it
+# The address is the FE's Ingress, so on a namespace's very first deploy, before the FE is there, it
 # fails; retry it after the FE deploy.
-smoke-production-kubernetes:
+smoke-production:
   extends: .on-main-release
   stage: production
   image: python:3.14
   needs:
-    - job: deploy-production-kubernetes
+    - job: deploy-production
       artifacts: false
   dependencies: []
   script:
     - curl --fail --silent --show-error --location --max-time 30 --retry 10 --retry-delay 6 --retry-all-errors https://belief-prod.kubernetes.devops.cs.ut.ee/api/health
 
 # Returns staging to the previous Helm revision when the smoke test fails after a successful rollout.
-restore-kubernetes:
+restore-staging:
   extends: .helm
   stage: release
   needs:
-    - job: smoke-kubernetes
+    - job: smoke-staging
       artifacts: false
   when: on_failure
   script:
@@ -293,7 +301,7 @@ restore-kubernetes:
 
 # Buttons for going back one Helm revision when a problem appears later. In every main pipeline, also
 # docs-only ones, so they are always in the latest pipeline.
-rollback-kubernetes:
+rollback-staging:
   extends: .helm
   stage: release
   needs: []
@@ -306,7 +314,7 @@ rollback-kubernetes:
   script:
     - helm rollback belief-be 0 -n ns-belief-staging --wait --timeout 5m
 
-rollback-production-kubernetes:
+rollback-production:
   extends: .helm
   stage: release
   needs: []
