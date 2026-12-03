@@ -45,11 +45,11 @@ deployment instructions.
 
 The bare minimum for a fresh machine; each item is installed once:
 
-| Tool       | Version                                                                  | Windows                                                                                                                       | macOS / Linux                                                            |
-|------------|--------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
-| Python     | 3.14 (matches CI and the container image)                                | `winget install Python.Python.3.14`, or the [python.org](https://www.python.org/downloads/) installer with **Add python.exe to PATH** ticked | `brew install python@3.14` / your distribution's Python 3.14 + `venv` packages |
-| PostgreSQL | 18 (another supported major also works locally)                          | see [step 1 below](#1-install-postgresql-and-start-its-service)                                                               | same section                                                             |
-| Git        | any recent                                                               | `winget install Git.Git`                                                                                                      | `brew install git` / `sudo apt install git`                              |
+| Tool       | Version                                         | Windows                                                                                                                                      | macOS / Linux                                                                  |
+| ---------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Python     | 3.14 (matches CI and the container image)       | `winget install Python.Python.3.14`, or the [python.org](https://www.python.org/downloads/) installer with **Add python.exe to PATH** ticked | `brew install python@3.14` / your distribution's Python 3.14 + `venv` packages |
+| PostgreSQL | 18 (another supported major also works locally) | see [step 1 below](#1-install-postgresql-and-start-its-service)                                                                              | same section                                                                   |
+| Git        | any recent                                      | `winget install Git.Git`                                                                                                                     | `brew install git` / `sudo apt install git`                                    |
 
 You also need a terminal such as PowerShell, cmd, or bash. Open a **new**
 terminal after installing so the updated `PATH` is picked up, then confirm:
@@ -288,7 +288,7 @@ verification. This guide owns the backend environment and database setup.
 The following tooling is currently present and usable in local development:
 
 | Tool             | Status                                                                        | Local usage                                                                                             |
-|------------------|-------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
+| ---------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Python           | Available                                                                     | Use `python` or `py -3` to run the app and tooling                                                      |
 | pytest           | Installed in `../requirements.txt`                                            | `python -m pytest`                                                                                      |
 | Ruff             | Installed in `../requirements.txt`                                            | `python -m ruff check .`                                                                                |
@@ -298,7 +298,7 @@ The following tooling is currently present and usable in local development:
 | pre-commit       | Pinned in `../requirements-dev.in`; hooks in `../.pre-commit-config.yaml`     | `python -m pre_commit run --all-files`                                                                  |
 | mypy             | Installed in `../requirements.txt`                                            | `python -m mypy core adapter application main.py`                                                       |
 | python-multipart | Installed in `../requirements.txt`                                            | No direct CLI usage — enables FastAPI's `Form`/`File` parsing for `POST /posts`'s optional image upload |
-| OpenTelemetry    | API/SDK and Prometheus exporter in `../requirements.txt`                       | Running app serves `http://127.0.0.1:9464/metrics` — see [View metrics](#view-metrics)                 |
+| OpenTelemetry    | API/SDK and Prometheus exporter in `../requirements.txt`                      | Running app serves `http://127.0.0.1:9464/metrics` — see [View metrics](#view-metrics)                  |
 | GitLab CI/CD     | Configured in `../.gitlab-ci.yml`                                             | CI runs lint/format, type-check, and unit/integration test jobs with combined coverage enforcement      |
 
 ## Run tests
@@ -388,10 +388,10 @@ Direct dependencies are pinned by hand in two small source files; the
 `requirements*.txt` files that pip installs are **generated** lock files and
 must not be edited directly:
 
-| Source file             | Generated lock file      | Contents                                              |
-|-------------------------|--------------------------|-------------------------------------------------------|
-| `requirements.in`       | `requirements.txt`       | Runtime dependencies (installed in CI and the image)  |
-| `requirements-dev.in`   | `requirements-dev.txt`   | Runtime + dev tools (`pytest-cov`, `pre-commit`, `uv`) |
+| Source file           | Generated lock file    | Contents                                               |
+| --------------------- | ---------------------- | ------------------------------------------------------ |
+| `requirements.in`     | `requirements.txt`     | Runtime dependencies (installed in CI and the image)   |
+| `requirements-dev.in` | `requirements-dev.txt` | Runtime + dev tools (`pytest-cov`, `pre-commit`, `uv`) |
 
 The locks pin every indirect dependency too and are resolved from Python 3.12
 upwards with platform markers (`--universal`), so the same files install in CI,
@@ -496,6 +496,7 @@ flowchart TB
         lint["lint"]
         typecheck["type-check"]
         validatehelm["validate-helm<br/>lint, kubeconform, pluto"]
+        docslint["docs-lint<br/>Prettier, markdownlint"]
     end
     subgraph s3["test"]
         direction TB
@@ -533,10 +534,25 @@ flowchart TB
 
 Dashed boxes run only on protected `main` (a push or a manual "Run pipeline"), and only when the push
 changed something that ends up in the image or the cluster (`.on-main-release`); the rollback buttons are
-in every `main` pipeline. `validate-helm` runs on every push, branches included. `coverage-report` waits
-for both test suites, `secrets-scan` has `needs: []`, so it starts as soon as the pipeline does instead of
-waiting for the earlier stages, and each smoke test waits for its own environment's deploy (`needs:`).
-The FE pipeline has the same stages and job names.
+in every `main` pipeline that is not docs-only. `validate-helm` runs on every push, branches included.
+`coverage-report` waits for both test suites, `secrets-scan` and `docs-lint` have `needs: []`, so they
+start as soon as the pipeline does instead of waiting for the earlier stages, and each smoke test waits
+for its own environment's deploy (`needs:`). The FE pipeline has the same stages and job names.
+
+**Docs-only pipelines.** A push that changes nothing but documentation (Markdown files anywhere, and
+`docs/`) runs only `docs-lint`: Prettier and markdownlint over every `*.md`, with the same settings as
+belief-docs (`.prettierrc.json`, `.markdownlint-cli2.jsonc`). The `workflow:` rules in `.gitlab-ci.yml`
+decide it: they list every path that is not documentation, and when none changed they set `DOCS_ONLY`,
+which every other job's first rule (`.skip-docs-only`) turns into "never", plus `SAST_DISABLED` and
+`SECRET_DETECTION_DISABLED` for GitLab's own templates. On `main` a push is compared with the previous
+push; on other branches with `main`, so a branch counts as docs-only only if nothing else differs from
+`main`. A manual "Run pipeline" always runs in full. Add a new top-level file type or folder to that list,
+or a push that changes only it is treated as documentation. Locally:
+
+```bash
+npx --yes prettier@3.10.1 --check "**/*.md"   # --write to fix
+npx --yes markdownlint-cli2@0.24.2
+```
 
 `../.gitlab-ci.yml` runs a `build` job in the `build` stage, Ruff linting with a non-mutating formatting check (`lint`) and mypy (`type-check`) in the `static-analysis` stage, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates), and `secrets-scan` runs gitleaks as a blocking check (see [Secrets detection](#secrets-detection)). No job needs a database: the repositories and `connection.py` are covered by mocked-connection tests, so CI runs the same suite as local development and nothing is omitted from the coverage gate. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
 
@@ -634,13 +650,13 @@ cert-manager create and renew the Let's Encrypt certificate in the `belief-fe-tl
 
 **Configuration.** Nothing environment-specific is built into the images:
 
-| Resource                       | Values                                                       | Source                      |
-| ------------------------------ | ------------------------------------------------------------ | --------------------------- |
-| ConfigMap `belief-be-config`   | `CORS_ORIGINS`, `SESSION_COOKIE_SECURE`, `PUBLIC_BASE_URL`   | Helm chart: `helm/belief-be/values*.yaml` |
-| Secret `belief-db-app`         | `username`, `password` of the CloudNativePG database owner; the backend builds `DATABASE_URL` from it | GitLab CI/CD variables |
-| Secret `belief-secrets`        | `POSTGRES_PASSWORD`, which the staging import used to reach the old database | GitLab CI/CD variables      |
-| Secret `belief-gitlab-be`      | Registry deploy token                                        | Created by hand, see below  |
-| Secret `belief-fe-tls`         | TLS certificate and key                                      | cert-manager                |
+| Resource                     | Values                                                                                                | Source                                    |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| ConfigMap `belief-be-config` | `CORS_ORIGINS`, `SESSION_COOKIE_SECURE`, `PUBLIC_BASE_URL`                                            | Helm chart: `helm/belief-be/values*.yaml` |
+| Secret `belief-db-app`       | `username`, `password` of the CloudNativePG database owner; the backend builds `DATABASE_URL` from it | GitLab CI/CD variables                    |
+| Secret `belief-secrets`      | `POSTGRES_PASSWORD`, which the staging import used to reach the old database                          | GitLab CI/CD variables                    |
+| Secret `belief-gitlab-be`    | Registry deploy token                                                                                 | Created by hand, see below                |
+| Secret `belief-fe-tls`       | TLS certificate and key                                                                               | cert-manager                              |
 
 **Building and pushing images.** The `build-image` CI job builds the `Dockerfile` with Buildah and
 pushes to this project's GitLab registry, `registry.gitlab.cs.ut.ee/devops/teams/belief/be`. Buildah
@@ -693,13 +709,13 @@ and production each have their own ServiceAccount, Role and token (`k8s/rbac/bel
 `ns-belief-staging`, `k8s/rbac/belief-cicd-rbac-prod.yaml` in `ns-belief-prod`), so a staging token
 cannot reach production. Both Roles hold the same rules, sized for Helm (week 13):
 
-| Resources | Verbs | Why |
-| --- | --- | --- |
-| `secrets` | `get`, `list`, `create`, `update`, `patch`, `delete` | Helm stores each release's history in `sh.helm.release.v1.*` Secrets, lists them, updates and prunes them; the deploy job writes `belief-secrets` |
-| `configmaps`, `services`, `deployments`, `ingresses` | `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` | Objects the charts own; Helm deletes what a chart drops and, with `--rollback-on-failure`, what a failed release created |
-| `replicasets`, `pods` | `get`, `list`, `watch` | `--wait` follows the rollout; rollback reads the ReplicaSet history. The pipeline never creates pods |
-| `clusters.postgresql.cnpg.io` | as for Deployments | The CloudNativePG database (week 13 plan, H8) |
-| `poddisruptionbudgets` | as for Deployments | The backend's PodDisruptionBudget, rendered only with more than one replica |
+| Resources                                            | Verbs                                                         | Why                                                                                                                                               |
+| ---------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `secrets`                                            | `get`, `list`, `create`, `update`, `patch`, `delete`          | Helm stores each release's history in `sh.helm.release.v1.*` Secrets, lists them, updates and prunes them; the deploy job writes `belief-secrets` |
+| `configmaps`, `services`, `deployments`, `ingresses` | `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` | Objects the charts own; Helm deletes what a chart drops and, with `--rollback-on-failure`, what a failed release created                          |
+| `replicasets`, `pods`                                | `get`, `list`, `watch`                                        | `--wait` follows the rollout; rollback reads the ReplicaSet history. The pipeline never creates pods                                              |
+| `clusters.postgresql.cnpg.io`                        | as for Deployments                                            | The CloudNativePG database (week 13 plan, H8)                                                                                                     |
+| `poddisruptionbudgets`                               | as for Deployments                                            | The backend's PodDisruptionBudget, rendered only with more than one replica                                                                       |
 
 Compared with the week 11 trim, `list` on Secrets and the `delete` verbs are back, because Helm's
 release storage and rollback need them; see the CI access analysis in belief-docs. There is still no
@@ -725,27 +741,27 @@ get them; only `deploy-production` and `rollback-production` declare
 because a different one would no longer match the database; production gets a new one of its own. The
 backend builds `DATABASE_URL` from it, so there is no separate URL variable.
 
-| Variable                | Type and setting | Scope        | Projects | Value                                                 |
-| ----------------------- | ---------------- | ------------ | -------- | ----------------------------------------------------- |
-| `KUBECONFIG`            | File             | `*`          | BE, FE   | The staging kubeconfig                                |
-| `KUBECONFIG`            | File             | `production` | BE, FE   | The production kubeconfig                             |
-| `K8S_POSTGRES_PASSWORD` | Variable, masked | `*`          | BE       | The staging database owner's password                 |
+| Variable                | Type and setting | Scope        | Projects | Value                                                         |
+| ----------------------- | ---------------- | ------------ | -------- | ------------------------------------------------------------- |
+| `KUBECONFIG`            | File             | `*`          | BE, FE   | The staging kubeconfig                                        |
+| `KUBECONFIG`            | File             | `production` | BE, FE   | The production kubeconfig                                     |
+| `K8S_POSTGRES_PASSWORD` | Variable, masked | `*`          | BE       | The staging database owner's password                         |
 | `K8S_POSTGRES_PASSWORD` | Variable, masked | `production` | BE       | A new password for production, such as `openssl rand -hex 24` |
 
 Each namespace also needs its registry pull Secrets (`belief-gitlab-be`, `belief-gitlab-fe`), created by
-hand from a separate read-only deploy token per environment, as described under *Pulling from the
-private registry* below, and its volumes from `k8s/storage/` (see *Persistent storage*). Delete the local
+hand from a separate read-only deploy token per environment, as described under _Pulling from the
+private registry_ below, and its volumes from `k8s/storage/` (see _Persistent storage_). Delete the local
 kubeconfigs afterwards. Never commit any of these values.
 
 **Health checks and probes.** The backend serves `/healthz` (always 200, no I/O) and `/readyz` (200 when
 PostgreSQL answers `SELECT 1`, otherwise 503); see [design.md](design.md#get-health-healthz-readyz).
 The Deployments use them like this:
 
-| Workload    | Startup                          | Liveness                        | Readiness                                  |
-| ----------- | -------------------------------- | ------------------------------- | ------------------------------------------ |
-| `belief-be` | `/healthz`, every 5 s, up to 2 min | `/healthz`, every 10 s, 3 misses | `/readyz`, every 5 s, 2 misses, 3 s timeout |
-| `cluster-postgresql-<n>` | Set by CloudNativePG: its instance manager answers the startup, liveness and readiness probes | | |
-| `belief-fe` | none (Nginx starts at once)      | `/healthz` from Nginx            | `/healthz` from Nginx                        |
+| Workload                 | Startup                                                                                       | Liveness                         | Readiness                                   |
+| ------------------------ | --------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------- |
+| `belief-be`              | `/healthz`, every 5 s, up to 2 min                                                            | `/healthz`, every 10 s, 3 misses | `/readyz`, every 5 s, 2 misses, 3 s timeout |
+| `cluster-postgresql-<n>` | Set by CloudNativePG: its instance manager answers the startup, liveness and readiness probes |                                  |                                             |
+| `belief-fe`              | none (Nginx starts at once)                                                                   | `/healthz` from Nginx            | `/healthz` from Nginx                       |
 
 Liveness never checks the database, so a database outage takes the backend out of the Service instead of
 restarting it. In week 11 this was tested by scaling the old single `belief-db` Deployment to 0. With
@@ -761,15 +777,15 @@ kubectl annotate clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-sta
 
 While the database is down, `/readyz` answers 503 and the backend shows `0/1` Ready, while `/healthz`
 stays 200 and the restart count stays the same. It becomes Ready again on its own. Losing only the
-primary is a different case, a failover, described under *Database cluster* below.
+primary is a different case, a failover, described under _Database cluster_ below.
 
 **Persistent storage.** Nothing that must survive a pod being replaced lives in a container or an
 `emptyDir`. All volumes are Longhorn PersistentVolumeClaims:
 
-| Data                             | Volume                                | Size      | Copies                                      |
-| -------------------------------- | ------------------------------------- | --------- | ------------------------------------------- |
-| Users, sessions, posts and votes | `cluster-postgresql-<n>`, one per instance | 1Gi each | `longhorn-single`: 1 per volume; PostgreSQL streams to the other instance |
-| Uploaded images                  | `belief-be-uploads-shared` (ReadWriteMany) | 2Gi  | `longhorn`: 3 replicas on different nodes, served over NFS by Longhorn's share-manager |
+| Data                             | Volume                                     | Size     | Copies                                                                                 |
+| -------------------------------- | ------------------------------------------ | -------- | -------------------------------------------------------------------------------------- |
+| Users, sessions, posts and votes | `cluster-postgresql-<n>`, one per instance | 1Gi each | `longhorn-single`: 1 per volume; PostgreSQL streams to the other instance              |
+| Uploaded images                  | `belief-be-uploads-shared` (ReadWriteMany) | 2Gi      | `longhorn`: 3 replicas on different nodes, served over NFS by Longhorn's share-manager |
 
 - **ReadWriteMany for images (week 13 plan, H6):** every backend pod mounts the same uploads volume,
   on any node, so a rolling update (H5) and a second replica no longer wait for the volume. Longhorn
@@ -786,7 +802,7 @@ primary is a different case, a failover, described under *Database cluster* belo
   ReadWriteMany volume needs no code change: `image_store.py` keeps writing files.
 - **Applied by hand:** the uploads claim in `k8s/storage/` is applied once with a personal account, like
   `k8s/rbac/`, so the pipeline can never delete stored data. CloudNativePG creates the database volumes,
-  and the `Cluster` that owns them is never deleted by Helm (see *Database cluster* below). Deleting a
+  and the `Cluster` that owns them is never deleted by Helm (see _Database cluster_ below). Deleting a
   pod or Deployment keeps the data; deleting a claim or the namespace deletes it. There are no backups yet.
 
 The files name no namespace, so the same ones serve staging and production:
@@ -819,20 +835,20 @@ kubectl get pvc -n ns-belief-staging
 `RollingUpdate` and `maxUnavailable: 0`. The following tests were run on 2026-12-02 in
 `ns-belief-staging`, with no pod restarts at the start:
 
-| Test | Started (UTC) | Finished (UTC) | Requests | Failed requests | Restarts after |
-| --- | --- | --- | ---: | ---: | --- |
-| Backend `/api/health` (image `e1cfa544`) | 21:53:18 | 21:53:42 | 49 | 0 | BE: 0 |
-| Backend `/api/posts` (image `e1cfa544`) | 21:53:52 | 21:54:23 | 62 | 0 | BE: 0 |
-| Frontend `/` (image `d6f0284c`) | 21:55:37 | 21:55:52 | 43 | 0 | FE: 0 |
+| Test                                     | Started (UTC) | Finished (UTC) | Requests | Failed requests | Restarts after |
+| ---------------------------------------- | ------------- | -------------- | -------: | --------------: | -------------- |
+| Backend `/api/health` (image `e1cfa544`) | 21:53:18      | 21:53:42       |       49 |               0 | BE: 0          |
+| Backend `/api/posts` (image `e1cfa544`)  | 21:53:52      | 21:54:23       |       62 |               0 | BE: 0          |
+| Frontend `/` (image `d6f0284c`)          | 21:55:37      | 21:55:52       |       43 |               0 | FE: 0          |
 
 **Earlier BE run (2 December 2026, UTC).** Image `bc7ad2d0` (including !68), two replicas, and
 `RollingUpdate` with `maxSurge: 1` and `maxUnavailable: 0`. Each run used
 `kubectl rollout restart deployment/belief-be`:
 
-| Endpoint | Started | Finished | Requests | Failed requests |
-| --- | --- | --- | ---: | ---: |
-| `/api/health` | `21:14:26` | `21:14:55` | 57 | 0 |
-| `/api/posts` | `21:15:11` | `21:15:51` | 80 | 0 |
+| Endpoint      | Started    | Finished   | Requests | Failed requests |
+| ------------- | ---------- | ---------- | -------: | --------------: |
+| `/api/health` | `21:14:26` | `21:14:55` |       57 |               0 |
+| `/api/posts`  | `21:15:11` | `21:15:51` |       80 |               0 |
 
 The earlier run ended with 0 pod restarts and no lock-error log lines. The script requires at least two
 Ready backend replicas, polls every 250 ms, and fails if any health response is not HTTP 200.
@@ -872,7 +888,7 @@ Deployment and, in staging, copied its database once (`initdb.import`, type `mic
 and posts carried over. The second pointed the backend at the cluster and removed `belief-db` from the
 chart. Production starts with an empty database.
 
-*Switching staging without losing data.* The import is a one-time copy: whatever the backend writes to
+_Switching staging without losing data._ The import is a one-time copy: whatever the backend writes to
 `belief-db` after it (a post, a vote, a login) is not in the cluster and is gone once the backend moves.
 So writes stop before the switch, and the two databases are compared:
 
@@ -891,7 +907,7 @@ So writes stop before the switch, and the two databases are compared:
 
 3. If it reports the same rows, merge the second step. Its deploy starts the backend again, on the cluster.
 4. If the tables differ, copy again: delete the cluster (`kubectl delete clusters.postgresql.cnpg.io
-   cluster-postgresql -n ns-belief-staging`, which also deletes its volumes) and retry `deploy-staging`
+cluster-postgresql -n ns-belief-staging`, which also deletes its volumes) and retry `deploy-staging`
    in the latest `main` pipeline. That creates the cluster and imports again, and also starts the backend,
    so go back to step 1.
 
@@ -907,7 +923,7 @@ kubectl get clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-staging
 kubectl get pods -n ns-belief-staging -l cnpg.io/cluster=cluster-postgresql -o wide -L cnpg.io/instanceRole
 ```
 
-*Failover test.* It shows that losing the primary loses no data and that the backend recovers on its
+_Failover test._ It shows that losing the primary loses no data and that the backend recovers on its
 own. Run it in staging, with a logged-in browser tab open on the feed:
 
 1. Note the row counts and the current primary, and check that the two instances run on different nodes
@@ -950,19 +966,19 @@ Write down the times from step 2, the number of 503 answers and how long the swi
 results go into the HA analysis (week 13 plan, H11).
 
 The first run (2 Dec 2026) lost no data and the backend recovered without a restart, but `/readyz`
-answered 503 for about 3 minutes: deleting the primary's pod starts a *smart* shutdown, which waits for
+answered 503 for about 3 minutes: deleting the primary's pod starts a _smart_ shutdown, which waits for
 every client to disconnect, and the backend's `LISTEN` connection never does. CloudNativePG waits up to
 `smartShutdownTimeout` (default 180 s) before a fast shutdown, so the chart sets it to 10 s.
 
 Results (polling once a second in run 1, every 0.5 s afterwards, through the public Ingress,
 `/api/readyz` and `/api/posts`; times UTC+2 for staging and UTC for production):
 
-| Run | Primary deleted | New primary | Requests failing | Data | Backend restarts |
-| --- | --- | --- | --- | --- | --- |
-| 1, staging, default `smartShutdownTimeout` (180 s) | 21:34:31 | about 21:37:35 | about 3 min (21:34:33–21:37:40) | unchanged | 0 |
-| 2, staging, `smartShutdownTimeout: 10` | 22:49:00 | 22:49:13 | 16 s (22:49:01–22:49:16), 15 of 80 polls | unchanged | 0 |
-| 3, staging, with the 503 handler | 23:25:03 | 23:25:18 | 16 s (23:25:04–23:25:20), 16 of 96 polls: 7 × 503, 9 × 502 | unchanged | 0 |
-| 4, **production** (3 Dec) | 10:27:49 UTC | 10:28:02 UTC | 14 s (10:27:50–10:28:03), 13 of 93 polls: 9 × 503, 4 × 502 | unchanged (2 users, 1 post, 2 votes) | 0 |
+| Run                                                | Primary deleted | New primary    | Requests failing                                           | Data                                 | Backend restarts |
+| -------------------------------------------------- | --------------- | -------------- | ---------------------------------------------------------- | ------------------------------------ | ---------------- |
+| 1, staging, default `smartShutdownTimeout` (180 s) | 21:34:31        | about 21:37:35 | about 3 min (21:34:33–21:37:40)                            | unchanged                            | 0                |
+| 2, staging, `smartShutdownTimeout: 10`             | 22:49:00        | 22:49:13       | 16 s (22:49:01–22:49:16), 15 of 80 polls                   | unchanged                            | 0                |
+| 3, staging, with the 503 handler                   | 23:25:03        | 23:25:18       | 16 s (23:25:04–23:25:20), 16 of 96 polls: 7 × 503, 9 × 502 | unchanged                            | 0                |
+| 4, **production** (3 Dec)                          | 10:27:49 UTC    | 10:28:02 UTC   | 14 s (10:27:50–10:28:03), 13 of 93 polls: 9 × 503, 4 × 502 | unchanged (2 users, 1 post, 2 votes) | 0                |
 
 In runs 2–4 the old primary came back as a replica on its own node and the cluster was healthy again
 after 60–70 s; the post event listener reconnected on both backend pods. The outage hits both pods at
@@ -985,14 +1001,14 @@ week 11 lecture. Logging in or registering creates a random 256-bit token. The b
 SHA-256 digest with an expiry ([design.md](design.md#database)). Every request looks the digest up in the
 database, so no backend process holds sessions in memory.
 
-| Event                                  | What happens to logins                                  | Status    |
-| -------------------------------------- | ------------------------------------------------------- | --------- |
-| Backend pod replaced (deploy, crash)   | Kept: they are in the database                          | Tested    |
-| Database pod replaced                  | Kept: the table is on the instances' volumes            | Tested (week 11, single `belief-db`) |
-| Database primary lost                  | Kept: the replica has the table and takes over          | Predicted until the failover test |
-| Database down                          | Nobody can log in or stay logged in; `/readyz` is 503   | Tested    |
-| Two or more backend replicas           | Kept: every replica reads the same table                | Predicted |
-| Both database volumes or namespace deleted | Everyone is logged out, with all other data         | Predicted |
+| Event                                      | What happens to logins                                | Status                               |
+| ------------------------------------------ | ----------------------------------------------------- | ------------------------------------ |
+| Backend pod replaced (deploy, crash)       | Kept: they are in the database                        | Tested                               |
+| Database pod replaced                      | Kept: the table is on the instances' volumes          | Tested (week 11, single `belief-db`) |
+| Database primary lost                      | Kept: the replica has the table and takes over        | Predicted until the failover test    |
+| Database down                              | Nobody can log in or stay logged in; `/readyz` is 503 | Tested                               |
+| Two or more backend replicas               | Kept: every replica reads the same table              | Predicted                            |
+| Both database volumes or namespace deleted | Everyone is logged out, with all other data           | Predicted                            |
 
 The "Tested" rows come from deleting both pods with a logged-in session, which stayed valid, and from
 scaling the single `belief-db` to 0 in week 11. Sessions are therefore ready for more replicas.
@@ -1003,19 +1019,19 @@ PostgreSQL `NOTIFY`, and every backend replica `LISTEN`s and forwards it to its 
 lost connection the listener reconnects and tells its clients to reload. Both environments now run two
 backend replicas on the shared uploads volume (H6). In the production check on 3 Dec 2026 a post created
 in one browser appeared live in a second one, but which backend pod each browser's WebSocket used was not
-recorded, so delivery *across* pods is likely but not proven. Proving it means pinning a browser to one
+recorded, so delivery _across_ pods is likely but not proven. Proving it means pinning a browser to one
 pod and posting through the other; the failover tests above cover the reconnect.
 
 **Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
 `belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole
 revision: image, ConfigMaps and Deployments together.
 
-| Situation                                 | What happens                                                                  |
-| ----------------------------------------- | ----------------------------------------------------------------------------- |
-| The new pods never become ready           | `--rollback-on-failure` returns to the previous revision and `deploy-staging` fails    |
-| The smoke tests fail                      | `restore-staging` returns staging to the previous revision                     |
-| A problem appears later in staging        | Press `rollback-staging` in a `main` pipeline                                  |
-| A problem appears later in production     | Press `rollback-production` in a `main` pipeline                               |
+| Situation                             | What happens                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| The new pods never become ready       | `--rollback-on-failure` returns to the previous revision and `deploy-staging` fails |
+| The smoke tests fail                  | `restore-staging` returns staging to the previous revision                          |
+| A problem appears later in staging    | Press `rollback-staging` in a `main` pipeline                                       |
+| A problem appears later in production | Press `rollback-production` in a `main` pipeline                                    |
 
 The pipeline stays red after an automatic return, and the next merge to `main` deploys again, so fix or
 revert the code too. Each rollback goes back one revision, and pressing it again goes back to the
@@ -1053,7 +1069,7 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
   behind an advisory lock so pods starting together take turns ([design.md](design.md#database)).
 - **PostgreSQL runs in the cluster** as the CloudNativePG `Cluster` `cluster-postgresql` (the chart's
   `cnpg-cluster.yaml`), with two instances. The user and database name come from `database` in the
-  values, and the password from the `belief-db-app` Secret; see *Database cluster* above.
+  values, and the password from the `belief-db-app` Secret; see _Database cluster_ above.
 - **Metrics** are served on `:9464` on all pod interfaces (`METRICS_HOST: 0.0.0.0` in `belief-be-config`)
   and scraped by the course's VictoriaMetrics agent, which finds the pod by the Pod template's
   `agent.victoriametrics.io/*` annotations (team `belife`). The port is also on the ClusterIP Service for

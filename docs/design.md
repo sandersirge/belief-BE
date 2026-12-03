@@ -91,7 +91,7 @@ For the contributor rules that govern these layer boundaries, see
 
 ## Folder structure
 
-```
+```text
 main.py                          # thin: imports and re-exports the app from application/belief_application.py
 
 application/
@@ -231,8 +231,9 @@ This section preserves BE route ownership and implementation notes; it is not a
 second copy of the wire contract.
 
 **Live interactive docs:** run the app (see [dev.md](dev.md#run-the-application)) and open:
-> - Swagger UI: http://127.0.0.1:8000/docs
-> - ReDoc: http://127.0.0.1:8000/redoc
+
+> - Swagger UI: <http://127.0.0.1:8000/docs>
+> - ReDoc: <http://127.0.0.1:8000/redoc>
 >
 > FastAPI generates both pages from the routes and docstrings.
 
@@ -240,11 +241,11 @@ second copy of the wire contract.
 
 All three live in `adapter/web/belief/health/health_controller.py`:
 
-| Endpoint   | Used by                                  | Checks                              | Response                                         |
-| ---------- | ---------------------------------------- | ----------------------------------- | ------------------------------------------------ |
-| `/health`  | Smoke tests, frontend, CI public check   | Nothing (process answers)           | `200 {"status":"ok"}`                            |
-| `/healthz` | Kubernetes liveness and startup probes   | Nothing; no I/O, so it never waits on the database | `200 {"status":"ok"}`               |
-| `/readyz`  | Kubernetes readiness probe               | `SELECT 1` on PostgreSQL            | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
+| Endpoint   | Used by                                | Checks                                             | Response                                                |
+| ---------- | -------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
+| `/health`  | Smoke tests, frontend, CI public check | Nothing (process answers)                          | `200 {"status":"ok"}`                                   |
+| `/healthz` | Kubernetes liveness and startup probes | Nothing; no I/O, so it never waits on the database | `200 {"status":"ok"}`                                   |
+| `/readyz`  | Kubernetes readiness probe             | `SELECT 1` on PostgreSQL                           | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
 
 `/readyz` goes through `ReadinessCheckUsecase` → `ReadinessCheckAdapter` →
 `HealthRepository.ping()`, which connects with `connect_timeout=1` (libpq
@@ -259,7 +260,9 @@ Test through a port-forward:
 kubectl port-forward -n ns-belief-staging svc/belief-be 8000:8000
 curl -i localhost:8000/healthz   # 200
 curl -i localhost:8000/readyz    # 200, or 503 while the database cluster is hibernated
-``` See the shared [endpoint list](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#api-endpoints).
+```
+
+See the shared [endpoint list](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#api-endpoints).
 
 ### Authentication
 
@@ -356,12 +359,12 @@ The diagram was generated from the `ensure_schema()` statements in
 `adapter/db/beliefdb/posts/repository/posts_repository.py`; regenerate it
 whenever those change. The table below is the text version of the same schema:
 
-| Table           | Columns                                                                                                                                                  | Keys and indexes                                                                      |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `users`         | `id SERIAL`, `username TEXT`, `password_hash TEXT` (Argon2id), `created_at TIMESTAMPTZ`                                                                   | PK `id`; unique index on `lower(username)` (case-insensitive usernames)               |
-| `user_sessions` | `token_hash TEXT` (SHA-256 of the cookie token), `user_id INTEGER`, `expires_at TIMESTAMPTZ`, `created_at TIMESTAMPTZ`                                    | PK `token_hash`; FK `user_id → users` `ON DELETE CASCADE`; index on `expires_at`       |
-| `posts`         | `id SERIAL`, `title`, `content`, `author TEXT` (display name or `anonymous`), `upvotes`, `downvotes INTEGER`, `image_path TEXT`, `owner_id INTEGER`, `is_private`, `is_anonymous BOOLEAN`, `created_at TIMESTAMPTZ` | PK `id`; FK `owner_id → users` `ON DELETE SET NULL`                                   |
-| `votes`         | `post_id INTEGER`, `voter_id TEXT`, `user_id INTEGER`, `direction TEXT` (`up`/`down`)                                                                     | PK `(post_id, voter_id)`; unique `(post_id, user_id)` where `user_id` is set; FKs cascade on delete |
+| Table           | Columns                                                                                                                                                                                                             | Keys and indexes                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `users`         | `id SERIAL`, `username TEXT`, `password_hash TEXT` (Argon2id), `created_at TIMESTAMPTZ`                                                                                                                             | PK `id`; unique index on `lower(username)` (case-insensitive usernames)                             |
+| `user_sessions` | `token_hash TEXT` (SHA-256 of the cookie token), `user_id INTEGER`, `expires_at TIMESTAMPTZ`, `created_at TIMESTAMPTZ`                                                                                              | PK `token_hash`; FK `user_id → users` `ON DELETE CASCADE`; index on `expires_at`                    |
+| `posts`         | `id SERIAL`, `title`, `content`, `author TEXT` (display name or `anonymous`), `upvotes`, `downvotes INTEGER`, `image_path TEXT`, `owner_id INTEGER`, `is_private`, `is_anonymous BOOLEAN`, `created_at TIMESTAMPTZ` | PK `id`; FK `owner_id → users` `ON DELETE SET NULL`                                                 |
+| `votes`         | `post_id INTEGER`, `voter_id TEXT`, `user_id INTEGER`, `direction TEXT` (`up`/`down`)                                                                                                                               | PK `(post_id, voter_id)`; unique `(post_id, user_id)` where `user_id` is set; FKs cascade on delete |
 
 `upvotes`/`downvotes` are denormalized counters kept in step with `votes` in the
 same transaction, so listing posts needs no aggregation. `voter_id` remains for
@@ -379,15 +382,15 @@ are the only untrusted content. They are stored as given and made harmless where
 they are displayed, with several independent layers so one mistake is not
 enough for a script to run:
 
-| Layer | What it does | Where |
-| --- | --- | --- |
-| Output escaping (FE) | Angular interpolation (`{{ }}`) and property bindings escape all text, so `<script>` or `onerror=` in a title is shown as text. The FE never uses `innerHTML`, `bypassSecurityTrust*` or other raw-HTML APIs. Component tests render `<script>alert(1)</script>` and `<img src=x onerror=alert(1)>` as username, title, content and author and assert that no element or `on*` attribute is created | FE `post-item.component.spec.ts`, `auth-panel.component.spec.ts` |
-| No HTML in responses (BE) | The API returns JSON only (`application/json`), and the backend adds `X-Content-Type-Options: nosniff` to every response, so a browser never interprets a response as HTML or script | `application/belief_application.py` (`validate_mutation_origin` middleware) |
-| Input validation (FE and BE) | Usernames are limited to `^[A-Za-z0-9_]{3,32}$`; titles are required and at most 75 characters after trimming; a post needs content or an image; passwords follow the length/character policy. The FE checks the same rules for feedback, the BE enforces them | `auth_controller.py`, `posts_controller.py`; FE `auth-panel.component.ts`, `post-form.component.ts` |
-| Image uploads | Only PNG, JPEG, WebP and GIF are accepted, and the file's leading bytes must match the declared type, so an HTML or SVG file renamed to `.png` is rejected (400). The server picks the stored extension; the client's filename is ignored | `posts_controller.py` (`_save_image`, `_image_signature_matches`) |
-| Image responses | `/uploads/...` is served with an explicit image media type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so an image opened directly cannot run script even if its content were crafted | `posts_controller.py` (`get_post_image`) |
-| Site-wide headers | Nginx enforces `Content-Security-Policy` with `script-src 'self'` (no inline or `eval` script), `object-src 'none'`, `frame-ancestors 'none'`, plus `X-Frame-Options: DENY` and `Referrer-Policy`. Even if markup were injected, the browser would refuse to run inline script | `ansible/roles/nginx/templates/belief-http(s).conf.j2`; see [Browser security headers and CSP](https://gitlab.cs.ut.ee/devops/teams/belief/FE/-/blob/main/docs/dev.md#containers-and-kubernetes) |
-| Session cookie | The session token is in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` in production), so script on the page could not read it even if one ran | `auth_controller.py` (`_set_session_cookie`) |
+| Layer                        | What it does                                                                                                                                                                                                                                                                                                                                                                                        | Where                                                                                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Output escaping (FE)         | Angular interpolation (`{{ }}`) and property bindings escape all text, so `<script>` or `onerror=` in a title is shown as text. The FE never uses `innerHTML`, `bypassSecurityTrust*` or other raw-HTML APIs. Component tests render `<script>alert(1)</script>` and `<img src=x onerror=alert(1)>` as username, title, content and author and assert that no element or `on*` attribute is created | FE `post-item.component.spec.ts`, `auth-panel.component.spec.ts`                                                                                                                                 |
+| No HTML in responses (BE)    | The API returns JSON only (`application/json`), and the backend adds `X-Content-Type-Options: nosniff` to every response, so a browser never interprets a response as HTML or script                                                                                                                                                                                                                | `application/belief_application.py` (`validate_mutation_origin` middleware)                                                                                                                      |
+| Input validation (FE and BE) | Usernames are limited to `^[A-Za-z0-9_]{3,32}$`; titles are required and at most 75 characters after trimming; a post needs content or an image; passwords follow the length/character policy. The FE checks the same rules for feedback, the BE enforces them                                                                                                                                      | `auth_controller.py`, `posts_controller.py`; FE `auth-panel.component.ts`, `post-form.component.ts`                                                                                              |
+| Image uploads                | Only PNG, JPEG, WebP and GIF are accepted, and the file's leading bytes must match the declared type, so an HTML or SVG file renamed to `.png` is rejected (400). The server picks the stored extension; the client's filename is ignored                                                                                                                                                           | `posts_controller.py` (`_save_image`, `_image_signature_matches`)                                                                                                                                |
+| Image responses              | `/uploads/...` is served with an explicit image media type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so an image opened directly cannot run script even if its content were crafted                                                                                                                                                            | `posts_controller.py` (`get_post_image`)                                                                                                                                                         |
+| Site-wide headers            | Nginx enforces `Content-Security-Policy` with `script-src 'self'` (no inline or `eval` script), `object-src 'none'`, `frame-ancestors 'none'`, plus `X-Frame-Options: DENY` and `Referrer-Policy`. Even if markup were injected, the browser would refuse to run inline script                                                                                                                      | `ansible/roles/nginx/templates/belief-http(s).conf.j2`; see [Browser security headers and CSP](https://gitlab.cs.ut.ee/devops/teams/belief/FE/-/blob/main/docs/dev.md#containers-and-kubernetes) |
+| Session cookie               | The session token is in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` in production), so script on the page could not read it even if one ran                                                                                                                                                                                                                                                 | `auth_controller.py` (`_set_session_cookie`)                                                                                                                                                     |
 
 Live updates go through the same path: WebSocket events carry the same JSON
 post shape as `GET /posts` (`PostResponse`), and the FE renders them with the
@@ -405,21 +408,21 @@ from the application port (8000). This section is the canonical metrics
 catalogue; shared monitoring rules are in the
 shared [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
 
-| Prometheus name                        | OTel instrument (type)                             | Measures                                                         | Labels                                                                                                                   |
-| -------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `belief_votes_total`                   | `belief.votes` (Counter)                           | Accepted upvote/downvote actions (including toggles and switches) | `direction` = `up` \| `down`                                                                                            |
-| `belief_logins_total`                  | `belief.logins` (Counter)                          | Login attempts                                                   | `result` = `success` \| `failure`                                                                                       |
-| `belief_websocket_connections`         | `belief.websocket.connections` (UpDownCounter → gauge) | Currently open `/ws/posts` connections                           | none                                                                                                                     |
-| `belief_post_image_size_bytes`         | `belief.post.image.size` (Histogram, bytes)        | Size of each image accepted with a new post                      | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif`                                           |
-| `belief_http_request_duration_seconds` | `belief.http.request.duration` (Histogram, seconds) | **Latency**: time to handle each HTTP request (our middleware)   | `route` (template, or `unmatched`), `method`                                                                             |
-| `http_requests_total`                  | `http.requests` (Counter)                          | **Traffic**: handled HTTP requests                               | `route`, `method`, `status_class` = `2xx` \| `3xx` \| `4xx` \| `5xx`                                                 |
-| `http_request_errors_total`            | `http.request.errors` (Counter)                    | **Errors**: requests answered with a 5xx status, health checks excluded | none (exported at 0 from startup)                                                                                  |
-| `belief_posts`                         | `belief.posts` (ObservableGauge)                   | Posts stored in PostgreSQL, refreshed in the background every 60 s | none                                                                                                                   |
-| `http_server_request_duration_seconds` | `http.server.request.duration` (Histogram, seconds) | Duration of every HTTP request (FastAPI built-in)                | `http_request_method`, `http_route` (route template, e.g. `/posts/{post_id}/upvote`; empty if unmatched), `http_response_status_code`, `url_scheme`, `network_protocol_version` |
-| `http_server_active_requests`          | `http.server.active_requests` (UpDownCounter → gauge) | In-flight HTTP requests (FastAPI built-in)                       | `http_request_method`, `url_scheme`                                                                                      |
-| `app_build_info`                       | `app.build.info` (Gauge)                           | Always 1; names the running build                                | `version` = the deployed commit's short SHA (one value per deploy)                                                       |
-| `app_deploy_timestamp_seconds`         | `app.deploy.timestamp` (Gauge, seconds)            | Unix time the running version was deployed                       | none                                                                                                                     |
-| `app_commit_timestamp_seconds`         | `app.commit.timestamp` (Gauge, seconds)            | Unix time of the deployed commit                                 | none                                                                                                                     |
+| Prometheus name                        | OTel instrument (type)                                 | Measures                                                                | Labels                                                                                                                                                                          |
+| -------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `belief_votes_total`                   | `belief.votes` (Counter)                               | Accepted upvote/downvote actions (including toggles and switches)       | `direction` = `up` \| `down`                                                                                                                                                    |
+| `belief_logins_total`                  | `belief.logins` (Counter)                              | Login attempts                                                          | `result` = `success` \| `failure`                                                                                                                                               |
+| `belief_websocket_connections`         | `belief.websocket.connections` (UpDownCounter → gauge) | Currently open `/ws/posts` connections                                  | none                                                                                                                                                                            |
+| `belief_post_image_size_bytes`         | `belief.post.image.size` (Histogram, bytes)            | Size of each image accepted with a new post                             | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif`                                                                                                     |
+| `belief_http_request_duration_seconds` | `belief.http.request.duration` (Histogram, seconds)    | **Latency**: time to handle each HTTP request (our middleware)          | `route` (template, or `unmatched`), `method`                                                                                                                                    |
+| `http_requests_total`                  | `http.requests` (Counter)                              | **Traffic**: handled HTTP requests                                      | `route`, `method`, `status_class` = `2xx` \| `3xx` \| `4xx` \| `5xx`                                                                                                            |
+| `http_request_errors_total`            | `http.request.errors` (Counter)                        | **Errors**: requests answered with a 5xx status, health checks excluded | none (exported at 0 from startup)                                                                                                                                               |
+| `belief_posts`                         | `belief.posts` (ObservableGauge)                       | Posts stored in PostgreSQL, refreshed in the background every 60 s      | none                                                                                                                                                                            |
+| `http_server_request_duration_seconds` | `http.server.request.duration` (Histogram, seconds)    | Duration of every HTTP request (FastAPI built-in)                       | `http_request_method`, `http_route` (route template, e.g. `/posts/{post_id}/upvote`; empty if unmatched), `http_response_status_code`, `url_scheme`, `network_protocol_version` |
+| `http_server_active_requests`          | `http.server.active_requests` (UpDownCounter → gauge)  | In-flight HTTP requests (FastAPI built-in)                              | `http_request_method`, `url_scheme`                                                                                                                                             |
+| `app_build_info`                       | `app.build.info` (Gauge)                               | Always 1; names the running build                                       | `version` = the deployed commit's short SHA (one value per deploy)                                                                                                              |
+| `app_deploy_timestamp_seconds`         | `app.deploy.timestamp` (Gauge, seconds)                | Unix time the running version was deployed                              | none                                                                                                                                                                            |
+| `app_commit_timestamp_seconds`         | `app.commit.timestamp` (Gauge, seconds)                | Unix time of the deployed commit                                        | none                                                                                                                                                                            |
 
 Every series also carries `otel_scope_name` (`belief` for our instruments,
 `fastapi` for the built-in ones), and `target_info{service_name="belief-backend"}`

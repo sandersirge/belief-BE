@@ -7,11 +7,11 @@ Deploys the BELIEF backend and its PostgreSQL database. One chart serves both en
 `values.yaml` holds the shared settings, and `values-staging.yaml` / `values-prod.yaml` hold only what
 differs. Requires Helm 4.
 
-| Object | Name |
-| --- | --- |
-| Backend Deployment, Service, ConfigMap | `belief-be`, `belief-be`, `belief-be-config` |
-| Backend PodDisruptionBudget (`minAvailable: 1`), only with more than one replica | `belief-be` |
-| CloudNativePG database cluster | `cluster-postgresql` (2 instances; Services `cluster-postgresql-rw`, `-ro`, `-r`) |
+| Object                                                                           | Name                                                                              |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Backend Deployment, Service, ConfigMap                                           | `belief-be`, `belief-be`, `belief-be-config`                                      |
+| Backend PodDisruptionBudget (`minAvailable: 1`), only with more than one replica | `belief-be`                                                                       |
+| CloudNativePG database cluster                                                   | `cluster-postgresql` (2 instances; Services `cluster-postgresql-rw`, `-ro`, `-r`) |
 
 The backend names match the manifests that were in `k8s/`, so the frontend's Nginx (`belief-be:8000`)
 keeps working. The backend connects to `cluster-postgresql-rw`, which always leads to the primary.

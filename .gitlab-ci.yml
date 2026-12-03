@@ -2,8 +2,8 @@
 # were made with GitHub Copilot (auto mode, GPT-6) assisting; the secrets-scan and log-scan jobs
 # and deploy timestamps were written with Claude Code (Oct 2026), and build-image, the Kubernetes
 # jobs and shared templates, and the Helm validation and deploy jobs (week 13), in Nov 2026;
-# smoke-production, and the stage layout shared with the FE pipeline, with GitHub Copilot
-# (Claude Opus 5.5, Dec 2026).
+# smoke-production, the stage layout shared with the FE pipeline, docs-lint and the docs-only
+# pipelines with GitHub Copilot (Claude Opus 5.5, Dec 2026).
 # Reviewed and run by the team; see README.md#ai-usage.
 #
 # The former VM jobs are archived in belief-docs (docs/archive/vm-deployment).
@@ -33,9 +33,67 @@ include:
   - template: Security/SAST.gitlab-ci.yml
   - template: Security/Secret-Detection.gitlab-ci.yml
 
+# Docs-only pipelines. A push that changes nothing but Markdown (*.md anywhere, docs/) runs only docs-lint:
+# DOCS_ONLY skips every other job (.skip-docs-only), and GitLab's SAST and secret-detection templates are
+# switched off by their own variables. GitLab's changes: has no exclude patterns, so the list below names
+# everything that is not documentation: add a new top-level file type or folder here, or a push that
+# changes only it is treated as docs-only. A Markdown file inside one of these folders (the chart's
+# README) still counts as code. On main a push is compared with the previous push, and a manual "Run
+# pipeline" always runs in full; on other branches it is compared with main, so a branch is judged by
+# everything it changes, not only its last push.
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: &code-paths
+        - adapter/**/*
+        - application/**/*
+        - core/**/*
+        - tests/**/*
+        - testsupport/**/*
+        - scripts/**/*
+        - k8s/**/*
+        - helm/**/*
+        - "*.py"
+        - "*.toml"
+        - "*.txt"
+        - "*.in"
+        - "*.json"
+        - "*.jsonc"
+        - "*.yml"
+        - "*.yaml"
+        - Dockerfile
+        - .*
+    - if: '$CI_COMMIT_BRANCH'
+      changes:
+        paths: *code-paths
+        compare_to: refs/heads/main
+    - if: '$CI_COMMIT_BRANCH'
+      variables:
+        DOCS_ONLY: "true"
+        SAST_DISABLED: "true"
+        SECRET_DETECTION_DISABLED: "true"
+    # Branch pipelines cover merge requests; without this, the jobs with rules: would also start a
+    # duplicate merge-request pipeline.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: never
+    - when: always
+
+# First rule of every job except docs-lint: never in a docs-only pipeline.
+.skip-docs-only:
+  rules:
+    - if: '$DOCS_ONLY == "true"'
+      when: never
+
+# For jobs that otherwise run in every pipeline.
+.code-only:
+  rules:
+    - !reference [.skip-docs-only, rules]
+    - when: on_success
+
 # Runs only for a push or a manual "Run pipeline" on the protected main branch.
 .on-main:
   rules:
+    - !reference [.skip-docs-only, rules]
     - if: '($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web") && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
 
 # Like .on-main, but only when the push changed something that ends up in the image or the cluster, so a
@@ -45,6 +103,7 @@ include:
 # and the test jobs run on every push.
 .on-main-release:
   rules:
+    - !reference [.skip-docs-only, rules]
     - if: '($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web") && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
       changes:
         - adapter/**/*
@@ -61,6 +120,8 @@ include:
 
 .python:
   image: python:3.14
+  rules:
+    - !reference [.code-only, rules]
   before_script:
     - pip install -r requirements-dev.txt
 
@@ -80,6 +141,8 @@ secrets-scan:
     entrypoint: [""]
   dependencies: []
   needs: []
+  rules:
+    - !reference [.code-only, rules]
   script:
     - gitleaks dir --no-banner --redact --verbose --exit-code 1 .
   allow_failure: false
@@ -113,6 +176,8 @@ build-image:
     name: zricethezav/gitleaks:v8.30.1
     entrypoint: [""]
   dependencies: []
+  rules:
+    - !reference [.code-only, rules]
   script:
     - sh scripts/scan-job-logs.sh
   allow_failure: false
@@ -146,6 +211,16 @@ lint:
     - python -m ruff check .
     - python -m ruff format --check .
 
+# Formatting and structure of every Markdown file (.prettierrc.json, .markdownlint-cli2.jsonc), on every
+# push. In a docs-only pipeline it is the only job.
+docs-lint:
+  stage: static-analysis
+  image: node:24.22.3
+  needs: []
+  dependencies: []
+  script:
+    - npx --yes prettier@3.10.1 --check "**/*.md"
+    - npx --yes markdownlint-cli2@0.24.2
 type-check:
   extends: .python
   stage: static-analysis
@@ -213,6 +288,7 @@ validate-helm:
   extends: .deploy-tools
   stage: static-analysis
   rules:
+    - !reference [.skip-docs-only, rules]
     - if: '$CI_COMMIT_BRANCH'
   before_script:
     - sh scripts/install-deploy-tools.sh helm kubeconform pluto
@@ -299,8 +375,8 @@ restore-staging:
   script:
     - helm rollback belief-be 0 -n ns-belief-staging --wait --timeout 5m
 
-# Buttons for going back one Helm revision when a problem appears later. In every main pipeline, also
-# docs-only ones, so they are always in the latest pipeline.
+# Buttons for going back one Helm revision when a problem appears later. In every main pipeline except
+# docs-only ones, so they are in the latest code pipeline.
 rollback-staging:
   extends: .helm
   stage: release
