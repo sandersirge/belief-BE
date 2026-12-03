@@ -1078,7 +1078,7 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
   [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
 
   Production (and staging, through the `namespace` variable) has the
-  [BELIEF production board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-prod/belief-production-slos-golden-signals-ha?orgId=62),
+  [BELIEF production board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-prod/belief-slos-golden-signals-ha-ns-belief-prod?orgId=62),
   made for the week 14 chaos tests: the three SLIs of
   [phase4-slo.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/phase4-slo.md)
   over seven days with their targets as thresholds, the four golden signals, ready replicas per
