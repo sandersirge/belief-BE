@@ -12,7 +12,8 @@ metadata:
     {{- include "belief-be.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.backend.replicaCount }}
-  minReadySeconds: {{ .Values.backend.minReadySeconds }}
+  # Week 13 demo (do not merge): a deliberate typo that helm lint accepts but kubeconform -strict rejects.
+  minReadySecond: {{ .Values.backend.minReadySeconds }}
   # Keep Recreate while uploads use ReadWriteOnce storage; set backend.strategy.type to RollingUpdate
   # after H6 moves uploads to shared storage.
   strategy:
