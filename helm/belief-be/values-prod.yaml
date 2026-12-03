@@ -1,8 +1,12 @@
-# AI assistance: updated with GitHub Copilot by Georg Lumila; reviewed by the developer.
+# AI assistance: updated with GitHub Copilot by Georg Lumila; reviewed by the developer. Two replicas
+# with RollingUpdate set by Sander Sirge with GitHub Copilot (Claude Opus 5.5, Dec 2026).
 #
 # Production: ns-belief-prod, deployed by a manual pipeline job with the image tested in staging.
 backend:
   # Must match the FE chart's production Ingress host (FE helm/belief-fe/values-prod.yaml).
   publicOrigin: https://belief-prod.kubernetes.devops.cs.ut.ee
-  # Stays at 1 by team decision until the first production deployment is verified.
-  replicaCount: 1
+  # Two replicas, as the course requires for production, with the rolling update tested in staging (H5):
+  # losing one pod leaves the API serving. Also renders the PodDisruptionBudget.
+  replicaCount: 2
+  strategy:
+    type: RollingUpdate

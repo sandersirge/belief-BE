@@ -519,6 +519,7 @@ flowchart TB
     end
     subgraph s8["production"]
         production["deploy-production-kubernetes<br/>manual, same image"]:::mainOnly
+        smokeprod["smoke-production-kubernetes<br/>after the prod deploy"]:::mainOnly
     end
     subgraph s9["release"]
         direction TB
@@ -564,7 +565,8 @@ coverage, security jobs, `validate-helm` and `log-scan`) succeed, and deploys th
 chart to staging with Helm; see [Containers and Kubernetes](#containers-and-kubernetes).
 `resource_group: kubernetes` serializes deployments, and `smoke-kubernetes` then
 checks public `/api/health`. After that, `deploy-production-kubernetes` is a manual
-button that deploys the same image to production. No deployment runs on feature
+button that deploys the same image to production, and `smoke-production-kubernetes`
+then checks production's public `/api/health`. No deployment runs on feature
 branches or merge-request pipelines.
 
 ### Secrets detection
@@ -671,6 +673,9 @@ what differs (the public origin, replicas). `scripts/helm-deploy.sh <staging|pro
 On `main`, `deploy-kubernetes` deploys to `ns-belief-staging` and `smoke-kubernetes` then checks
 `/api/health` on the public address. `deploy-production-kubernetes` is a manual button that is offered
 only after both passed; it deploys the same image tag to `ns-belief-prod`, without rebuilding it.
+`smoke-production-kubernetes` waits for that button (`needs:`) and then checks production's public
+`/api/health`, retrying for about a minute. It goes through the FE's Ingress, so on the very first
+production deploy, before the FE is deployed there, it fails; retry it after the FE deploy.
 Every deploy uses a new tag, so it replaces the backend pod; uploaded images stay on their volume. The
 pipeline never applies `k8s/storage/` or `k8s/rbac/`.
 
@@ -765,9 +770,8 @@ primary is a different case, a failover, described under *Database cluster* belo
 - **ReadWriteMany for images (week 13 plan, H6):** every backend pod mounts the same uploads volume,
   on any node, so a rolling update (H5) and a second replica no longer wait for the volume. Longhorn
   serves it over NFS from a share-manager pod in `longhorn-system`; if that pod restarts, image reads
-  and uploads pause until it is back, while the rest of the API keeps working. Staging values configure
-  two replicas with `RollingUpdate`; production stays at one replica with `Recreate` until staging H5
-  validation passes.
+  and uploads pause until it is back, while the rest of the API keeps working. Staging and production
+  both run two replicas with `RollingUpdate`.
 - **ReadWriteOnce for the database:** the database instances never share a volume: CloudNativePG
   creates one per instance and replaces instances one at a time.
 - **Images:** the backend stores each image through `adapter/storage/image_store.py` under the key the
