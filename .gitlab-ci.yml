@@ -314,7 +314,7 @@ validate-helm:
     - export PATH="$CI_PROJECT_DIR/.tools/bin:$PATH"
 
 # Deploys this pipeline's image to staging and waits for it to become ready. A release that does not get
-# ready within 15 minutes is rolled back to the previous revision and the job fails (scripts/helm-deploy.sh).
+# ready within 5 minutes is rolled back to the previous revision and the job fails (scripts/helm-deploy.sh).
 # No needs:, so it also waits for the tests, validate-helm and log-scan in the earlier stages.
 deploy-staging:
   extends: .helm

@@ -103,7 +103,8 @@ spec:
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /readyz
+              # Week 13 demo: a path that does not exist, so new pods never get ready and Helm rolls back.
+              path: /readyz-demo-never-ready
               port: http
             periodSeconds: 5
             timeoutSeconds: 3
