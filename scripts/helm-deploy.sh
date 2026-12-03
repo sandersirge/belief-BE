@@ -1,6 +1,6 @@
 #!/bin/sh
 # AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and run
-# by the developer. The 15-minute timeout and the managed-fields cleanup (Dec 2026) by Sander Sirge with
+# by the developer. The timeout and the managed-fields cleanup (Dec 2026) by Sander Sirge with
 # GitHub Copilot (Claude Opus 5.5). See README.md#ai-usage.
 #
 # Deploys the belief-be chart to one environment with the image this pipeline built, and waits until the
@@ -59,6 +59,9 @@ else
 fi
 
 # --force-conflicts: fields earlier set by kubectl (the image, for one) are taken over by Helm.
+# --timeout 5m: a normal rollout takes 1-2 minutes, and a release that never gets ready is rolled back after
+# 5. Helm cannot tell slow from never, so creating a new CloudNativePG cluster (the first import took more
+# than 5 minutes, BE !61) needs a longer timeout for that one deploy.
 # shellcheck disable=SC2086
 helm upgrade --install belief-be "$chart" \
   -f "$chart/values-$env.yaml" \
@@ -69,6 +72,6 @@ helm upgrade --install belief-be "$chart" \
   --force-conflicts \
   $release_options \
   --wait \
-  --timeout 15m
+  --timeout 5m
 
 helm history belief-be -n "$namespace" --max 5

@@ -676,10 +676,10 @@ what differs (the public origin, replicas). `scripts/helm-deploy.sh <staging|pro
 1. It creates or updates `belief-secrets` from the environment's CI/CD variables with `kubectl`, so the
    password never enters Helm's release history, and passes Helm only a hash of the values
    (`secretChecksum`): a changed password changes the pod template, so the backend restarts.
-2. It runs `helm upgrade --install belief-be` with this pipeline's image tag, `--wait --timeout 15m` (room for
-   the CloudNativePG cluster's first import) and `--rollback-on-failure`: if the new pods do not become
-   ready in time (crash, failing readiness
-   probe, missing image), Helm returns to the previous revision and the job fails.
+2. It runs `helm upgrade --install belief-be` with this pipeline's image tag, `--wait --timeout 5m`
+   (a normal rollout takes 1–2 minutes; creating a new database cluster needs more, see the script) and
+   `--rollback-on-failure`: if the new pods do not become ready in time (crash, failing readiness probe,
+   missing image), Helm returns to the previous revision and the job fails.
 3. The first deploy into a namespace adopts the objects kubectl created before (`--take-ownership`) and
    runs without `--rollback-on-failure`, because rolling back a failed first install would uninstall the
    release and delete the adopted objects. Later deploys use `--rollback-on-failure` instead. Every
