@@ -1169,6 +1169,39 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
   (`job="pods"` and through the `cluster-postgresql-r` Service), so its database panels filter on
   `job="pods"`.
 
+## Load tests (week 14)
+
+The k6 scripts in `loadtest/` send realistic traffic to a deployed environment. They run in Docker, so
+nothing needs installing besides the image:
+
+```bash
+# Check the script and the target first: 15 seconds at 2 requests per second, on staging.
+docker run --rm -i -v "$PWD/loadtest:/loadtest" -e SMOKE=1 grafana/k6 run /loadtest/stepped.js
+
+# The stepped test: 5, 10, 20, 30 and 40 requests per second, 45 seconds each, staging only.
+docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/stepped.js
+
+# Deploy under load: 15 requests per second for 4 minutes; start a rollout about a minute in.
+docker run --rm -i -v "$PWD/loadtest:/loadtest" -e BASE_URL=https://belief-prod.kubernetes.devops.cs.ut.ee   grafana/k6 run /loadtest/deploy-under-load.js
+```
+
+On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSYS_NO_PATHCONV=1` in front.
+
+- **Traffic:** one request per iteration, so the arrival rate is the request rate. 80 % list the posts, 18 %
+  vote, 2 % create a text post. The list returns every post, so it gets heavier as the test adds posts.
+- **Accounts:** each run registers its own `k6_<run>_<n>` accounts with a random password that is never
+  stored. The accounts and the posts titled `k6 load test …` stay in the database; the API cannot delete
+  them, and on staging that does no harm.
+- **Course rules, checked by the scripts before any request:** only our own two hostnames, at most 50
+  requests per second and 50 virtual users, at most 5 minutes. `stepped.js` refuses the production
+  hostname because stress tests run on staging only; `deploy-under-load.js` accepts both. The team gets
+  one run per test, so use `SMOKE=1` for checks.
+- **Reading the result:** k6 prints the start and end time of the run, which is what to enter into
+  Grafana's time range. `stepped.js` tags each step (`step=20rps`), and its thresholds only mark a step
+  that goes over 1 % errors or a 95th percentile of one second without stopping the run.
+  `deploy-under-load.js` fails if even one request fails.
+- **Not covered:** WebSocket connections and image uploads.
+
 ## Development workflow
 
 Follow the shared [BELIEF branching and merge policy](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md)
