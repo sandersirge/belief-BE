@@ -4,9 +4,14 @@ README.md#ai-usage.
 
 Evictions (kubectl drain, node maintenance, the eviction API) leave at least one backend pod serving.
 It does not cover kubectl delete pod or a node failing: a chaos test that deletes pods bypasses it.
-Only with more than one replica: with one, minAvailable 1 would block every drain of its node.
+Only with more than one replica (with autoscaling: at least two as the minimum): with one, minAvailable 1
+would block every drain of its node.
 */ -}}
-{{- if gt (int .Values.backend.replicaCount) 1 }}
+{{- $minimum := int .Values.backend.replicaCount }}
+{{- if .Values.autoscaling.enabled }}
+{{- $minimum = int .Values.autoscaling.minReplicas }}
+{{- end }}
+{{- if gt $minimum 1 }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

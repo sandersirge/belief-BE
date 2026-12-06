@@ -13,15 +13,25 @@ chart=helm/belief-be
 out="${CI_PROJECT_DIR:-.}/rendered"
 mkdir -p "$out"
 
-for env in staging prod; do
-  echo "== $env"
-  helm lint "$chart" -f "$chart/values-$env.yaml" --set image.tag=validate --strict
-  helm template belief-be "$chart" -f "$chart/values-$env.yaml" --set image.tag=validate \
-    --namespace "ns-belief-$env" >"$out/$env.yaml"
-  # The second schema location covers custom resources such as CloudNativePG's Cluster (week 13, H8).
+# validate <name> <environment> [extra helm arguments]
+validate() {
+  name="$1"
+  env="$2"
+  shift 2
+  echo "== $name"
+  helm lint "$chart" -f "$chart/values-$env.yaml" --set image.tag=validate "$@" --strict
+  helm template belief-be "$chart" -f "$chart/values-$env.yaml" --set image.tag=validate "$@" \
+    --namespace "ns-belief-$env" >"$out/$name.yaml"
+  # The second schema location covers custom resources: CloudNativePG's Cluster, KEDA's ScaledObject.
   kubeconform -strict -summary \
     -schema-location default \
     -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-    "$out/$env.yaml"
-  pluto detect "$out/$env.yaml" --target-versions "k8s=${KUBERNETES_VERSION}" --output wide
-done
+    "$out/$name.yaml"
+  pluto detect "$out/$name.yaml" --target-versions "k8s=${KUBERNETES_VERSION}" --output wide
+}
+
+validate staging staging
+validate prod prod
+# Autoscaling is switched off in the values files for now; render it too, so its templates stay valid.
+validate prod-autoscaling prod --set autoscaling.enabled=true \
+  --set autoscaling.serverAddress=http://metrics.invalid/prometheus

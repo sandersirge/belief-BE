@@ -11,6 +11,7 @@ differs. Requires Helm 4.
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Backend Deployment, Service, ConfigMap                                           | `belief-be`, `belief-be`, `belief-be-config`                                      |
 | Backend PodDisruptionBudget (`minAvailable: 1`), only with more than one replica | `belief-be`                                                                       |
+| KEDA `ScaledObject`, only with `autoscaling.enabled` (off for now)               | `belief-be`                                                                       |
 | CloudNativePG database cluster                                                   | `cluster-postgresql` (2 instances; Services `cluster-postgresql-rw`, `-ro`, `-r`) |
 
 The backend names match the manifests that were in `k8s/`, so the frontend's Nginx (`belief-be:8000`)
@@ -68,6 +69,10 @@ The chart defaults to `Recreate`; staging and production override this with two 
 `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) now that H6 shared upload storage is available. The
 zero-failed-request `rollout restart` test passed in staging. Both environments therefore also get the
 PodDisruptionBudget; both CI Roles have the permission for it.
+
+**Autoscaling** (`autoscaling.*`, off for now) replaces `backend.replicaCount` with a KEDA
+`ScaledObject` on the backend's request rate. What has to happen before switching it on is in
+[docs/dev.md](../../docs/dev.md#containers-and-kubernetes).
 
 ## Not done yet (week 13 plan)
 

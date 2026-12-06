@@ -60,6 +60,11 @@ rules:
   - apiGroups: ['policy']
     resources: ['poddisruptionbudgets']
     verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+  # KEDA autoscaling (week 14 plan, W5). KEDA creates the HorizontalPodAutoscaler itself, so the
+  # pipeline needs no rights on those.
+  - apiGroups: ['keda.sh']
+    resources: ['scaledobjects']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
