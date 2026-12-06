@@ -1290,6 +1290,7 @@ docker run --rm -i -v "$PWD/loadtest:/loadtest" -e SMOKE=1 grafana/k6 run /loadt
 docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/stepped.js
 
 # Deploy under load: 15 requests per second for 4 minutes; start a rollout about a minute in.
+# Add -e SMOKE=1 for a 15-second check at 2 requests per second, which needs no rollout.
 docker run --rm -i -v "$PWD/loadtest:/loadtest" -e BASE_URL=https://belief-prod.kubernetes.devops.cs.ut.ee   grafana/k6 run /loadtest/deploy-under-load.js
 ```
 
@@ -1309,7 +1310,7 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
 - **Course rules, checked by the scripts before any request:** only our own two hostnames, at most 50
   requests per second and 50 virtual users, at most 5 minutes. `stepped.js` refuses the production
   hostname because stress tests run on staging only; `deploy-under-load.js` accepts both. The team gets
-  one run per test, so use `SMOKE=1` for checks.
+  one run per test, so use `SMOKE=1` (both scripts) for checks.
 - **Reading the result:** k6 prints the start and end time of the run, which is what to enter into
   Grafana's time range. `stepped.js` tags each step (`step=20rps`), and its thresholds only mark where the
   objective stops holding without stopping the run. `deploy-under-load.js` fails if even one request

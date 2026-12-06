@@ -9,6 +9,7 @@
 //
 //   docker run --rm -i -v "$PWD/loadtest:/loadtest" -e BASE_URL=https://belief-prod.kubernetes.devops.cs.ut.ee \
 //     grafana/k6 run /loadtest/deploy-under-load.js
+//   (add `-e SMOKE=1` for a 15-second check at 2 req/s, which needs no rollout)
 import {
   BASE_URL,
   MAX_VUS,
@@ -20,9 +21,11 @@ import {
   requireWithinLimits,
 } from './lib.js';
 
-const RATE = 15; // requests per second
-const DURATION_SECONDS = 240;
-const VUS = 30;
+// SMOKE=1 runs a tiny version, to check the script and the target without using the team's real run.
+const SMOKE = __ENV.SMOKE === '1';
+const RATE = SMOKE ? 2 : 15; // requests per second
+const DURATION_SECONDS = SMOKE ? 15 : 240;
+const VUS = SMOKE ? 5 : 30;
 const ACCOUNTS = 5;
 
 requireOwnHost(true);
@@ -35,7 +38,7 @@ export const options = {
       rate: RATE,
       timeUnit: '1s',
       duration: `${DURATION_SECONDS}s`,
-      preAllocatedVUs: 15,
+      preAllocatedVUs: Math.min(15, VUS),
       maxVUs: VUS,
     },
   },
@@ -46,7 +49,7 @@ export const options = {
 export function setup() {
   const data = prepare(ACCOUNTS);
   console.log(`Target ${BASE_URL}, ${READ_ONLY ? 'read-only mix' : `test accounts k6_${data.run}_*`}`);
-  console.log(`Started ${new Date().toISOString()}; ${RATE} req/s for ${DURATION_SECONDS} s. Trigger the rollout now.`);
+  console.log(`Started ${new Date().toISOString()}; ${RATE} req/s for ${DURATION_SECONDS} s.${SMOKE ? '' : ' Trigger the rollout now.'}`);
   return data;
 }
 
