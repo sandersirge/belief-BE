@@ -13,6 +13,20 @@ const OWN_HOSTS = ['belief.kubernetes.devops.cs.ut.ee', 'belief-prod.kubernetes.
 export const MAX_RPS = 50;
 export const MAX_VUS = 50;
 
+// Production gets a read-only mix: no accounts, posts or votes are created in its database. READ_ONLY=1
+// does the same anywhere else.
+const TARGET_HOST = BASE_URL.replace(/^https?:\/\//, '').split('/')[0];
+export const READ_ONLY = TARGET_HOST.startsWith('belief-prod') || __ENV.READ_ONLY === '1';
+
+// Our service level objective: the 95th percentile of reads and votes under 250 ms, under 1 % failed
+// requests. Writes (account and post creation) have no objective yet. The thresholds look at named
+// requests, so the one-off account registrations in setup do not count against them.
+export const SLO_THRESHOLDS = {
+  http_req_failed: ['rate<0.01'],
+  'http_req_duration{name:list_posts}': ['p(95)<250'],
+  'http_req_duration{name:vote}': ['p(95)<250'],
+};
+
 /** Stops the run before any request (this runs in k6's init stage) if the target is not ours. */
 export function requireOwnHost(allowProd) {
   const host = BASE_URL.replace(/^https?:\/\//, '').split('/')[0];
@@ -43,9 +57,11 @@ const json = { headers: { 'Content-Type': 'application/json' } };
 /**
  * Registers the test accounts and returns what the iterations need: one session cookie per account
  * and the ids of some existing posts to vote on. The accounts and their password exist only for this
- * run; the password is not stored anywhere.
+ * run; the password is not stored anywhere. In read-only mode nothing is created and nothing is returned
+ * but the flag.
  */
 export function prepare(accountCount) {
+  if (READ_ONLY) return { readOnly: true, run: 'none' };
   const run = randomString(6);
   // Meets the password rules (lowercase, uppercase, digit, symbol, 8+ characters).
   const password = `Aa1!${randomString(16)}`;
@@ -91,6 +107,13 @@ function createPost(cookie, name) {
  * list returns every post, it grows heavier as the test creates posts, which is part of what we measure.
  */
 export function oneRequest(data) {
+  if (data.readOnly) {
+    // The post list is public, so no account is needed.
+    check(http.get(`${BASE_URL}/api/posts`, { tags: { name: 'list_posts' } }), {
+      'expected status': (r) => r.status === 200,
+    });
+    return;
+  }
   const cookie = data.cookies[Math.floor(Math.random() * data.cookies.length)];
   const headers = { Cookie: cookie };
   const roll = Math.random();

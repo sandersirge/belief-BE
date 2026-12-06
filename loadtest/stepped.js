@@ -8,7 +8,16 @@
 //
 //   docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/stepped.js
 //   (add `-e SMOKE=1` for a 15-second check at 2 req/s)
-import { BASE_URL, MAX_VUS, oneRequest, prepare, requireOwnHost, requireWithinLimits } from './lib.js';
+import {
+  BASE_URL,
+  MAX_VUS,
+  READ_ONLY,
+  SLO_THRESHOLDS,
+  oneRequest,
+  prepare,
+  requireOwnHost,
+  requireWithinLimits,
+} from './lib.js';
 
 // SMOKE=1 runs one tiny step, to check the script and the target without using the team's real run.
 const SMOKE = __ENV.SMOKE === '1';
@@ -37,16 +46,13 @@ STEPS.forEach((rate, index) => {
 
 export const options = {
   scenarios,
-  // Marks, does not stop: the point of the test is to find where these stop holding.
-  thresholds: {
-    http_req_failed: ['rate<0.01'],
-    http_req_duration: ['p(95)<1000'],
-  },
+  // Marks, does not stop: the point of the test is to find where the SLO stops holding.
+  thresholds: SLO_THRESHOLDS,
 };
 
 export function setup() {
   const data = prepare(ACCOUNTS);
-  console.log(`Target ${BASE_URL}, test accounts k6_${data.run}_*`);
+  console.log(`Target ${BASE_URL}, ${READ_ONLY ? 'read-only mix' : `test accounts k6_${data.run}_*`}`);
   console.log(`Started ${new Date().toISOString()}; steps ${STEPS.join(', ')} req/s of ${STEP_SECONDS} s each`);
   return data;
 }
