@@ -1254,17 +1254,23 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
 
 - **Traffic:** one request per iteration, so the arrival rate is the request rate. 80 % list the posts, 18 %
   vote, 2 % create a text post. The list returns every post, so it gets heavier as the test adds posts.
-- **Accounts:** each run registers its own `k6_<run>_<n>` accounts with a random password that is never
-  stored. The accounts and the posts titled `k6 load test …` stay in the database; the API cannot delete
-  them, and on staging that does no harm.
+- **Production is read-only:** against the production hostname (or with `-e READ_ONLY=1` anywhere) the
+  scripts only list the posts, which is public: no accounts, posts or votes are created.
+- **Accounts:** outside read-only mode each run registers its own `k6_<run>_<n>` accounts with a random
+  password that is never stored. The accounts and the posts titled `k6 load test …` stay in the database;
+  the API cannot delete them, and on staging that does no harm.
+- **Objective:** both scripts check the service level objective: the 95th percentile of listing and
+  voting under 250 ms, and under 1 % failed requests. The latency is measured on those named requests, so
+  the one-off account registrations in setup (password hashing) do not count; in the first smoke run they
+  pushed the overall 95th percentile to 303 ms, while listing was at 58 ms and voting at 79 ms.
 - **Course rules, checked by the scripts before any request:** only our own two hostnames, at most 50
   requests per second and 50 virtual users, at most 5 minutes. `stepped.js` refuses the production
   hostname because stress tests run on staging only; `deploy-under-load.js` accepts both. The team gets
   one run per test, so use `SMOKE=1` for checks.
 - **Reading the result:** k6 prints the start and end time of the run, which is what to enter into
-  Grafana's time range. `stepped.js` tags each step (`step=20rps`), and its thresholds only mark a step
-  that goes over 1 % errors or a 95th percentile of one second without stopping the run.
-  `deploy-under-load.js` fails if even one request fails.
+  Grafana's time range. `stepped.js` tags each step (`step=20rps`), and its thresholds only mark where the
+  objective stops holding without stopping the run. `deploy-under-load.js` fails if even one request
+  fails.
 - **Not covered:** WebSocket connections and image uploads.
 
 ## Development workflow
