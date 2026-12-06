@@ -1060,6 +1060,71 @@ volumes with it. Removing the database is a deliberate `kubectl delete`.
 The cluster has no VolumeSnapshot API and the course's MinIO cannot run, so CloudNativePG has nowhere
 to send backups yet: losing both instances' volumes or the namespace still loses the data.
 
+**Node failure and node drain (week 14).** Both environments run two backend pods, two frontend pods and
+two database instances:
+
+| Component | Spread over nodes                                                    | Disruption budget                                      |
+| --------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
+| Backend   | `topologySpreadConstraints`, `maxSkew: 1` per node, `ScheduleAnyway` | `belief-be`, `minAvailable: 1`                         |
+| Frontend  | The same constraint, in the frontend's chart                         | `belief-fe`, `minAvailable: 1`                         |
+| Database  | Required pod anti-affinity: the two instances never share a node     | `cluster-postgresql-primary`, created by CloudNativePG |
+
+The spread is `ScheduleAnyway` rather than `DoNotSchedule`, so a rolling update's extra pod, or a further
+replica added by autoscaling, still starts when no node fits the rule exactly. It is therefore a strong
+preference, not a guarantee. `matchLabelKeys: pod-template-hash` makes each rollout spread its own pods.
+
+Budgets and placement on 5 December 2026, 21:01 UTC, the same in `ns-belief-staging` and `ns-belief-prod`
+(`kubectl get pdb`):
+
+| Budget                       | Healthy pods | Must stay healthy | Allowed disruptions |
+| ---------------------------- | ------------ | ----------------- | ------------------- |
+| `belief-be`                  | 2            | 1                 | 1                   |
+| `belief-fe`                  | 2            | 1                 | 1                   |
+| `cluster-postgresql-primary` | 1            | 1                 | 0                   |
+
+In both namespaces the two backend pods, the two frontend pods and the two database instances were each
+on two different nodes.
+
+- **The 0 is intended.** The budget selects only the primary. When its node is drained, CloudNativePG
+  first switches the primary over to the replica; the pod being evicted is then no longer the primary, and
+  the drain continues. There is no separate budget for the single replica, so it can be evicted. Both
+  clusters have two instances, so neither needs `enablePDB: false`, which the course asks for only for a
+  single-instance cluster.
+- **Our own budgets never block a drain:** each allows one eviction with two replicas. A backend or
+  frontend with one replica gets no budget at all, because `minAvailable: 1` would then block every drain.
+- **A budget covers evictions only.** `kubectl delete pod`, Chaos Mesh and a node crashing bypass it;
+  the second replica on another node is what covers those.
+
+```bash
+kubectl get pdb -n ns-belief-staging
+kubectl get pods -n ns-belief-staging -o wide
+```
+
+What we expect when a node goes away. Team accounts may not list nodes, drain them or evict pods, so
+these rows are predictions until the course's chaos stage 2 (week 15):
+
+| Event                     | Backend and frontend                                                                                                                       | Database                                                                                                  | Status    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | --------- |
+| Node drained              | One pod is evicted while the other serves; `preStop` and graceful shutdown finish its requests, and the replacement starts on another node | Replica node: it is evicted. Primary node: switchover first, with a short interruption of writes          | Predicted |
+| Node fails                | The other pod serves once the node is marked not ready; requests routed there before that fail. The lost pod is replaced after about 5 min | Primary node: the replica is promoted. The lost instance's `longhorn-single` volume may wait for its node | Predicted |
+| Primary database pod lost | No restarts; requests that need the database fail for the length of the failover                                                           | The replica is promoted; 14–16 s of failed requests in the week 13 tests                                  | Tested    |
+
+Uploads are a `ReadWriteMany` Longhorn volume, served over NFS by one Longhorn pod. Losing or draining
+the node it runs on would interrupt reading and writing images until Longhorn has restarted it elsewhere
+(predicted). Posts without images do not depend on it.
+
+_One thing seen while deploying (5 December 2026)._ During a staging rollout the scheduler placed new
+backend pods on `do-master1`, which was short of disk space: the first was evicted (`low on resource:
+ephemeral-storage`) and four more were refused with `DiskPressure`. The rollout finished once the pods
+landed on two workers, and the old pods kept serving throughout (`maxUnavailable: 0`). A staging deploy on
+3 December had timed out and rolled back after 5 minutes with one new pod not ready; its pod events were
+gone by the time we looked, so that it had the same cause is likely but not shown. Evicted pod records
+stay until someone deletes them:
+
+```bash
+kubectl delete pods -n ns-belief-staging --field-selector=status.phase=Failed
+```
+
 **Sessions.** Sessions use the database as a shared store, the second of the three approaches in the
 week 11 lecture. Logging in or registering creates a random 256-bit token. The browser keeps it in an
 `HttpOnly`, `SameSite=Lax`, `Secure` cookie for 14 days, and `user_sessions` in PostgreSQL keeps only its
