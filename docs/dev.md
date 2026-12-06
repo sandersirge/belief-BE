@@ -778,6 +778,7 @@ cannot reach production. Both Roles hold the same rules, sized for Helm (week 13
 | `replicasets`, `pods`                                | `get`, `list`, `watch`                                        | `--wait` follows the rollout; rollback reads the ReplicaSet history. The pipeline never creates pods                                              |
 | `clusters.postgresql.cnpg.io`                        | as for Deployments                                            | The CloudNativePG database (week 13 plan, H8)                                                                                                     |
 | `poddisruptionbudgets`                               | as for Deployments                                            | The backend's PodDisruptionBudget, rendered only with more than one replica                                                                       |
+| `scaledobjects.keda.sh`                              | as for Deployments                                            | KEDA autoscaling of the backend (week 14); KEDA creates the HPA itself                                                                            |
 
 Compared with the week 11 trim, `list` on Secrets and the `delete` verbs are back, because Helm's
 release storage and rollback need them; see the CI access analysis in belief-docs. There is still no
@@ -1086,6 +1087,48 @@ backend replicas on the shared uploads volume (H6). In the production check on 3
 in one browser appeared live in a second one, but which backend pod each browser's WebSocket used was not
 recorded, so delivery _across_ pods is likely but not proven. Proving it means pinning a browser to one
 pod and posting through the other; the failover tests above cover the reconnect.
+
+**Autoscaling (week 14, prepared, not switched on).** The chart can scale the backend between 2 and 5
+replicas with [KEDA](https://keda.sh), installed centrally in the cluster. With `autoscaling.enabled` it
+renders a `ScaledObject`; KEDA then creates and owns the HorizontalPodAutoscaler, so there is no HPA in the
+chart.
+
+- **Metric:** the backend's own request rate, one number per namespace, without the probes:
+  `sum(rate(http_requests_total{namespace="<namespace>", route!~"/healthz|/readyz|/health"}[1m]))`. The
+  course's example uses Traefik's metric, but Traefik only sees the frontend here: API requests reach the
+  backend through the frontend's Nginx. Request rate rises before CPU does.
+- **Target:** KEDA wants `ceil(rate / requestsPerSecondPerReplica)` replicas. The value 5 is a starting
+  guess until the stepped load test shows what one replica can take.
+- **Which Deployment:** only the backend. The frontend serves static files and proxies, and the database
+  has a fixed primary and replica.
+- **Replica count in the chart:** while autoscaling is on, the Deployment keeps `replicas` in the manifest
+  with the live count (Helm's `lookup`), never below the minimum. Leaving the field out would make
+  server-side apply drop it and the Deployment would fall to 1 replica until KEDA reacted. A rollback
+  restores the count stored in the older revision; KEDA corrects it within seconds.
+- **Budget:** the PodDisruptionBudget stays `minAvailable: 1`.
+
+To switch it on, in this order:
+
+1. Done: both CI Roles (`k8s/rbac/`), which now allow `scaledobjects`, were applied by hand on 6 December 2026.
+2. Done: `autoscaling.serverAddress` is the query URL from the _Team endpoints (metrics, traces, KEDA)_
+   dashboard in Grafana, reachable only by KEDA. The query was tried on 5 December 2026 against the same
+   VictoriaMetrics data: 60 requests to staging showed up as one series, peaking at 2.7 requests per
+   second about half a minute later. Without any user request it returns nothing, which KEDA's Prometheus
+   trigger counts as 0 by default.
+3. Make the limits fit the quota. Each namespace allows 4 CPUs of limits; the frontend uses 0.4 and the
+   database 1.0. Five backend pods at today's 500m use 2.5, which leaves 0.1: a rolling update's sixth pod
+   does not fit, and with `maxUnavailable: 0` a deploy at full scale would stall. Six pods fit with a limit
+   of about 300m (3.4 in total with the frontend's extra pod). The load test decides the value.
+4. Set `autoscaling.enabled: true` in `values-staging.yaml`, deploy, load it, and only then do the same in
+   `values-prod.yaml`.
+
+```bash
+kubectl get scaledobject,hpa -n ns-belief-staging -w
+```
+
+Not yet tested on the cluster: scaling itself. One more limit to watch in the load test: the backend opens
+a new database connection for each request and keeps no pool, so under heavy load five pods may approach
+PostgreSQL's connection limit (100 by default).
 
 **Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
 `belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole

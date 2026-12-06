@@ -51,6 +51,20 @@ backend:
       cpu: 500m
       memory: 256Mi
 
+# Autoscaling (week 14 plan, W5): a KEDA ScaledObject that scales the backend on its request rate. While
+# enabled it replaces backend.replicaCount. Off until the resource limits fit the quota at maxReplicas
+# (docs/dev.md#containers-and-kubernetes).
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  # The team's VictoriaMetrics tenant, copied from the Team endpoints dashboard in Grafana. The same for
+  # staging and production; the query filters by namespace.
+  serverAddress: http://vm-vmselect.victoria-metrics.svc:8481/select/3521278922/prometheus
+  # Target requests per second for one replica. A starting guess until the stepped load test (W3) shows
+  # what one replica can take.
+  requestsPerSecondPerReplica: 5
+
 # Request tracing (week 14). Staging and production send to the same team tenant and are told apart
 # by service name, so each environment's values file sets serviceName. The team slug in the URL is the
 # same as the agent.victoriametrics.io/team annotation; the endpoint has no authentication.

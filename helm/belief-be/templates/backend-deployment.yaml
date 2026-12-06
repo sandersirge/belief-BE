@@ -11,7 +11,18 @@ metadata:
     app: belief-be
     {{- include "belief-be.labels" . | nindent 4 }}
 spec:
+{{- if .Values.autoscaling.enabled }}
+  # KEDA decides the count. The field stays in the manifest with the live value: leaving it out would
+  # make server-side apply drop it, and the Deployment would fall to 1 replica until KEDA reacted.
+  {{- $replicas := int .Values.autoscaling.minReplicas }}
+  {{- $live := lookup "apps/v1" "Deployment" .Release.Namespace "belief-be" }}
+  {{- if $live }}
+  {{- $replicas = max $replicas (int $live.spec.replicas) }}
+  {{- end }}
+  replicas: {{ $replicas }}
+{{- else }}
   replicas: {{ .Values.backend.replicaCount }}
+{{- end }}
   minReadySeconds: {{ .Values.backend.minReadySeconds }}
   # Keep Recreate while uploads use ReadWriteOnce storage; set backend.strategy.type to RollingUpdate
   # after H6 moves uploads to shared storage.
