@@ -22,6 +22,9 @@ DEFAULT_UPLOAD_DIR = "uploads"
 # Kubernetes ConfigMap sets METRICS_HOST=0.0.0.0 so VictoriaMetrics can scrape the pod.
 DEFAULT_METRICS_HOST = "127.0.0.1"
 DEFAULT_METRICS_PORT = 9464
+# Connections one backend process may hold. With 8 pods (the quota allows at most
+# that many at a 300m limit) that is 80 of PostgreSQL's 100, plus one listener each.
+DEFAULT_DB_POOL_MAX_SIZE = 10
 DEFAULT_APP_VERSION = "unknown"
 
 
@@ -33,9 +36,19 @@ def get_database_url() -> str:
     `docs/dev.md#set-up-the-local-database-postgresql`).
 
     Returns:
-        str: A PostgreSQL connection string suitable for `psycopg.connect`.
+        str: A PostgreSQL connection string for psycopg and its pool.
     """
     return os.environ.get("DATABASE_URL", DEFAULT_LOCAL_DATABASE_URL)
+
+
+def get_db_pool_max_size() -> int:
+    """Return how many database connections one backend process may hold.
+
+    Reads `DB_POOL_MAX_SIZE`; defaults to 10. Every pod has a pool of its own,
+    so this times the number of pods must stay under PostgreSQL's
+    `max_connections` (100), with room for the listeners and the operator.
+    """
+    return int(os.environ.get("DB_POOL_MAX_SIZE", str(DEFAULT_DB_POOL_MAX_SIZE)))
 
 
 def get_cors_origins() -> list[str]:

@@ -116,6 +116,8 @@ psycopg==3.3.9
     # via -r requirements.in
 psycopg-binary==3.3.9 ; implementation_name != 'pypy'
     # via psycopg
+psycopg-pool==3.3.3
+    # via -r requirements.in
 pycparser==3.11 ; implementation_name != 'PyPy'
     # via cffi
 pydantic==2.14.0
@@ -146,6 +148,7 @@ typing-extensions==4.16.0
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
     #   psycopg
+    #   psycopg-pool
     #   pydantic
     #   pydantic-core
     #   starlette

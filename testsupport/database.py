@@ -52,9 +52,10 @@ def db(monkeypatch: pytest.MonkeyPatch) -> FakeDb:
     connection.cursor.return_value.__enter__.return_value = cursor
 
     @contextmanager
-    def fake_get_connection(**_options: object) -> Iterator[MagicMock]:
+    def fake_get_connection(*_args: object, **_options: object) -> Iterator[MagicMock]:
         yield connection
 
-    for module in (posts_repository, auth_repository, health_repository):
+    for module in (posts_repository, auth_repository):
         monkeypatch.setattr(module, "get_connection", fake_get_connection)
+    monkeypatch.setattr(health_repository, "open_connection", fake_get_connection)
     return FakeDb(connection=connection, cursor=cursor)

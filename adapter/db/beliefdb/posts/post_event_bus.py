@@ -11,6 +11,7 @@ from threading import Event
 
 import psycopg
 
+from adapter.db.beliefdb.connection import get_connection
 from application.config import get_database_url
 
 _CHANNEL = "post_events"
@@ -28,10 +29,10 @@ def publish_post_event(event_type: str, post_id: int) -> None:
         {"event_type": event_type, "post_id": post_id}, separators=(",", ":")
     )
     try:
-        with psycopg.connect(
-            get_database_url(), connect_timeout=_CONNECT_TIMEOUT_SECONDS
-        ) as connection:
+        # A pooled connection; PostgreSQL sends the notification on commit.
+        with get_connection(timeout=_CONNECT_TIMEOUT_SECONDS) as connection:
             connection.execute("SELECT pg_notify(%s, %s)", (_CHANNEL, payload))
+            connection.commit()
     except psycopg.Error:
         logger.exception("Unable to publish a post event through PostgreSQL")
 

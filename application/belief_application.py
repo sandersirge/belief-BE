@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
+from adapter.db.beliefdb.connection import close_pool
 from adapter.observability.belief_metrics import UNMATCHED_ROUTE, get_metrics
 from adapter.web.belief.auth.auth_controller import router as auth_router
 from adapter.web.belief.health.health_controller import router as health_router
@@ -99,6 +100,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             with contextlib.suppress(asyncio.CancelledError):
                 await post_count_task
             metrics_server.shutdown()
+            # Last of the database users above, so none of them waits on a closed pool.
+            close_pool()
             if tracer_provider is not None:
                 stop_tracing(tracer_provider)
 
