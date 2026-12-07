@@ -1300,7 +1300,7 @@ docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/stepped
 docker run --rm -i -v "$PWD/loadtest:/loadtest" -e BASE_URL=https://belief-prod.kubernetes.devops.cs.ut.ee   grafana/k6 run /loadtest/deploy-under-load.js
 
 # Spike: 5 requests per second for a minute, then 45 for two and a half minutes, then 5 again; 4 minutes.
-# Staging for the autoscaler (W5), production for the analysis (W6). Watch: kubectl get hpa,pods -n <ns> -w
+# Staging for the autoscaler (W5), production for the analysis (W6). Run it in the cluster (below).
 docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/spike.js
 ```
 
@@ -1326,17 +1326,62 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   objective stops holding without stopping the run. `deploy-under-load.js` fails if even one request
   fails. `spike.js` prints when the spike starts; read the time until each new replica was Ready from
   the ready backend pods panel, and the cost to users from p95 and errors in the minutes in between.
-- **The spike can outrun its own virtual users:** two backend pods at 300m carry about 25–30 requests per
-  second. Above that the answers slow down, the 50 virtual users are all waiting, and k6 skips the
-  requests it has no user for, before KEDA's new pods are Ready. So read `dropped_iterations` in k6's
-  summary and the served rate on the board, not the 45 the script asks for. KEDA scales on the rate it
-  sees, which is the served rate.
-- **Scale-in comes later:** the HPA waits 300 seconds (its scale-down stabilization window) before it
-  removes pods, so the replicas go back to 2 about 5 minutes after the test ends. Keep
-  `kubectl get hpa,pods -n <ns> -w` running until then.
+- **The spike can outrun its own virtual users:** when the answers slow down, all 50 virtual users are
+  waiting and k6 skips the requests it has no user for. So read `dropped_iterations` in k6's summary and
+  the served rate on the board, not the 45 the script asks for. KEDA scales on the rate it sees, which is
+  the served rate. In the first staging spike (7 December, from a laptop) the slow part was the laptop's
+  own connection: Traefik and the backend answered in under 0.1 s while k6 saw a p95 of 6 s, 3,436
+  iterations were dropped, and KEDA saw only about 24 req/s. That is why the spike and the production
+  runs go in the cluster.
+- **Scale-in comes later:** the HPA waits 300 seconds (its scale-down stabilization window) after the
+  rate falls before it removes pods, so the replicas go back to 2 a few minutes after the test ends.
+  `kubectl get -w` watches one resource type only; to see the autoscaler and the pods together with a
+  time stamp, in PowerShell:
+
+  ```powershell
+  & { while ($true) { "--- $(Get-Date -Format 'HH:mm:ss')"; kubectl get hpa,pods -n ns-belief-staging --no-headers; Start-Sleep 5 } } | Tee-Object spike-watch.txt
+  ```
+
 - **Spike on production:** the course allows production only to show autoscaling, which includes the
   spike in Analysis B, and the deploy under load. Stress tests and the stepped test stay on staging.
 - **Not covered:** WebSocket connections and image uploads.
+
+### Running k6 in the cluster
+
+A laptop on a home or mobile network can be slower than the service it tests, so the spike and the
+production runs go in the cluster instead: `loadtest/run-in-cluster.sh` copies the scripts into the
+`k6-scripts` ConfigMap, creates a Job from `loadtest/k8s/k6-job.yaml` and follows its log.
+
+```bash
+bash loadtest/run-in-cluster.sh spike.js --smoke   # 15-second check
+bash loadtest/run-in-cluster.sh spike.js           # against staging
+bash loadtest/run-in-cluster.sh spike.js --prod    # against production
+```
+
+- **Always in `ns-belief-staging`,** production targets too: the request still goes through the
+  production hostname, Traefik and the frontend's proxy, but chaos testing in production cannot kill the
+  client mid-run.
+- **One attempt:** `backoffLimit: 0` and `restartPolicy: Never`, so a failed pod is never started again
+  by itself; `activeDeadlineSeconds: 330` stops it within the course's 5 minutes. The script refuses to
+  start while another k6 Job is active.
+- **Resources:** the k6 pod requests 250m and is limited to 500m of CPU. With 5 backend replicas,
+  frontend and database, staging is then at about 3.4 of its 4 CPU of limits, so no rollout should run
+  in staging at the same time.
+- **Log:** saved to `~/belief-loadtest/<job>.log` (or `$K6_OUT`) as it runs; the Job and its pod are
+  deleted an hour after they finish. A run that crosses a threshold ends as a failed Job (k6 exits with
+  99), which is still a finished run. If `kubectl logs -f` drops mid-run (network, sleep), the Job keeps
+  going but the file has only part of the log: fetch the whole one within the hour with
+  `kubectl logs -n ns-belief-staging job/<name> > <file>`.
+- **ConfigMap:** only `loadtest/*.js` goes into `k6-scripts`, so a stray file in `loadtest/` (an `.env`,
+  a saved log) never reaches the cluster.
+- **Was the client the limit?** In Grafana's Explore with the run's time range, the k6 pod should stay
+  well under 0.5 cores with little throttling:
+
+  ```promql
+  sum(rate(container_cpu_usage_seconds_total{namespace="ns-belief-staging",container="k6"}[1m]))
+  sum(rate(container_cpu_cfs_throttled_periods_total{namespace="ns-belief-staging",container="k6"}[1m]))
+    / sum(rate(container_cpu_cfs_periods_total{namespace="ns-belief-staging",container="k6"}[1m]))
+  ```
 
 ### Reading a run in Grafana
 

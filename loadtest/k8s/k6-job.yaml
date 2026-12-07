@@ -1,0 +1,67 @@
+# AI assistance: written by Sander Sirge with Claude Code (Anthropic, Dec 2026), then reviewed and
+# tested by the developer. See README.md#ai-usage.
+#
+# One k6 run as a Job in ns-belief-staging, for staging and production targets alike, so that the
+# client is not a laptop on a home network and production chaos cannot kill it mid-run. A template:
+# loadtest/run-in-cluster.sh fills in the __NAME__, __SCRIPT__, __BASE_URL__ and __SMOKE__ fields and
+# creates it. Not applied by the pipeline (it only applies k8s/ and the Helm charts).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NAME__
+  labels:
+    app: k6
+spec:
+  # One attempt, never a second run of the same test by itself (the course allows one run per test).
+  backoffLimit: 0
+  # The scripts run at most 4 minutes plus setup; the course limit is 5 minutes.
+  activeDeadlineSeconds: 330
+  # The script saves the log right after the run; the Job and its pod go away after an hour.
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: k6
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: k6
+          image: grafana/k6:2.4.0
+          args: ["run", "/scripts/__SCRIPT__"]
+          env:
+            - name: BASE_URL
+              value: "__BASE_URL__"
+            - name: SMOKE
+              value: "__SMOKE__"
+          # Check after the run that the client was not the limit: its CPU and throttling (queries in
+          # docs/dev.md).
+          resources:
+            requests:
+              cpu: 250m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: k6-scripts
+        - name: tmp
+          emptyDir: {}
