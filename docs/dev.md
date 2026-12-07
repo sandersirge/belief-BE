@@ -1317,6 +1317,95 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   fails.
 - **Not covered:** WebSocket connections and image uploads.
 
+### Reading a run in Grafana
+
+In Grafana's Explore view with the `victoriametrics` data source, set the time range to the start and end
+that k6 printed. Replace the namespace for production. The probes are left out everywhere, as in KEDA's
+query. The latency comes from the backend's own histogram (buckets 50, 75, 100, 250 ms and up), so it is
+coarser than k6's figure and leaves out the network and the frontend's proxy.
+
+- Request rate, as KEDA sees it:
+
+  ```promql
+  sum(rate(http_requests_total{namespace="ns-belief-staging", route!~"/healthz|/readyz|/health"}[1m]))
+  ```
+
+- Request rate per pod (is the load spread?):
+
+  ```promql
+  sum by (pod) (rate(http_requests_total{namespace="ns-belief-staging", route!~"/healthz|/readyz|/health"}[1m]))
+  ```
+
+- p95 latency per route, in milliseconds:
+
+  ```promql
+  1000 * histogram_quantile(0.95, sum by (le, route) (
+    rate(belief_http_request_duration_seconds_bucket{namespace="ns-belief-staging", route!~"/healthz|/readyz|/health"}[1m])))
+  ```
+
+- Share of 5xx answers:
+
+  ```promql
+  (sum(rate(http_requests_total{namespace="ns-belief-staging", route!~"/healthz|/readyz|/health", status_class="5xx"}[1m])) or vector(0))
+    / sum(rate(http_requests_total{namespace="ns-belief-staging", route!~"/healthz|/readyz|/health"}[1m]))
+  ```
+
+- CPU as a share of the limit, backend and database:
+
+  ```promql
+  sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="ns-belief-staging", container=~"backend|postgres"}[1m]))
+    / on (pod) max by (pod) (kube_pod_container_resource_limits{namespace="ns-belief-staging", container=~"backend|postgres", resource="cpu"})
+  ```
+
+- CPU throttling of the backend, as a share of periods:
+
+  ```promql
+  sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="ns-belief-staging", container="backend"}[1m]))
+    / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="ns-belief-staging", container="backend"}[1m]))
+  ```
+
+- Memory as a share of the limit:
+
+  ```promql
+  max by (pod) (container_memory_working_set_bytes{namespace="ns-belief-staging", container=~"backend|postgres"})
+    / on (pod) max by (pod) (kube_pod_container_resource_limits{namespace="ns-belief-staging", container=~"backend|postgres", resource="memory"})
+  ```
+
+- The application's database connections (limit 100):
+
+  ```promql
+  sum by (cnpg_io_instanceName) (cnpg_backends_total{namespace="ns-belief-staging", cnpg_io_instanceName!="", usename="belief"})
+  ```
+
+- Ready backend pods:
+
+  ```promql
+  sum(kube_pod_container_status_ready{namespace="ns-belief-staging", container="backend"})
+  ```
+
+The database metrics are scraped once from each pod and again through each of its Services, so the
+connection query keeps only the series with `cnpg_io_instanceName`, which come from the pods.
+
+Over a whole run the per-pod rate is the one to trust: in the staging smoke runs the two pods got 16/17,
+26/15 and 22/10 requests, while a single one-minute window could show all of it on one pod. If the split
+stays uneven in the stepped test, one pod reaches its limit first and the average hides it.
+
+### Idle baseline (staging, 6 December 2026, about 21:35 UTC)
+
+With no user requests, two backend replicas of image `50e29c45`:
+
+| Container                                 | CPU (cores) | CPU of limit      | Memory    | Memory of limit       |
+| ----------------------------------------- | ----------- | ----------------- | --------- | --------------------- |
+| backend (each of 2)                       | 0.004-0.005 | about 1 % of 500m | 69-75 MiB | 27-29 % of 256 MiB    |
+| frontend (each of 2)                      | under 0.001 | under 1 % of 200m | 14-15 MiB | about 11 % of 128 MiB |
+| postgres primary (`cluster-postgresql-2`) | 0.041       | 8 % of 500m       | 104 MiB   | 20 % of 512 MiB       |
+| postgres replica (`cluster-postgresql-1`) | 0.029       | 6 % of 500m       | 67 MiB    | 13 % of 512 MiB       |
+
+No CPU throttling; the application held 2 database connections on the primary, out of 100. In the
+15-second smoke runs at 2 requests per second, the backend's own p95 was about 90 ms for the post list and
+49 ms for upvotes (21:22 UTC run); k6 measured 58 ms for listing and 79 ms for voting end to end (20:50 UTC
+run). Both are far below the 250 ms objective, and at that rate say nothing about load.
+
 ## Development workflow
 
 Follow the shared [BELIEF branching and merge policy](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/branching.md)
