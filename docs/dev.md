@@ -1319,6 +1319,11 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
 
 ### Reading a run in Grafana
 
+The [BELIEF load test board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-loadtest/belief-load-test-k6-runs?orgId=62)
+in Grafana shows all of the queries below on one screen, with a switch between staging and production
+(JSON in belief-docs `docs/analysis/grafana/phase4-loadtest-dashboard.json`). To try a single query, use
+Explore instead.
+
 In Grafana's Explore view with the `victoriametrics` data source, set the time range to the start and end
 that k6 printed. Replace the namespace for production. The probes are left out everywhere, as in KEDA's
 query. The latency comes from the backend's own histogram (buckets 50, 75, 100, 250 ms and up), so it is
