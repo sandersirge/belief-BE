@@ -215,7 +215,7 @@ lint:
 # push. In a docs-only pipeline it is the only job.
 docs-lint:
   stage: static-analysis
-  image: node:24.22.3
+  image: node:24.23.0
   needs: []
   dependencies: []
   script:

@@ -34,7 +34,7 @@ coverage==7.16.2
     # via pytest-cov
 distlib==0.4.3
     # via virtualenv
-fastapi==0.165.0
+fastapi==0.165.2
     # via -r requirements.in
 filelock==4.2.0
     # via
@@ -187,9 +187,9 @@ tzdata==2026.5 ; sys_platform == 'win32'
     # via psycopg
 urllib3==2.8.0
     # via requests
-uv==0.13.10
+uv==0.13.13
     # via -r requirements-dev.in
-uvicorn==0.55.0
+uvicorn==0.56.0
     # via -r requirements.in
 virtualenv==21.14.7
     # via pre-commit
