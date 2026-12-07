@@ -1153,7 +1153,7 @@ in one browser appeared live in a second one, but which backend pod each browser
 recorded, so delivery _across_ pods is likely but not proven. Proving it means pinning a browser to one
 pod and posting through the other; the failover tests above cover the reconnect.
 
-**Autoscaling (week 14, prepared, not switched on).** The chart can scale the backend between 2 and 5
+**Autoscaling (week 14, on in staging, off in production).** The chart can scale the backend between 2 and 5
 replicas with [KEDA](https://keda.sh), installed centrally in the cluster. With `autoscaling.enabled` it
 renders a `ScaledObject`; KEDA then creates and owns the HorizontalPodAutoscaler, so there is no HPA in the
 chart.
@@ -1190,8 +1190,8 @@ To switch it on, in this order:
    `maxReplicas` stays 5, the course's range; five pods at roughly 18 req/s each are already above the
    50 req/s a load test may send. Check at 300m: one pod at 15 req/s should show about 4 ms of CPU per
    request and no throttling.
-4. Set `autoscaling.enabled: true` in `values-staging.yaml`, deploy, load it, and only then do the same in
-   `values-prod.yaml`.
+4. Done for staging (W5): `autoscaling.enabled: true` in `values-staging.yaml`. Load it, and only then do
+   the same in `values-prod.yaml`.
 
 ```bash
 kubectl get scaledobject,hpa -n ns-belief-staging -w

@@ -4,6 +4,10 @@ backend:
   replicaCount: 2
   strategy:
     type: RollingUpdate
+# Week 14 plan, W5: KEDA scales the backend between 2 and 5 replicas on its request rate, 10 req/s per
+# replica (values.yaml). Staging first; production follows once a load test has shown it scaling here.
+autoscaling:
+  enabled: true
 tracing:
   serviceName: backend-staging
 cnpg:
