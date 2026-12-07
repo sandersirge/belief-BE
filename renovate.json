@@ -31,8 +31,8 @@
   },
   "packageRules": [
     {
-      "description": "OpenTelemetry API/SDK (1.x) and the Prometheus exporter (0.x beta) are released in lockstep and must move together.",
-      "matchPackageNames": ["opentelemetry-api", "opentelemetry-sdk", "opentelemetry-exporter-prometheus"],
+      "description": "Every opentelemetry-* package (API/SDK and OTLP exporter 1.x, Prometheus exporter and psycopg instrumentation 0.x beta) is released in lockstep: each 0.x beta needs one 1.x line, so they must move together.",
+      "matchPackageNames": ["/^opentelemetry-/"],
       "groupName": "OpenTelemetry",
       "dependencyDashboardApproval": false
     },
