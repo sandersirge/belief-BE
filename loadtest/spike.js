@@ -10,10 +10,10 @@
 //   docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/spike.js
 //   (add `-e SMOKE=1` for a 15-second check at 2 req/s, and -e BASE_URL=... for production)
 //
-// While it runs: kubectl get hpa,pods -n <namespace> -w, and keep it running about 5 minutes after the
-// end: the HPA waits 300 s before it removes pods. Two pods at 300m serve about 25-30 req/s, so until
-// the new pods are Ready the 50 VUs are all waiting and k6 skips requests: read dropped_iterations and
-// the served rate, not the 45 asked for.
+// Run it in the cluster (bash loadtest/run-in-cluster.sh spike.js), not from a laptop: the first
+// staging run measured the laptop's connection. Watch the autoscaler and pods until a few minutes after
+// the end (the HPA waits 300 s before it removes pods; docs/dev.md has the watch loop). When answers slow
+// down, the 50 VUs are all waiting and k6 skips requests: read dropped_iterations and the served rate.
 import {
   BASE_URL,
   MAX_VUS,
