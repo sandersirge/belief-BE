@@ -370,7 +370,14 @@ Two things stay outside the pool. The readiness check (`/readyz`) opens a
 connection of its own (`open_connection()`): if it borrowed one, an overloaded pod
 whose connections are all busy would fail its probe while it still works, go
 NotReady, and push its load onto the other pods, which would then fail the same
-way. And when no connection frees up within 10 s (`POOL_TIMEOUT_S`), the pool
+way. For the same reason `/readyz` is an `async` endpoint with an `async`
+dependency, and its ping runs on two threads of its own: not on FastAPI's 40
+request threads, and not on asyncio's default executor, which the live feed uses
+for two database calls per open browser on every post event. The probe still
+shares the pod's CPU, so throttling slows it too; in the stepped test a pod
+throttled 44-53 % of the time stayed Ready with the 3 s probe timeout.
+
+And when no connection frees up within 10 s (`POOL_TIMEOUT_S`), the pool
 raises `PoolTimeout`, a `psycopg.OperationalError`, which the app answers with
 503 and `Retry-After`: under heavy overload some requests now fail fast with
 503 instead of only getting slower.
