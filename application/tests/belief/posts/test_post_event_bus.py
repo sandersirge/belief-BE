@@ -1,13 +1,19 @@
 """Tests for the PostgreSQL post event transport.
 
 AI assistance: written with GitHub Copilot (GPT-6) by Georg Lumila, then
-reviewed and tested by the developer. See README.md#ai-usage.
+reviewed and tested by the developer. The publishing tests moved to the
+connection pool by Sander Sirge with Claude Code (Claude Opus 5.5, Dec 2026).
+See README.md#ai-usage.
 """
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+
+import psycopg
 
 from adapter.db.beliefdb.posts import post_event_bus
 
@@ -16,19 +22,40 @@ def test_publish_post_event_sends_only_event_type_and_post_id(
     monkeypatch,
 ) -> None:
     connection = MagicMock()
-    connect = MagicMock()
-    connect.return_value.__enter__.return_value = connection
-    monkeypatch.setattr(post_event_bus.psycopg, "connect", connect)
-    monkeypatch.setattr(post_event_bus, "get_database_url", lambda: "postgresql://db")
+    timeouts: list[float | None] = []
+
+    @contextmanager
+    def fake_get_connection(timeout: float | None = None) -> Iterator[MagicMock]:
+        timeouts.append(timeout)
+        yield connection
+
+    monkeypatch.setattr(post_event_bus, "get_connection", fake_get_connection)
 
     post_event_bus.publish_post_event("post.updated", 42)
 
-    connect.assert_called_once_with("postgresql://db", connect_timeout=2)
+    assert timeouts == [2]
     sql, parameters = connection.execute.call_args.args
     assert sql == "SELECT pg_notify(%s, %s)"
     assert parameters[0] == "post_events"
     assert json.loads(parameters[1]) == {"event_type": "post.updated", "post_id": 42}
     assert len(parameters[1].encode("utf-8")) < 8000
+    # Without the commit, returning the connection would roll the notification back.
+    connection.commit.assert_called_once()
+
+
+def test_publish_post_event_logs_and_continues_when_no_connection_is_free(
+    monkeypatch, caplog
+) -> None:
+    @contextmanager
+    def no_connection(**_options: object) -> Iterator[MagicMock]:
+        raise psycopg.OperationalError("pool timeout")
+        yield MagicMock()  # pragma: no cover
+
+    monkeypatch.setattr(post_event_bus, "get_connection", no_connection)
+
+    post_event_bus.publish_post_event("post.created", 1)
+
+    assert "Unable to publish a post event" in caplog.text
 
 
 def test_listener_dispatches_notification_and_uses_a_dedicated_connection(

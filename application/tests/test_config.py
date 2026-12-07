@@ -18,6 +18,7 @@ from application.config import (
     get_app_version,
     get_cors_origins,
     get_database_url,
+    get_db_pool_max_size,
     get_metrics_host,
     get_metrics_port,
     get_public_base_url,
@@ -175,3 +176,15 @@ def test_tracing_is_on_with_the_otlp_exporter_and_an_endpoint(monkeypatch) -> No
 
     monkeypatch.setenv("OTEL_TRACES_EXPORTER", "none")
     assert get_tracing_enabled() is False
+
+
+def test_db_pool_max_size_defaults_to_10(monkeypatch) -> None:
+    monkeypatch.delenv("DB_POOL_MAX_SIZE", raising=False)
+
+    assert get_db_pool_max_size() == 10
+
+
+def test_db_pool_max_size_uses_environment_override(monkeypatch) -> None:
+    monkeypatch.setenv("DB_POOL_MAX_SIZE", "4")
+
+    assert get_db_pool_max_size() == 4

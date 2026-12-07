@@ -186,7 +186,7 @@ DATABASE_URL=postgresql://belief:belief@localhost:5432/belief
 ```
 
 `.env.example` lists the settings the app reads (`DATABASE_URL`,
-`SESSION_COOKIE_SECURE`, `METRICS_HOST`, `METRICS_PORT`). The app reads them from process environment
+`SESSION_COOKIE_SECURE`, `METRICS_HOST`, `METRICS_PORT`, `DB_POOL_MAX_SIZE`). The app reads them from process environment
 variables only; it does not load a `.env` file itself. To override one, set it
 in the terminal before starting the app (`$env:DATABASE_URL = "..."`), or copy
 `.env.example` to `.env` and point your IDE run configuration at it (PyCharm:
@@ -199,8 +199,8 @@ psql "postgresql://belief:belief@localhost:5432/belief" -c "SELECT 1;"
 ```
 
 You should see a single row back. This step only proves connectivity is wired
-up (`adapter/db/beliefdb/connection.py` provides the `get_connection()` helper
-the repositories use); the `users`, `user_sessions`, `posts` and `votes`
+up (`adapter/db/beliefdb/connection.py` provides the connection pool and the
+`get_connection()` helper the repositories borrow from); the `users`, `user_sessions`, `posts` and `votes`
 tables are created automatically the first time the app starts (see "Run the
 application" below), not by this step.
 
@@ -268,7 +268,7 @@ http://127.0.0.1:8000/health
 Expected response:
 
 ```json
-{"status": "ok"}
+{ "status": "ok" }
 ```
 
 The posts API (create, list, upvote, downvote) is also available — see [design.md](design.md#api-endpoints) for the full endpoint list, or browse `http://127.0.0.1:8000/docs` for interactive, always-accurate docs generated from the route definitions.

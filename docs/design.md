@@ -202,7 +202,7 @@ adapter/
           post_entity.py           # PostEntity dataclass, mirrors the posts table row
         repository/
           posts_repository.py      # PostsRepository — posts and votes in PostgreSQL
-      connection.py                # get_connection() — psycopg connection helper (not subdomain-specific)
+      connection.py                # get_connection() — borrows from the psycopg connection pool (not subdomain-specific)
 
 tests/
   smoke/                           # external HTTP checks; see conventions.md
@@ -351,6 +351,29 @@ transaction-scoped PostgreSQL advisory lock (`lock_schema()` in
 once: the others wait and then find the tables already there, instead of racing
 on the same `CREATE` statements. The lock is released by the commit, also when a
 pod dies mid-startup.
+
+Every repository call borrows a connection from one `psycopg_pool` pool per
+backend process (`get_connection()` in `adapter/db/beliefdb/connection.py`) and
+gives it back at the end; whatever it did not commit is rolled back first. Before
+week 14 each call opened a connection of its own, so every query also paid for a
+TCP handshake and SCRAM password authentication, and an upvote opened three
+connections. The pool keeps 2 connections open and grows to `DB_POOL_MAX_SIZE`
+(default 10) under load. That times the number of pods has to stay under
+PostgreSQL's `max_connections` (100), with room for each pod's LISTEN connection
+for the live feed, which stays outside the pool. Each borrowed connection is first
+checked with an empty query, so after a database failover the dead connections
+are dropped instead of failing a request each. Settings a request makes on its
+connection use `SET LOCAL`, so they end with its transaction and do not carry over
+to the next borrower.
+
+Two things stay outside the pool. The readiness check (`/readyz`) opens a
+connection of its own (`open_connection()`): if it borrowed one, an overloaded pod
+whose connections are all busy would fail its probe while it still works, go
+NotReady, and push its load onto the other pods, which would then fail the same
+way. And when no connection frees up within 10 s (`POOL_TIMEOUT_S`), the pool
+raises `PoolTimeout`, a `psycopg.OperationalError`, which the app answers with
+503 and `Retry-After`: under heavy overload some requests now fail fast with
+503 instead of only getting slower.
 
 ![BELIEF database schema: users, user_sessions, posts and votes with their primary keys, foreign keys and ON DELETE rules](images/database-schema.png)
 
@@ -515,8 +538,8 @@ spec:
   template:
     metadata:
       annotations:
-        agent.victoriametrics.io/scrape: 'true'
-        agent.victoriametrics.io/port: '9464'
+        agent.victoriametrics.io/scrape: "true"
+        agent.victoriametrics.io/port: "9464"
         agent.victoriametrics.io/path: /metrics
         agent.victoriametrics.io/team: belife
 ```
