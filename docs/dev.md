@@ -1162,8 +1162,11 @@ chart.
   `sum(rate(http_requests_total{namespace="<namespace>", route!~"/healthz|/readyz|/health"}[1m]))`. The
   course's example uses Traefik's metric, but Traefik only sees the frontend here: API requests reach the
   backend through the frontend's Nginx. Request rate rises before CPU does.
-- **Target:** KEDA wants `ceil(rate / requestsPerSecondPerReplica)` replicas. The value 5 is a starting
-  guess until the stepped load test shows what one replica can take.
+- **Target:** KEDA wants `ceil(rate / requestsPerSecondPerReplica)` replicas. The value is 10: in the
+  stepped test (7 December 2026) one 500m replica kept the SLO up to about 17 req/s and served at most 22.
+  With the connection pool a request costs about 4 ms of CPU instead of about 6, so one replica at the
+  300m limit should carry roughly 18-20 req/s within the SLO (estimate, to be checked); scaling out at
+  half of that leaves time for the metric and a new pod.
 - **Which Deployment:** only the backend. The frontend serves static files and proxies, and the database
   has a fixed primary and replica.
 - **Replica count in the chart:** while autoscaling is on, the Deployment keeps `replicas` in the manifest
@@ -1180,10 +1183,13 @@ To switch it on, in this order:
    VictoriaMetrics data: 60 requests to staging showed up as one series, peaking at 2.7 requests per
    second about half a minute later. Without any user request it returns nothing, which KEDA's Prometheus
    trigger counts as 0 by default.
-3. Make the limits fit the quota. Each namespace allows 4 CPUs of limits; the frontend uses 0.4 and the
-   database 1.0. Five backend pods at today's 500m use 2.5, which leaves 0.1: a rolling update's sixth pod
-   does not fit, and with `maxUnavailable: 0` a deploy at full scale would stall. Six pods fit with a limit
-   of about 300m (3.4 in total with the frontend's extra pod). The load test decides the value.
+3. Done in the chart (W4): the limits fit the quota. Each namespace allows 4 CPUs of limits; the database
+   uses 1.0 and the frontend 0.4, plus 0.2 while it rolls out. At the old 500m, five backend pods used 2.5
+   and a rolling update's sixth pod did not fit; with `maxUnavailable: 0` a deploy at full scale would have
+   stalled. The backend's CPU limit is now 300m: five pods plus one rollout pod use 1.8, 3.4 in all.
+   `maxReplicas` stays 5, the course's range; five pods at roughly 18 req/s each are already above the
+   50 req/s a load test may send. Check at 300m: one pod at 15 req/s should show about 4 ms of CPU per
+   request and no throttling.
 4. Set `autoscaling.enabled: true` in `values-staging.yaml`, deploy, load it, and only then do the same in
    `values-prod.yaml`.
 
@@ -1191,9 +1197,9 @@ To switch it on, in this order:
 kubectl get scaledobject,hpa -n ns-belief-staging -w
 ```
 
-Not yet tested on the cluster: scaling itself. One more limit to watch in the load test: the backend opens
-a new database connection for each request and keeps no pool, so under heavy load five pods may approach
-PostgreSQL's connection limit (100 by default).
+Not yet tested on the cluster: scaling itself. Database connections: each pod keeps a pool of 2 to 10
+(`DB_POOL_MAX_SIZE`) plus one LISTEN connection, so six pods (five and one during a rollout) hold at most 66 of
+PostgreSQL's 100.
 
 **Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
 `belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole
