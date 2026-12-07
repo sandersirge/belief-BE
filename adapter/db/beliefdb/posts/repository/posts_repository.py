@@ -10,7 +10,8 @@ second in-memory implementation.
 AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
 Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. The
 `pg_indexes` check in `ensure_schema` added by Sander Sirge with GitHub Copilot
-(Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
+(Claude Opus 5.5, Dec 2026). Keyset paging in `list_posts` added by Sander
+Sirge with Claude Code (Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
 """
 
 from typing import Any
@@ -170,24 +171,41 @@ class PostsRepository:
                 raise RuntimeError(msg)
             return PostEntity(**row)
 
-    def list_posts(self, voter_id: str) -> list[PostEntity]:
-        """Return visible posts, newest first, annotated with `voter_id`'s vote.
+    def list_posts(
+        self, voter_id: str, limit: int, before: int | None = None
+    ) -> list[PostEntity]:
+        """Return one page of visible posts, newest first, with `voter_id`'s vote.
+
+        Newest first means highest `id` first: ids come from the `SERIAL`
+        sequence, so they follow creation order, and the frontend places live
+        posts by the same key. Keyset paging: a page holds the posts with an id
+        below `before`, so posts created while a client is paging never shift
+        the pages it has not read yet, and PostgreSQL reads only `limit` rows
+        off the primary key index instead of sorting the whole table.
 
         Args:
             voter_id: The caller's account id as a string, or an opaque legacy
                 voter id; used to determine each post's `user_vote`.
+            limit: The most posts to return.
+            before: Return only posts with a lower id; None for the newest.
 
         Returns:
             list[PostEntity]: Public posts plus the caller's own private posts,
-                most recently created first.
+                highest id first.
         """
         viewer_id = int(voter_id) if voter_id.isdigit() else None
+        params: list[object] = [viewer_id, viewer_id, viewer_id, voter_id, viewer_id]
+        keyset = SQL("")
+        if before is not None:
+            keyset = SQL("AND posts.id < %s")
+            params.append(before)
+        params.append(limit)
         with (
             get_connection() as connection,
             connection.cursor(row_factory=dict_row) as cursor,
         ):
             cursor.execute(
-                """
+                SQL("""
                 SELECT posts.id,
                        posts.title,
                        posts.content,
@@ -206,10 +224,12 @@ class PostsRepository:
                                             AND votes.user_id = %s)
                                            OR (%s::integer IS NULL
                                                AND votes.voter_id = %s))
-                WHERE posts.is_private = false OR posts.owner_id = %s
-                ORDER BY posts.created_at DESC, posts.id DESC
-                """,
-                (viewer_id, viewer_id, viewer_id, voter_id, viewer_id),
+                WHERE (posts.is_private = false OR posts.owner_id = %s)
+                  {keyset}
+                ORDER BY posts.id DESC
+                LIMIT %s
+                """).format(keyset=keyset),
+                params,
             )
             return [PostEntity(**row) for row in cursor.fetchall()]
 

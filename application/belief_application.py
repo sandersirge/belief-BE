@@ -9,7 +9,9 @@ run and tested by the developer; later changes by the team, those by Georg
 Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
 assisting. The 503 handler for database outages added by Sander Sirge with
 GitHub Copilot (Claude Opus 5.5, Dec 2026). Request tracing (week 14) added by
-Ralf Andreas Vendel with Claude (Anthropic, Dec 2026). See README.md#ai-usage.
+Ralf Andreas Vendel with Claude (Anthropic, Dec 2026). The exposed
+`X-Next-Cursor` header added by Sander Sirge with Claude Code (Claude Opus 5.5,
+Dec 2026). See README.md#ai-usage.
 """
 
 import asyncio
@@ -132,6 +134,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # The posts feed returns its next-page cursor in a header the frontend reads.
+    expose_headers=["X-Next-Cursor"],
 )
 
 

@@ -9,7 +9,8 @@ run and tested by the developer; later changes by the team, those by Georg
 Lumila and Ralf Andreas Vendel made with GitHub Copilot (auto mode, GPT-6)
 assisting; the image store wiring was written with Claude Code (Nov 2026); the
 `cast-vote` spans added by Ralf Andreas Vendel with Claude (Anthropic, Dec
-2026). See README.md#ai-usage.
+2026); the `GET /posts` paging added by Sander Sirge with Claude Code (Claude
+Opus 5.5, Dec 2026). See README.md#ai-usage.
 """
 
 import uuid
@@ -22,6 +23,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Query,
     UploadFile,
 )
 from fastapi.responses import Response
@@ -31,6 +33,11 @@ from adapter.observability.belief_metrics import get_metrics
 from adapter.observability.belief_tracing import cast_vote_span, vote_result
 from adapter.storage.image_store import ImageStore
 from adapter.web.belief.auth.auth_dependencies import CurrentUserDep, OptionalUserDep
+from adapter.web.belief.posts.post_cursor import (
+    InvalidCursorError,
+    decode_cursor,
+    encode_cursor,
+)
 from adapter.web.belief.posts.post_response import PostResponse
 from application.composition import (
     get_create_post_usecase,
@@ -43,7 +50,11 @@ from application.composition import (
 )
 from core.belief.posts.create_post_usecase import CreatePostUsecase
 from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
-from core.belief.posts.list_posts_usecase import ListPostsUsecase
+from core.belief.posts.list_posts_usecase import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    ListPostsUsecase,
+)
 from core.belief.posts.update_post_privacy_usecase import (
     PostNotFoundError,
     PostOwnershipRequiredError,
@@ -81,6 +92,7 @@ _IMAGE_MEDIA_TYPES = {
     ".webp": "image/webp",
     ".gif": "image/gif",
 }
+_NEXT_CURSOR_HEADER = "X-Next-Cursor"
 _TITLE_MAX_LENGTH = 75
 _MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024
 
@@ -182,21 +194,41 @@ def create_post(
 
 @router.get("/posts")
 def list_posts(
-    usecase: ListPostsUsecaseDep, user: OptionalUserDep
+    usecase: ListPostsUsecaseDep,
+    user: OptionalUserDep,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> list[PostResponse]:
-    """List all posts, newest first.
+    """List one page of posts, newest first.
+
+    The body stays a plain array of posts. When more posts follow, the
+    `X-Next-Cursor` response header carries the cursor of the next page;
+    the last page has no such header.
 
     Args:
         usecase: The list-posts usecase, injected per request.
+        user: The signed-in viewer, if any.
+        response: Carries the `X-Next-Cursor` header.
+        limit: Page size, 1 to 100; 20 by default.
+        cursor: The `X-Next-Cursor` of the previous page; omit for the newest.
 
     Returns:
-        list[PostResponse]: All posts.
+        list[PostResponse]: Up to `limit` posts.
     """
+    try:
+        before = decode_cursor(cursor) if cursor is not None else None
+    except InvalidCursorError as error:
+        raise HTTPException(status_code=400, detail="Invalid cursor") from error
     viewer_id = user.id if user else None
-    entities = usecase.execute(
-        ListPostsUsecase.RequestDto(voter_id=str(viewer_id) if viewer_id else "")
+    page = usecase.execute(
+        ListPostsUsecase.RequestDto(
+            voter_id=str(viewer_id) if viewer_id else "", limit=limit, before=before
+        )
     )
-    return [PostResponse.from_entity(entity, viewer_id) for entity in entities]
+    if page.next_cursor is not None:
+        response.headers[_NEXT_CURSOR_HEADER] = encode_cursor(page.next_cursor)
+    return [PostResponse.from_entity(entity, viewer_id) for entity in page.posts]
 
 
 @router.post("/posts/{post_id}/upvote")

@@ -5,7 +5,8 @@ tests pin down the statements, parameters, commits and row mapping the
 repository relies on, without needing a running database.
 
 AI assistance: the `lock_timeout` assertion and the index-skip test added by
-Sander Sirge with GitHub Copilot (Claude Opus 5.5, Dec 2026). See
+Sander Sirge with GitHub Copilot (Claude Opus 5.5, Dec 2026). The keyset paging
+tests added by Sander Sirge with Claude Code (Claude Opus 5.5, Dec 2026). See
 README.md#ai-usage.
 """
 
@@ -125,21 +126,33 @@ def test_create_post_fails_loudly_when_no_row_is_returned(db: FakeDb):
 
 @pytest.mark.parametrize(
     ("voter_id", "expected_params"),
-    [("7", (7, 7, 7, "7", 7)), ("", (None, None, None, "", None))],
+    [("7", [7, 7, 7, "7", 7, 21]), ("", [None, None, None, "", None, 21])],
 )
 def test_list_posts_filters_private_posts_for_the_viewer(
-    db: FakeDb, voter_id: str, expected_params: tuple[object, ...]
+    db: FakeDb, voter_id: str, expected_params: list[object]
 ):
     db.cursor.fetchall.return_value = [_row(id=2, user_vote="up"), _row(id=1)]
 
-    posts = PostsRepository().list_posts(voter_id)
+    posts = PostsRepository().list_posts(voter_id, 21)
 
     assert [post.id for post in posts] == [2, 1]
     assert posts[0].user_vote == "up"
     statement = db.statements()[0]
-    assert "posts.is_private = false OR posts.owner_id = %s" in statement
-    assert "ORDER BY posts.created_at DESC, posts.id DESC" in statement
+    assert "(posts.is_private = false OR posts.owner_id = %s)" in statement
+    assert "ORDER BY posts.id DESC" in statement
+    assert "LIMIT %s" in statement
+    assert "posts.id <" not in statement
     assert db.params() == [expected_params]
+
+
+def test_list_posts_reads_the_page_after_the_cursor(db: FakeDb):
+    db.cursor.fetchall.return_value = [_row(id=4)]
+
+    posts = PostsRepository().list_posts("7", 21, before=5)
+
+    assert [post.id for post in posts] == [4]
+    assert "AND posts.id < %s" in db.statements()[0]
+    assert db.params() == [[7, 7, 7, "7", 7, 5, 21]]
 
 
 def test_get_maps_a_row_and_returns_none_when_missing(db: FakeDb):
