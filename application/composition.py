@@ -94,8 +94,12 @@ def get_resolve_session_usecase(repository: AuthRepository) -> ResolveSessionUse
     )
 
 
-def get_readiness_check_usecase() -> ReadinessCheckUsecase:
+async def get_readiness_check_usecase() -> ReadinessCheckUsecase:
     """Build a `ReadinessCheckUsecase` that pings the real database.
+
+    `async` although it does no I/O: FastAPI runs a plain `def` dependency on
+    its request thread pool, so under overload the readiness probe would wait
+    for a thread before it even started (see `readyz`).
 
     Returns:
         ReadinessCheckUsecase: A usecase backed by `ReadinessCheckAdapter`,

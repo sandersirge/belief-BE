@@ -10,16 +10,20 @@ Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. See
 README.md#ai-usage.
 """
 
+import asyncio
+
 from application.composition import (
     get_auth_repository,
     get_create_post_usecase,
     get_downvote_post_usecase,
     get_list_posts_usecase,
     get_posts_repository,
+    get_readiness_check_usecase,
     get_update_post_privacy_usecase,
     get_upvote_post_usecase,
     get_view_post_image_usecase,
 )
+from core.belief.health.readiness_check_usecase import ReadinessCheckUsecase
 from core.belief.posts.create_post_usecase import CreatePostUsecase
 from core.belief.posts.downvote_post_usecase import DownvotePostUsecase
 from core.belief.posts.list_posts_usecase import ListPostsUsecase
@@ -74,3 +78,8 @@ def test_get_image_store_uses_upload_dir(monkeypatch, tmp_path):
     assert isinstance(store, FileImageStore)
     store.save("posts/a.png", b"x")
     assert (tmp_path / "posts" / "a.png").read_bytes() == b"x"
+
+
+def test_get_readiness_check_usecase_is_async_and_returns_wired_usecase():
+    usecase = asyncio.run(get_readiness_check_usecase())
+    assert isinstance(usecase, ReadinessCheckUsecase)
