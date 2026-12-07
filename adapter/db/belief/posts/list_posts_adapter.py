@@ -5,7 +5,8 @@ a narrow dependency instead of the full repository interface.
 
 AI assistance: first version generated with Claude (Anthropic), then reviewed,
 run and tested by the developer; later changes by the team, those by Georg
-Lumila made with GitHub Copilot (auto mode, GPT-6) assisting. See
+Lumila made with GitHub Copilot (auto mode, GPT-6) assisting; paging added by
+Sander Sirge with Claude Code (Claude Opus 5.5, Dec 2026). See
 README.md#ai-usage.
 """
 
@@ -24,13 +25,17 @@ class ListPostsAdapter:
         """
         self._repository = repository
 
-    def list_posts(self, voter_id: str) -> list[PostEntity]:
-        """Return all posts, newest first, annotated with `voter_id`'s vote.
+    def list_posts(
+        self, voter_id: str, limit: int, before: int | None
+    ) -> list[PostEntity]:
+        """Return one page of posts, newest first, with `voter_id`'s vote.
 
         Args:
             voter_id: Opaque identifier of the current voter.
+            limit: The most posts to return.
+            before: Return only posts with a lower id; None for the newest.
 
         Returns:
-            list[PostEntity]: All posts, most recently created first.
+            list[PostEntity]: Up to `limit` posts, highest id (newest) first.
         """
-        return self._repository.list_posts(voter_id)
+        return self._repository.list_posts(voter_id, limit, before)

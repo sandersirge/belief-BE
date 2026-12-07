@@ -107,6 +107,7 @@ application/
         test_auth_controller.py
       posts/                     # integration tests through the posts controller (HTTP), via FastAPI TestClient
         test_posts_controller.py
+        test_post_cursor.py        # opaque GET /posts page cursor round trip and rejection
         test_posts_realtime.py     # ordered transport delivery and non-blocking session lookup
       health/
         test_health_controller.py
@@ -169,6 +170,7 @@ adapter/
       posts/
         posts_controller.py       # FastAPI router; maps HTTP <-> usecase calls
         post_response.py          # PostResponse DTO, with a from_entity() classmethod
+        post_cursor.py            # opaque X-Next-Cursor encoding for GET /posts paging
         posts_websocket_controller.py
         posts_realtime.py
       health/
@@ -304,6 +306,37 @@ proxy details are in [dev.md](dev.md#containers-and-kubernetes).
 is performed by the backend; the shared
 [posts contract](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/api-contract.md#posts-and-permissions)
 defines visibility and response behavior.
+
+The list is paged with a keyset (cursor), newest first, which means highest `id`
+first. The body stays a plain
+JSON array of posts, so a client that ignores paging still gets the newest page.
+
+| Query parameter | Default | Meaning                                                                   |
+| --------------- | ------- | ------------------------------------------------------------------------- |
+| `limit`         | `20`    | Page size, 1 to 100. Outside that range the request is rejected with 422. |
+| `cursor`        | none    | The `X-Next-Cursor` of the previous page. Omit it for the newest posts.   |
+
+When more posts follow, the response carries an `X-Next-Cursor` header (exposed
+to the browser through CORS). The last page has no such header. A cursor that
+this API did not issue is rejected with `400 Invalid cursor`.
+
+The cursor is opaque to clients. Inside, it is the id of the page's last post,
+as URL-safe base64 (`adapter/web/belief/posts/post_cursor.py`). The next page
+holds the posts with lower ids, so posts created while a client is paging do not
+shift the pages it has not read yet. The live feed (`/ws/posts`) delivers those
+new posts. `ListPostsUsecase` asks the repository for one row more than the page
+holds: if that row comes back, there is a next page.
+
+The order is by `id` and not by `created_at`, because the two can disagree.
+`created_at` defaults to `now()`, the start time of the inserting transaction,
+while `id` comes from the sequence at insert time. Under concurrent inserts, or
+for rows imported from an older database, a higher id can carry an earlier
+`created_at`. The frontend places live posts by id, so the backend pages by the
+same key. Paging by id also uses the primary key index, so PostgreSQL reads a
+page straight off it and does not sort every post. Paging was added after the week 14 load tests:
+the unpaged list grew with the data (from 118 to 191 posts, the k6 p95 receiving
+time went from 53 to 110 ms), and more pods do not fix that
+([phase 4 capacity analysis](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/phase4-capacity.md)).
 
 ### POST /posts/{post_id}/upvote
 

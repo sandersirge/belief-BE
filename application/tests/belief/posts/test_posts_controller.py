@@ -4,7 +4,8 @@ AI assistance: developed by Georg Lumila and Ralf Andreas Vendel with GitHub
 Copilot (auto mode, GPT-6) assisting, then reviewed and tested by the team. The
 database-outage test added by Sander Sirge with GitHub Copilot (Claude Opus 5.5,
 Dec 2026). The `cast-vote` span tests added by Ralf Andreas Vendel with Claude
-(Anthropic, Dec 2026). See README.md#ai-usage.
+(Anthropic, Dec 2026). The paging tests added by Sander Sirge with Claude Code
+(Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
 """
 
 import time
@@ -137,7 +138,7 @@ def test_visitors_can_browse_without_owner_or_vote_data(
     assert [(post["is_owner"], post["user_vote"]) for post in response.json()] == [
         (False, None)
     ]
-    posts_repository.list_posts.assert_called_once_with("")
+    posts_repository.list_posts.assert_called_once_with("", 21, None)
 
 
 def test_database_outage_answers_503_instead_of_500(
@@ -165,7 +166,65 @@ def test_signed_in_feed_is_listed_for_the_account(
 
     assert [(post["id"], post["is_owner"]) for post in feed] == [(2, True), (1, False)]
     assert feed[0]["user_vote"] == "up"
-    posts_repository.list_posts.assert_called_once_with("1")
+    posts_repository.list_posts.assert_called_once_with("1", 21, None)
+
+
+def test_last_page_has_no_next_cursor(
+    client: TestClient, posts_repository: MagicMock, make_post: MakePost
+):
+    posts_repository.list_posts.return_value = [make_post(id=1)]
+
+    response = client.get("/posts", headers=ORIGIN)
+
+    assert response.status_code == 200
+    assert "x-next-cursor" not in response.headers
+
+
+def test_a_full_page_returns_the_next_cursor_and_it_reads_the_next_page(
+    client: TestClient, posts_repository: MagicMock, make_post: MakePost
+):
+    posts_repository.list_posts.return_value = [
+        make_post(id=3),
+        make_post(id=2),
+        make_post(id=1),
+    ]
+
+    first = client.get("/posts", params={"limit": 2}, headers=ORIGIN)
+
+    assert [post["id"] for post in first.json()] == [3, 2]
+    next_cursor = first.headers["x-next-cursor"]
+    # The frontend reads the header across origins in local development.
+    assert "x-next-cursor" in first.headers["access-control-expose-headers"].lower()
+
+    posts_repository.list_posts.reset_mock()
+    posts_repository.list_posts.return_value = [make_post(id=1)]
+    second = client.get("/posts", params={"limit": 2, "cursor": next_cursor})
+
+    assert [post["id"] for post in second.json()] == [1]
+    posts_repository.list_posts.assert_called_once_with("", 3, 2)
+    assert "x-next-cursor" not in second.headers
+
+
+# The second is the base64 of a bare id, without the cursor's `id:` prefix.
+@pytest.mark.parametrize("cursor", ["garbage", "NDI"])
+def test_an_invalid_cursor_answers_400(
+    client: TestClient, posts_repository: MagicMock, cursor: str
+):
+    response = client.get("/posts", params={"cursor": cursor})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid cursor"
+    posts_repository.list_posts.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "params", [{"limit": 0}, {"limit": 101}, {"cursor": "x" * 201}]
+)
+def test_out_of_range_paging_parameters_answer_422(
+    client: TestClient, posts_repository: MagicMock, params: dict[str, object]
+):
+    assert client.get("/posts", params=params).status_code == 422
+    posts_repository.list_posts.assert_not_called()
 
 
 @pytest.mark.parametrize(
