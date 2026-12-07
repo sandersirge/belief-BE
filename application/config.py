@@ -22,8 +22,8 @@ DEFAULT_UPLOAD_DIR = "uploads"
 # Kubernetes ConfigMap sets METRICS_HOST=0.0.0.0 so VictoriaMetrics can scrape the pod.
 DEFAULT_METRICS_HOST = "127.0.0.1"
 DEFAULT_METRICS_PORT = 9464
-# Connections one backend process may hold. With 8 pods (the quota allows at most
-# that many at a 300m limit) that is 80 of PostgreSQL's 100, plus one listener each.
+# Connections one backend process may hold. With 6 pods (the maximum of 5 replicas
+# plus one during a rollout) that is 60 of PostgreSQL's 100, plus one listener each.
 DEFAULT_DB_POOL_MAX_SIZE = 10
 DEFAULT_APP_VERSION = "unknown"
 

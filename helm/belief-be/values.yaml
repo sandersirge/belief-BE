@@ -43,12 +43,16 @@ backend:
   # ReadWriteMany PersistentVolumeClaim from k8s/storage/, applied by hand so a Helm release can never
   # delete it. Shared by all backend pods, on any node (week 13 plan, H6).
   uploadsClaim: belief-be-uploads-shared
+  # Limits (week 14 plan, W4). With the connection pool one request costs about 4 ms of CPU, so 300m
+  # should carry roughly 18-20 req/s within the SLO, about what 500m carried before the pool (stepped
+  # test, 7 Dec 2026). 300m lets 7 backend pods fit the namespace's 4 CPUs (see autoscaling below).
+  # Memory: about 74 MiB in use under load.
   resources:
     requests:
       cpu: 100m
       memory: 128Mi
     limits:
-      cpu: 500m
+      cpu: 300m
       memory: 256Mi
 
 # Autoscaling (week 14 plan, W5): a KEDA ScaledObject that scales the backend on its request rate. While
@@ -57,13 +61,17 @@ backend:
 autoscaling:
   enabled: false
   minReplicas: 2
+  # The course asks for scaling between 2 and 5 replicas; five at about 18 req/s each is already above
+  # the 50 req/s a load test may send. Quota (4 CPUs of limits): five backend pods at 300m plus one
+  # rollout pod use 1.8; with the database (1.0) and the frontend (0.4, plus 0.2 for its rollout pod)
+  # that is 3.4. At the old 500m the rollout pod did not fit.
   maxReplicas: 5
   # The team's VictoriaMetrics tenant, copied from the Team endpoints dashboard in Grafana. The same for
   # staging and production; the query filters by namespace.
   serverAddress: http://vm-vmselect.victoria-metrics.svc:8481/select/3521278922/prometheus
-  # Target requests per second for one replica. A starting guess until the stepped load test (W3) shows
-  # what one replica can take.
-  requestsPerSecondPerReplica: 5
+  # Target requests per second for one replica: about half of what one replica carries within the SLO
+  # (W3 stepped test, then the connection pool), so a new pod is ready before the others saturate.
+  requestsPerSecondPerReplica: 10
 
 # Request tracing (week 14). Staging and production send to the same team tenant and are told apart
 # by service name, so each environment's values file sets serviceName. The team slug in the URL is the
