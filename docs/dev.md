@@ -1298,6 +1298,10 @@ docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/stepped
 # Deploy under load: 15 requests per second for 4 minutes; start a rollout about a minute in.
 # Add -e SMOKE=1 for a 15-second check at 2 requests per second, which needs no rollout.
 docker run --rm -i -v "$PWD/loadtest:/loadtest" -e BASE_URL=https://belief-prod.kubernetes.devops.cs.ut.ee   grafana/k6 run /loadtest/deploy-under-load.js
+
+# Spike: 5 requests per second for a minute, then 45 for two and a half minutes, then 5 again; 4 minutes.
+# Staging for the autoscaler (W5), production for the analysis (W6). Watch: kubectl get hpa,pods -n <ns> -w
+docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/spike.js
 ```
 
 On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSYS_NO_PATHCONV=1` in front.
@@ -1315,12 +1319,23 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   pushed the overall 95th percentile to 303 ms, while listing was at 58 ms and voting at 79 ms.
 - **Course rules, checked by the scripts before any request:** only our own two hostnames, at most 50
   requests per second and 50 virtual users, at most 5 minutes. `stepped.js` refuses the production
-  hostname because stress tests run on staging only; `deploy-under-load.js` accepts both. The team gets
-  one run per test, so use `SMOKE=1` (both scripts) for checks.
+  hostname because stress tests run on staging only; `deploy-under-load.js` and `spike.js` accept both. The team gets
+  one run per test, so use `SMOKE=1` (every script) for checks.
 - **Reading the result:** k6 prints the start and end time of the run, which is what to enter into
   Grafana's time range. `stepped.js` tags each step (`step=20rps`), and its thresholds only mark where the
   objective stops holding without stopping the run. `deploy-under-load.js` fails if even one request
-  fails.
+  fails. `spike.js` prints when the spike starts; read the time until each new replica was Ready from
+  the ready backend pods panel, and the cost to users from p95 and errors in the minutes in between.
+- **The spike can outrun its own virtual users:** two backend pods at 300m carry about 25–30 requests per
+  second. Above that the answers slow down, the 50 virtual users are all waiting, and k6 skips the
+  requests it has no user for, before KEDA's new pods are Ready. So read `dropped_iterations` in k6's
+  summary and the served rate on the board, not the 45 the script asks for. KEDA scales on the rate it
+  sees, which is the served rate.
+- **Scale-in comes later:** the HPA waits 300 seconds (its scale-down stabilization window) before it
+  removes pods, so the replicas go back to 2 about 5 minutes after the test ends. Keep
+  `kubectl get hpa,pods -n <ns> -w` running until then.
+- **Spike on production:** the course allows production only to show autoscaling, which includes the
+  spike in Analysis B, and the deploy under load. Stress tests and the stepped test stay on staging.
 - **Not covered:** WebSocket connections and image uploads.
 
 ### Reading a run in Grafana
