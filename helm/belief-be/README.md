@@ -11,11 +11,10 @@ differs. Requires Helm 4.
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Backend Deployment, Service, ConfigMap                                           | `belief-be`, `belief-be`, `belief-be-config`                                      |
 | Backend PodDisruptionBudget (`minAvailable: 1`), only with more than one replica | `belief-be`                                                                       |
-| KEDA `ScaledObject`, only with `autoscaling.enabled` (off for now)               | `belief-be`                                                                       |
+| KEDA `ScaledObject`, only with `autoscaling.enabled` (on in staging)             | `belief-be`                                                                       |
 | CloudNativePG database cluster                                                   | `cluster-postgresql` (2 instances; Services `cluster-postgresql-rw`, `-ro`, `-r`) |
 
-The backend names match the manifests that were in `k8s/`, so the frontend's Nginx (`belief-be:8000`)
-keeps working. The backend connects to `cluster-postgresql-rw`, which always leads to the primary.
+The frontend's Nginx reaches the backend as `belief-be:8000`. The backend connects to `cluster-postgresql-rw`, which always leads to the primary.
 
 **Not in the chart, created separately in each namespace:**
 
@@ -45,9 +44,7 @@ The hash, not the value, is what lands in the release history. To change the pas
 database first (`ALTER USER belief PASSWORD ...` on the primary), then update `K8S_POSTGRES_PASSWORD`
 and deploy.
 
-The chart replaced `k8s/belief-be-deployment.yaml` and `k8s/belief-db-deployment.yaml`; rendered for staging it matched them apart from the added Helm labels and the `checksum/config`
-annotation, which restarts the pods when a ConfigMap changes. The old `belief-db` Deployment, Service
-and ConfigMap left the chart when the backend moved to CloudNativePG.
+The `checksum/config` annotation does the same when the ConfigMap changes.
 
 ## Deploying
 
@@ -64,13 +61,11 @@ the `preStop` hook waits 5 seconds for endpoint removal, then Kubernetes sends S
 FastAPI lifespan shutdown stops the listener and cleans up the tracked WebSocket workers. `minReadySeconds`
 is 5.
 
-The chart defaults to `Recreate`; staging and production override this with two replicas and
-`RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) now that shared upload storage is available. The
-zero-failed-request `rollout restart` test passed in staging. Both environments therefore also get the
-PodDisruptionBudget; both CI Roles have the permission for it.
+The chart defaults to `Recreate`; staging and production run two replicas with `RollingUpdate`
+(`maxSurge: 1`, `maxUnavailable: 0`) and the PodDisruptionBudget.
 
-**Autoscaling** (`autoscaling.*`, off for now) replaces `backend.replicaCount` with a KEDA
-`ScaledObject` on the backend's request rate. What has to happen before switching it on is in
+**Autoscaling** (`autoscaling.*`, on in staging) replaces `backend.replicaCount` with a KEDA
+`ScaledObject` on the backend's request rate; see
 [docs/dev.md](../../docs/dev.md#containers-and-kubernetes).
 
 ## Not done yet

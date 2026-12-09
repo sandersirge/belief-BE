@@ -22,9 +22,6 @@ Backend service for the BELIEF project (a Reddit-like platform), built with Pyth
 
 - **Language/Framework:** Python
 - **Architecture:** Hexagonal (ports & adapters) — `core`/`adapter`/`application` layout, single monolithic service — see [design.md](docs/design.md) for details and [conventions.md](docs/conventions.md) for contributor rules.
-  - Auth and post privacy/image authorization use dedicated core usecases,
-    narrow storage adapters, and typed database entities. Auth credentials remain
-    internal; controllers handle validation and HTTP/cookie transport only.
 - **Database:** PostgreSQL (users, sessions, posts, votes) — schema and rationale in [design.md](docs/design.md#database).
 - **Metrics:** OpenTelemetry SDK with the Prometheus exporter, served at `/metrics` on port 9464, separate from the app port (loopback only locally, scraped by VictoriaMetrics on Kubernetes) — catalogue in [design.md](docs/design.md#metrics), dashboard on the [BELIEF Grafana board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-phase3/belief-application-health-ns-belief-staging?orgId=62).
 - **Traces:** OpenTelemetry SDK, one trace per request (FastAPI) with every PostgreSQL query as a child span and a custom `cast-vote` span, sent over OTLP/HTTP to VictoriaTraces as `backend-staging` / `backend-prod` — see [dev.md](docs/dev.md#view-traces).
@@ -100,8 +97,6 @@ Documentation is split by purpose:
 | [dev.md](docs/dev.md)                 | Local setup and commands, tests, CI, Kubernetes, and troubleshooting.                             |
 | [conventions.md](docs/conventions.md) | Normative BE code, architecture-boundary, data-safety, and test conventions.                      |
 
-Use `docs/dev.md` for BE setup and operations, `docs/design.md` for
-implementation structure, and `docs/conventions.md` for contributor rules.
 Cross-repository workflow, local integration, API contracts, and deployment
 topology are maintained in the shared
 [belief-docs](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/tree/main/docs)
@@ -224,21 +219,11 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
 
 ## CI/CD
 
-- `.gitlab-ci.yml` runs build, lint, type-check, and test on pushes; the combined
-  unit/integration coverage gate is 90%. GitLab SAST and Secret Detection are
-  enabled, and a gitleaks `secrets-scan` job fails the pipeline on any secret; Dependency Scanning is not configured. The badge reports the
-  `coverage-report` job on `main` (green at 50%+).
-- Every push validates the Helm chart (`validate-helm`: `helm lint`, kubeconform, pluto) for staging
-  and production. Only protected-`main` pipelines can deploy: after all earlier pipeline stages
-  succeed, the `staging` stage deploys with Helm automatically, serialized, with automatic rollback if
-  the release does not get ready, followed by a public health smoke check (`deploy-staging`,
-  `smoke-staging`); the `production` stage's `deploy-production` is a manual job that deploys the same
-  image, followed by `smoke-production`. The FE pipeline uses the same stages and job names. See
-  [Containers and Kubernetes](docs/dev.md#containers-and-kubernetes) for deployment details and
-  `.gitlab-ci.yml` for exact job conditions.
-- `docs-lint` checks every Markdown file with Prettier and markdownlint. A push that changes only
-  documentation runs nothing else; see
-  [dev.md](docs/dev.md#gitlab-cicd-build-test-staging-and-production-stages).
+Every push runs build, lint, type checks, tests (90 % coverage gate), secret scanning and Helm chart
+validation. Pipelines on protected `main` deploy to staging with Helm automatically (rolled back if the
+release does not get ready) and to production with a manual button, each followed by a smoke check. A
+push that changes only documentation runs `docs-lint` alone. The stages and jobs are in
+[dev.md](docs/dev.md#gitlab-cicd-build-test-staging-and-production-stages).
 
 ## Current Status
 
@@ -259,7 +244,12 @@ SonarCloud remains optional and unconfigured. Run commands are maintained in
       [dev.md](docs/dev.md#view-traces).
 - [x] Sessions are kept in PostgreSQL, so they survive pod replacement; see
       [dev.md](docs/dev.md#containers-and-kubernetes).
-- [ ] Analysis tasks A, B and C for phase 3 — in progress in `belief-docs`.
+- [x] Phase 3 analyses (state, observability, CI access) in
+      [belief-docs](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/tree/main/docs/analysis).
+- [ ] Phase 4 analyses (SLOs, capacity, incidents) — in progress; the production
+      spike, the deploy under load and the incident log wait for production to
+      recover.
+- [x] KEDA autoscaling of the backend (2–5 replicas) in staging.
 - [x] XSS hardening, enforced Content-Security-Policy and blocking gitleaks
       secret scanning (pre-commit and CI); see
       [dev.md](docs/dev.md#secrets-detection).
