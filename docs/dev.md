@@ -1190,14 +1190,23 @@ To switch it on, in this order:
    `maxReplicas` stays 5, the course's range; five pods at roughly 18 req/s each are already above the
    50 req/s a load test may send. Check at 300m: one pod at 15 req/s should show about 4 ms of CPU per
    request and no throttling.
-4. Done for staging (W5): `autoscaling.enabled: true` in `values-staging.yaml`. Load it, and only then do
-   the same in `values-prod.yaml`.
+4. Done for staging (W5): `autoscaling.enabled: true` in `values-staging.yaml`, load-tested on 9 December
+   (below). Next is the same in `values-prod.yaml` (W6).
 
 ```bash
 kubectl get scaledobject,hpa -n ns-belief-staging -w
 ```
 
-Not yet tested on the cluster: scaling itself. Database connections: each pod keeps a pool of 2 to 10
+**Tested on staging (W5).** The spike (`spike.js`, run in the cluster, 9 December 17:11–17:15 UTC) went from
+5 to 45 req/s. KEDA created the 3rd pod 71 s after the spike started (Ready at 83 s), the 4th was Ready at
+about 100 s and the 5th at about 129 s (times from a 5–6 s watch loop). The lag is the one-minute rate in
+KEDA's query, the 30-second scrape and the HPA's 15-second cycle; KEDA's `pollingInterval` matters only
+for activation from 0 to 1, which this chart never uses. The spike ended at about 17:15, and the HPA
+removed the extra pods from 17:20:38 to 17:21:04, about 5.5–6 minutes later: about a minute for the rate
+to fall, then its 300 s stabilization window. Users saw nothing of it: p95 for the list was 9 ms and for
+votes 13 ms, with 0 errors and no dropped iterations, and every pod stayed Ready. Since paging, two pods
+already carry 45 req/s (the busiest used 0.1 of its 0.3 cores), so the scale-out is the target of 10
+req/s per replica at work, not rescue from overload. Database connections: each pod keeps a pool of 2 to 10
 (`DB_POOL_MAX_SIZE`) plus one LISTEN connection, so six pods (five and one during a rollout) hold at most 66 of
 PostgreSQL's 100.
 
@@ -1319,8 +1328,10 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   pushed the overall 95th percentile to 303 ms, while listing was at 58 ms and voting at 79 ms.
 - **Course rules, checked by the scripts before any request:** only our own two hostnames, at most 50
   requests per second and 50 virtual users, at most 5 minutes. `stepped.js` refuses the production
-  hostname because stress tests run on staging only; `deploy-under-load.js` and `spike.js` accept both. The team gets
-  one run per test, so use `SMOKE=1` (every script) for checks.
+  hostname because stress tests run on staging only; `deploy-under-load.js` and `spike.js` accept both.
+  The rule is one run at a time per team, not one run per test
+  ([week 14, rules for load testing](https://devops.cs.ut.ee/phase4/week14/#load-testing)), so a run that
+  measured the wrong thing can be repeated; still use `SMOKE=1` (every script) for checks.
 - **Reading the result:** k6 prints the start and end time of the run, which is what to enter into
   Grafana's time range. `stepped.js` tags each step (`step=20rps`), and its thresholds only mark where the
   objective stops holding without stopping the run. `deploy-under-load.js` fails if even one request
@@ -1356,6 +1367,21 @@ production runs go in the cluster instead: `loadtest/run-in-cluster.sh` copies t
 bash loadtest/run-in-cluster.sh spike.js --smoke   # 15-second check
 bash loadtest/run-in-cluster.sh spike.js           # against staging
 bash loadtest/run-in-cluster.sh spike.js --prod    # against production
+```
+
+On Windows, call Git Bash by its path: in PowerShell 7 a plain `bash` starts WSL, which finds only
+`kubectl.exe` and does not pass `K6_OUT` through.
+
+```powershell
+$env:K6_OUT = 'C:/Users/<you>/belief-loadtest'; & 'C:\Program Files\Git\bin\bash.exe' loadtest/run-in-cluster.sh spike.js
+```
+
+`.gitattributes` keeps the script and the Job template on LF line endings, since with `core.autocrlf` a
+CRLF checkout makes bash fail on `set -o pipefail`. It applies only to files Git writes afterwards, so a
+checkout made before it needs the two files written again once:
+
+```bash
+rm loadtest/run-in-cluster.sh loadtest/k8s/k6-job.yaml && git checkout -- loadtest/
 ```
 
 - **Always in `ns-belief-staging`,** production targets too: the request still goes through the
