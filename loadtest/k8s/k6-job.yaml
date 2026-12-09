@@ -12,7 +12,7 @@ metadata:
   labels:
     app: k6
 spec:
-  # One attempt, never a second run of the same test by itself (the course allows one run per test).
+  # One attempt: a failed run is never repeated by itself (the course allows one run at a time).
   backoffLimit: 0
   # The scripts run at most 4 minutes plus setup; the course limit is 5 minutes.
   activeDeadlineSeconds: 330
