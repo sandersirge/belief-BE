@@ -1,9 +1,9 @@
 # AI assistance: written by Ralf Andreas Vendel with Claude (Anthropic, Dec 2026), based on Sander
 # Sirge's ReadWriteOnce claim; see README.md#ai-usage.
 #
-# Uploaded post images, mounted at /var/lib/belief/uploads in every backend pod (week 13 plan, H6).
+# Uploaded post images, mounted at /var/lib/belief/uploads in every backend pod.
 # ReadWriteMany lets pods on different nodes use the volume at the same time, which a rolling update
-# (H5) and a second replica need. Longhorn serves it over NFS from a share-manager pod and keeps 3
+# and a second replica need. Longhorn serves it over NFS from a share-manager pod and keeps 3
 # replicas of the data on different nodes. Applied once by hand in each namespace, like k8s/rbac/:
 #   kubectl apply -f k8s/storage/ -n ns-belief-staging   (or ns-belief-prod)
 # The pipeline deploys only the Helm chart, so it can never delete stored data. Deleting this claim or

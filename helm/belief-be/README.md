@@ -45,10 +45,9 @@ The hash, not the value, is what lands in the release history. To change the pas
 database first (`ALTER USER belief PASSWORD ...` on the primary), then update `K8S_POSTGRES_PASSWORD`
 and deploy.
 
-The chart replaced `k8s/belief-be-deployment.yaml` and `k8s/belief-db-deployment.yaml` (week 13,
-H3); rendered for staging it matched them apart from the added Helm labels and the `checksum/config`
+The chart replaced `k8s/belief-be-deployment.yaml` and `k8s/belief-db-deployment.yaml`; rendered for staging it matched them apart from the added Helm labels and the `checksum/config`
 annotation, which restarts the pods when a ConfigMap changes. The old `belief-db` Deployment, Service
-and ConfigMap left the chart when the backend moved to CloudNativePG (H8).
+and ConfigMap left the chart when the backend moved to CloudNativePG.
 
 ## Deploying
 
@@ -66,7 +65,7 @@ FastAPI lifespan shutdown stops the listener and cleans up the tracked WebSocket
 is 5.
 
 The chart defaults to `Recreate`; staging and production override this with two replicas and
-`RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) now that H6 shared upload storage is available. The
+`RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`) now that shared upload storage is available. The
 zero-failed-request `rollout restart` test passed in staging. Both environments therefore also get the
 PodDisruptionBudget; both CI Roles have the permission for it.
 
@@ -74,6 +73,6 @@ PodDisruptionBudget; both CI Roles have the permission for it.
 `ScaledObject` on the backend's request rate. What has to happen before switching it on is in
 [docs/dev.md](../../docs/dev.md#containers-and-kubernetes).
 
-## Not done yet (week 13 plan)
+## Not done yet
 
 - Database backups are not configured: the cluster has no available object store or VolumeSnapshots.

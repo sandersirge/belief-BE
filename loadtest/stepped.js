@@ -1,7 +1,7 @@
 // AI assistance: written by Sander Sirge with Claude Code (Anthropic, Dec 2026), then reviewed and
 // tested by the developer. See README.md#ai-usage.
 //
-// Stepped load test (week 14 plan, W2/W3): five steps of rising request rate against staging, one
+// Stepped load test: five steps of rising request rate against staging, one
 // request per iteration. Each step is a scenario of its own, so k6 reports every step separately
 // (tag `step`) and Grafana shows where one replica stops coping. Total running time: 4 min 25 s with
 // the 10 s pauses, inside the course's 5 minutes. Staging only.

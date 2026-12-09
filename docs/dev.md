@@ -776,7 +776,7 @@ cannot reach production. Both Roles hold the same rules, sized for Helm (week 13
 | `secrets`                                            | `get`, `list`, `create`, `update`, `patch`, `delete`          | Helm stores each release's history in `sh.helm.release.v1.*` Secrets, lists them, updates and prunes them; the deploy job writes `belief-secrets` |
 | `configmaps`, `services`, `deployments`, `ingresses` | `get`, `list`, `watch`, `create`, `update`, `patch`, `delete` | Objects the charts own; Helm deletes what a chart drops and, with `--rollback-on-failure`, what a failed release created                          |
 | `replicasets`, `pods`                                | `get`, `list`, `watch`                                        | `--wait` follows the rollout; rollback reads the ReplicaSet history. The pipeline never creates pods                                              |
-| `clusters.postgresql.cnpg.io`                        | as for Deployments                                            | The CloudNativePG database (week 13 plan, H8)                                                                                                     |
+| `clusters.postgresql.cnpg.io`                        | as for Deployments                                            | The CloudNativePG database                                                                                                                        |
 | `poddisruptionbudgets`                               | as for Deployments                                            | The backend's PodDisruptionBudget, rendered only with more than one replica                                                                       |
 | `scaledobjects.keda.sh`                              | as for Deployments                                            | KEDA autoscaling of the backend (week 14); KEDA creates the HPA itself                                                                            |
 
@@ -850,8 +850,8 @@ primary is a different case, a failover, described under _Database cluster_ belo
 | Users, sessions, posts and votes | `cluster-postgresql-<n>`, one per instance | 1Gi each | `longhorn-single`: 1 per volume; PostgreSQL streams to the other instance              |
 | Uploaded images                  | `belief-be-uploads-shared` (ReadWriteMany) | 2Gi      | `longhorn`: 3 replicas on different nodes, served over NFS by Longhorn's share-manager |
 
-- **ReadWriteMany for images (week 13 plan, H6):** every backend pod mounts the same uploads volume,
-  on any node, so a rolling update (H5) and a second replica no longer wait for the volume. Longhorn
+- **ReadWriteMany for images:** every backend pod mounts the same uploads volume,
+  on any node, so a rolling update and a second replica no longer wait for the volume. Longhorn
   serves it over NFS from a share-manager pod in `longhorn-system`; if that pod restarts, image reads
   and uploads pause until it is back, while the rest of the API keeps working. Staging and production
   both run two replicas with `RollingUpdate`.
@@ -876,7 +876,7 @@ kubectl apply -f k8s/storage/ -n ns-belief-prod
 kubectl get pvc -n ns-belief-staging
 ```
 
-**Moving staging's images to the shared volume (done once, H6).** Staging first stored images on the
+**Moving staging's images to the shared volume (done once).** Staging first stored images on the
 ReadWriteOnce claim `belief-be-uploads`. `k8s/oneoff/copy-uploads-to-shared.yaml` copies them to
 `belief-be-uploads-shared` while the backend keeps running (the Job runs on the backend's node and mounts
 the old volume read-only); the commands are in the file. The Job fails unless `diff -r` finds the copy
@@ -897,7 +897,7 @@ kubectl get pods -n ns-belief-staging -w
 kubectl get pvc -n ns-belief-staging
 ```
 
-**H5 rolling-update check.** Staging chart values select two backend and two frontend replicas with
+**Rolling-update check.** Staging chart values select two backend and two frontend replicas with
 `RollingUpdate` and `maxUnavailable: 0`. The following tests were run on 2026-12-02 in
 `ns-belief-staging`, with no pod restarts at the start:
 
@@ -940,7 +940,7 @@ DDL locks and bounds waits for missing legacy objects. The 62-request `/api/post
 and no lock-error logs. The timeout/failure path itself remains untested because all columns and indexes
 already existed, so no migration needed to wait for a schema lock.
 
-**Database cluster (week 13, H8).** PostgreSQL runs as a CloudNativePG `Cluster`, `cluster-postgresql`,
+**Database cluster.** PostgreSQL runs as a CloudNativePG `Cluster`, `cluster-postgresql`,
 created by the chart: a primary and a streaming replica on different nodes (`podAntiAffinityType:
 required`), each on a 1Gi `longhorn-single` volume, because PostgreSQL already keeps a second copy. The
 name matches the course's `cluster-postgresql-cnpg-policy` NetworkPolicy. The owner password comes from
@@ -1029,7 +1029,7 @@ own. Run it in staging, with a logged-in browser tab open on the feed:
      ```
 
 Write down the times from step 2, the number of 503 answers and how long the switch took. The
-results go into the HA analysis (week 13 plan, H11).
+results go into the HA analysis.
 
 The first run (2 Dec 2026) lost no data and the backend recovered without a restart, but `/readyz`
 answered 503 for about 3 minutes: deleting the primary's pod starts a _smart_ shutdown, which waits for
@@ -1050,7 +1050,7 @@ In runs 2–4 the old primary came back as a replica on its own node and the clu
 after 60–70 s; the post event listener reconnected on both backend pods. The outage hits both pods at
 once, because `/readyz` checks the database: for part of the window the Ingress had no ready pod and
 answered 502. Two backend replicas protect against losing a pod or a node, not against a database
-failover, so the API's availability is bounded by the failover time (week 13 plan, H11). During a
+failover, so the API's availability is bounded by the failover time. During a
 failover, database errors answer 503 with `Retry-After: 5` instead of 500 (`belief_application.py`);
 run 2 still showed 500 from `/api/posts`, before that handler.
 
@@ -1144,11 +1144,11 @@ database, so no backend process holds sessions in memory.
 The "Tested" rows come from deleting both pods with a logged-in session, which stayed valid, and from
 scaling the single `belief-db` to 0 in week 11. Sessions are therefore ready for more replicas.
 
-Live updates no longer depend on one pod either (week 13 plan, H7): a change to a post is sent through
+Live updates no longer depend on one pod either: a change to a post is sent through
 PostgreSQL `NOTIFY`, and every backend replica `LISTEN`s and forwards it to its own WebSocket clients
 (`adapter/db/beliefdb/posts/post_event_bus.py`, `adapter/web/belief/posts/posts_realtime.py`). After a
 lost connection the listener reconnects and tells its clients to reload. Both environments now run two
-backend replicas on the shared uploads volume (H6). In the production check on 3 Dec 2026 a post created
+backend replicas on the shared uploads volume. In the production check on 3 Dec 2026 a post created
 in one browser appeared live in a second one, but which backend pod each browser's WebSocket used was not
 recorded, so delivery _across_ pods is likely but not proven. Proving it means pinning a browser to one
 pod and posting through the other; the failover tests above cover the reconnect.
@@ -1183,21 +1183,21 @@ To switch it on, in this order:
    VictoriaMetrics data: 60 requests to staging showed up as one series, peaking at 2.7 requests per
    second about half a minute later. Without any user request it returns nothing, which KEDA's Prometheus
    trigger counts as 0 by default.
-3. Done in the chart (W4): the limits fit the quota. Each namespace allows 4 CPUs of limits; the database
+3. Done in the chart: the limits fit the quota. Each namespace allows 4 CPUs of limits; the database
    uses 1.0 and the frontend 0.4, plus 0.2 while it rolls out. At the old 500m, five backend pods used 2.5
    and a rolling update's sixth pod did not fit; with `maxUnavailable: 0` a deploy at full scale would have
    stalled. The backend's CPU limit is now 300m: five pods plus one rollout pod use 1.8, 3.4 in all.
    `maxReplicas` stays 5, the course's range; five pods at roughly 18 req/s each are already above the
    50 req/s a load test may send. Check at 300m: one pod at 15 req/s should show about 4 ms of CPU per
    request and no throttling.
-4. Done for staging (W5): `autoscaling.enabled: true` in `values-staging.yaml`, load-tested on 9 December
-   (below). Next is the same in `values-prod.yaml` (W6).
+4. Done for staging: `autoscaling.enabled: true` in `values-staging.yaml`, load-tested on 9 December
+   (below). Next is the same in `values-prod.yaml`.
 
 ```bash
 kubectl get scaledobject,hpa -n ns-belief-staging -w
 ```
 
-**Tested on staging (W5).** The spike (`spike.js`, run in the cluster, 9 December 17:11–17:15 UTC) went from
+**Tested on staging.** The spike (`spike.js`, run in the cluster, 9 December 17:11–17:15 UTC) went from
 5 to 45 req/s. KEDA created the 3rd pod 71 s after the spike started (Ready at 83 s), the 4th was Ready at
 about 100 s and the 5th at about 129 s (times from a 5–6 s watch loop). The lag is the one-minute rate in
 KEDA's query, the 30-second scrape and the HPA's 15-second cycle; KEDA's `pollingInterval` matters only
@@ -1309,7 +1309,7 @@ docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/stepped
 docker run --rm -i -v "$PWD/loadtest:/loadtest" -e BASE_URL=https://belief-prod.kubernetes.devops.cs.ut.ee   grafana/k6 run /loadtest/deploy-under-load.js
 
 # Spike: 5 requests per second for a minute, then 45 for two and a half minutes, then 5 again; 4 minutes.
-# Staging for the autoscaler (W5), production for the analysis (W6). Run it in the cluster (below).
+# Staging for the autoscaler, production for the analysis. Run it in the cluster (below).
 docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/spike.js
 ```
 

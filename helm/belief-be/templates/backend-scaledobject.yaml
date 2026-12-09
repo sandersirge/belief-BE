@@ -2,7 +2,7 @@
 AI assistance: written by Sander Sirge with Claude Code (Anthropic, Dec 2026), then reviewed and tested by
 the developer. See README.md#ai-usage.
 
-Autoscaling for the backend (week 14 plan, W5). KEDA creates and owns the HorizontalPodAutoscaler, so the
+Autoscaling for the backend. KEDA creates and owns the HorizontalPodAutoscaler, so the
 chart has none of its own. It asks the team's VictoriaMetrics tenant for the backend's request rate and
 wants one replica per autoscaling.requestsPerSecondPerReplica, within minReplicas and maxReplicas. The
 rate comes from the backend's own counter: Traefik only sees the frontend, which proxies the API.

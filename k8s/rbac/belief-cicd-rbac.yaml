@@ -54,14 +54,14 @@ rules:
   - apiGroups: ['']
     resources: ['pods']
     verbs: ['get', 'list', 'watch']
-  # CloudNativePG database cluster (week 13 plan, H8); unused until the chart contains one.
+  # CloudNativePG database cluster; unused until the chart contains one.
   - apiGroups: ['postgresql.cnpg.io']
     resources: ['clusters']
     verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
   - apiGroups: ['policy']
     resources: ['poddisruptionbudgets']
     verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
-  # KEDA autoscaling (week 14 plan, W5). KEDA creates the HorizontalPodAutoscaler itself, so the
+  # KEDA autoscaling. KEDA creates the HorizontalPodAutoscaler itself, so the
   # pipeline needs no rights on those.
   - apiGroups: ['keda.sh']
     resources: ['scaledobjects']

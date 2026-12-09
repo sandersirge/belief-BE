@@ -5,7 +5,7 @@
 backend:
   # Must match the FE chart's production Ingress host (FE helm/belief-fe/values-prod.yaml).
   publicOrigin: https://belief-prod.kubernetes.devops.cs.ut.ee
-  # Two replicas, as the course requires for production, with the rolling update tested in staging (H5):
+  # Two replicas, as the course requires for production, with the rolling update tested in staging:
   # losing one pod leaves the API serving. Also renders the PodDisruptionBudget.
   replicaCount: 2
   strategy:
