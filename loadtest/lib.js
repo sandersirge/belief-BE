@@ -1,7 +1,7 @@
 // AI assistance: written by Sander Sirge with Claude Code (Anthropic, Dec 2026), then reviewed and
 // tested by the developer. See README.md#ai-usage.
 //
-// Shared parts of the k6 load tests (week 14 plan, W2): the target check, the test accounts and the
+// Shared parts of the k6 load tests: the target check, the test accounts and the
 // request mix. Each script sends one request per iteration, so the arrival rate is the request rate.
 import http from 'k6/http';
 import { check, fail } from 'k6';

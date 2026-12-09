@@ -2,7 +2,7 @@
 # README.md#ai-usage.
 #
 # One-time copy of the uploaded images from the old ReadWriteOnce claim (belief-be-uploads) to the
-# shared ReadWriteMany one (belief-be-uploads-shared), week 13 plan, H6. Only staging has old images;
+# shared ReadWriteMany one (belief-be-uploads-shared). Only staging has old images;
 # production starts with the shared claim and needs no copy. Applied by hand, never by the pipeline:
 #   kubectl apply -f k8s/storage/belief-be-uploads-shared-pvc.yaml -n ns-belief-staging
 #   kubectl apply -f k8s/oneoff/copy-uploads-to-shared.yaml -n ns-belief-staging

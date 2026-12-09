@@ -1,7 +1,7 @@
 // AI assistance: written by Sander Sirge with Claude Code (Anthropic, Dec 2026), then reviewed and
 // tested by the developer. See README.md#ai-usage.
 //
-// Deploy under load (week 14 plan, W2/W6): a steady request rate while a rollout runs, to see whether
+// Deploy under load: a steady request rate while a rollout runs, to see whether
 // users notice. Start it, then trigger the rollout (a deploy pipeline or `kubectl rollout restart
 // deployment/belief-be -n <namespace>`) about a minute in. Any failed request fails the run.
 // Runs against staging or production; the rate is low enough to be safe on both. On production it

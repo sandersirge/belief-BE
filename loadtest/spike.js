@@ -1,10 +1,10 @@
 // AI assistance: written by Sander Sirge with Claude Code (Anthropic, Dec 2026), then reviewed and
 // tested by the developer. See README.md#ai-usage.
 //
-// Spike (week 14 plan, W5/W6): a quiet minute, then a sudden jump to 45 requests per second held for
+// Spike: a quiet minute, then a sudden jump to 45 requests per second held for
 // two and a half minutes, then quiet again. It shows how fast KEDA adds backend replicas and what the
 // users see until the new pods are Ready. With a target of 10 req/s per replica, 45 req/s asks for the
-// maximum of 5. Total 4 minutes. Runs against staging (W5) and production (W6, the analysis's
+// maximum of 5. Total 4 minutes. Runs against staging and production (the analysis's
 // section 4); on production it only reads the post list (READ_ONLY in lib.js).
 //
 //   docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/spike.js
