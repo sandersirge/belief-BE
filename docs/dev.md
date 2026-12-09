@@ -13,7 +13,6 @@
   - [6. (Optional) Connect with the JetBrains Database plugin](#6-optional-connect-with-the-jetbrains-database-plugin)
 - [Run the application](#run-the-application)
   - [Running alongside the frontend](#running-alongside-the-frontend)
-- [Tooling status](#tooling-status)
 - [Run tests](#run-tests)
 - [View metrics](#view-metrics)
 - [View traces](#view-traces)
@@ -24,17 +23,22 @@
 - [Run formatting](#run-formatting)
 - [Run type checks](#run-type-checks)
 - [Run pre-commit checks](#run-pre-commit-checks)
-- [GitLab CI/CD (build, test, deploy, and smoke stages)](#gitlab-cicd-build-test-staging-and-production-stages)
+- [GitLab CI/CD (build, test, staging and production stages)](#gitlab-cicd-build-test-staging-and-production-stages)
   - [Secrets detection](#secrets-detection)
 - [Containers and Kubernetes](#containers-and-kubernetes)
+- [Load tests (week 14)](#load-tests-week-14)
+  - [Running k6 in the cluster](#running-k6-in-the-cluster)
+  - [Reading a run in Grafana](#reading-a-run-in-grafana)
 - [Development workflow](#development-workflow)
 - [Troubleshooting](#troubleshooting)
   - [Module not found or command fails](#module-not-found-or-command-fails)
   - [Uvicorn starts but the page does not load](#uvicorn-starts-but-the-page-does-not-load)
+  - [Image uploads fail with HTTP 413](#image-uploads-fail-with-http-413)
   - [PowerShell activation script blocked](#powershell-activation-script-blocked)
   - [`psql` not recognized after installing PostgreSQL (Windows)](#psql-not-recognized-after-installing-postgresql-windows)
   - [Connection refused on port 5432](#connection-refused-on-port-5432)
   - [Metrics port 9464 already in use](#metrics-port-9464-already-in-use)
+  - [Pods evicted or refused for disk pressure](#pods-evicted-or-refused-for-disk-pressure)
   - [Frontend requests are blocked by the browser (CORS error)](#frontend-requests-are-blocked-by-the-browser-cors-error)
 - [Optional code documentation server](#optional-code-documentation-server)
 
@@ -283,24 +287,6 @@ secure cookies in production, where authentication requires HTTPS.
 Use the shared [full-stack setup](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/full-stack-setup.md)
 for two-service startup, exact browser Origin, credentialed CORS and integration
 verification. This guide owns the backend environment and database setup.
-
-## Tooling status
-
-The following tooling is currently present and usable in local development:
-
-| Tool             | Status                                                                        | Local usage                                                                                             |
-| ---------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Python           | Available                                                                     | Use `python` or `py -3` to run the app and tooling                                                      |
-| pytest           | Installed in `../requirements.txt`                                            | `python -m pytest`                                                                                      |
-| Ruff             | Installed in `../requirements.txt`                                            | `python -m ruff check .`                                                                                |
-| Ruff formatter   | Included in Ruff; configured in `../pyproject.toml`                           | `python -m ruff format .`                                                                               |
-| pytest-cov       | Pinned in `../requirements-dev.in`                                            | `python -m pytest --cov`                                                                                |
-| pytest (smoke)   | Uses `httpx`, already in `../requirements.txt`; marker in `../pyproject.toml` | `python -m pytest tests/smoke -m smoke` (app must be running)                                           |
-| pre-commit       | Pinned in `../requirements-dev.in`; hooks in `../.pre-commit-config.yaml`     | `python -m pre_commit run --all-files`                                                                  |
-| mypy             | Installed in `../requirements.txt`                                            | `python -m mypy core adapter application main.py`                                                       |
-| python-multipart | Installed in `../requirements.txt`                                            | No direct CLI usage — enables FastAPI's `Form`/`File` parsing for `POST /posts`'s optional image upload |
-| OpenTelemetry    | API/SDK and Prometheus exporter in `../requirements.txt`                      | Running app serves `http://127.0.0.1:9464/metrics` — see [View metrics](#view-metrics)                  |
-| GitLab CI/CD     | Configured in `../.gitlab-ci.yml`                                             | CI runs lint/format, type-check, and unit/integration test jobs with combined coverage enforcement      |
 
 ## Run tests
 
@@ -606,35 +592,22 @@ npx --yes prettier@3.10.1 --check "**/*.md"   # --write to fix
 npx --yes markdownlint-cli2@0.24.2
 ```
 
-`../.gitlab-ci.yml` runs a `build` job in the `build` stage, Ruff linting with a non-mutating formatting check (`lint`) and mypy (`type-check`) in the `static-analysis` stage, and five jobs in the `test` stage: `unit-tests` and `integration-tests` each run their suite under `coverage run` (writing to `.coverage.unit` / `.coverage.integration` and uploading them as artifacts, with no gate applied per-job), `coverage-report` downloads both, runs `coverage combine` + `coverage report` (enforcing the 90% gate across the whole application, not just one suite) and `coverage xml` for the Cobertura artifact GitLab uses for coverage annotations, `sast` / `secret_detection` run GitLab's built-in SAST and secret-scanning analyzers (from the included `Security/SAST.gitlab-ci.yml` and `Security/Secret-Detection.gitlab-ci.yml` templates), and `secrets-scan` runs gitleaks as a blocking check (see [Secrets detection](#secrets-detection)). No job needs a database: the repositories and `connection.py` are covered by mocked-connection tests, so CI runs the same suite as local development and nothing is omitted from the coverage gate. These commands can all be run locally as documented above; the pipeline itself runs on a GitLab runner.
+| Stage             | Jobs                                                         | What they do                                                                                                                                                                                        |
+| ----------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build`           | `build`                                                      | Installs the dependencies and byte-compiles the application, to catch syntax errors early                                                                                                           |
+| `static-analysis` | `lint`, `type-check`, `validate-helm`, `docs-lint`           | Ruff lint and format check; mypy; the chart rendered for both environments and checked with `helm lint --strict`, kubeconform and pluto (rendered manifests kept a week); Prettier and markdownlint |
+| `test`            | `unit-tests`, `integration-tests`, `coverage-report`         | Each suite under `coverage run`; `coverage-report` combines both and enforces the 90 % gate on the whole application, and publishes the Cobertura report (the README badge is green from 50 %)      |
+| `test`            | `sast`, `secret_detection`, `secrets-scan`                   | GitLab's SAST and secret detection templates, and gitleaks as a blocking check (see [Secrets detection](#secrets-detection))                                                                        |
+| `docker`          | `build-image`                                                | Buildah builds the `Dockerfile` and pushes it tagged with the short commit SHA; automatic on `main`, a manual button on other branches                                                              |
+| `log-check`       | `log-scan`                                                   | gitleaks over every job log so far                                                                                                                                                                  |
+| `staging`         | `deploy-staging`, `smoke-staging`                            | Helm deploy (`resource_group: kubernetes` keeps deploys one at a time), then `/api/health` on the public address                                                                                    |
+| `production`      | `deploy-production`, `smoke-production`                      | A manual button that deploys the same image, then checks production's `/api/health`                                                                                                                 |
+| `release`         | `restore-staging`, `rollback-staging`, `rollback-production` | See [Going back to an earlier version](#containers-and-kubernetes)                                                                                                                                  |
+| `post-log-check`  | `log-scan-final`                                             | The log scan again, covering the deploy and smoke logs                                                                                                                                              |
 
-The `build` job installs dependencies and byte-compiles the application (`python -m compileall -q core adapter application main.py`) on every push, to catch syntax errors early.
-
-Python jobs share the `.python` template, which installs dependencies. Jobs that run only on protected `main` use the `.on-main` template.
-
-The README's coverage badge comes from the `coverage-report` job's result on `main`. Its `min_good`, `min_acceptable` and `min_medium` parameters are all 50, so it is green at 50% or more and red below.
-
-The `docker` stage's `build-image` job (image `quay.io/buildah/stable`, with
-`BUILDAH_ISOLATION=chroot` and `STORAGE_DRIVER=vfs`) builds the `Dockerfile` and pushes it to
-this project's container registry, tagged with `CI_COMMIT_SHORT_SHA`. It runs automatically on a
-protected `main` push and is a manual button on other branches; see
-[Containers and Kubernetes](#containers-and-kubernetes).
-
-The `static-analysis` stage's `validate-helm` job renders the Helm chart for staging and production
-and fails on any problem: `helm lint --strict`, `kubeconform` (the rendered objects against the
-Kubernetes JSON schemas) and `pluto` (deprecated or removed apiVersions for the cluster's Kubernetes
-version). The rendered manifests are kept as job artifacts for a week. The deploy jobs come in later
-stages, so a chart that fails validation is never deployed.
-
-The `staging` stage's `deploy-staging` job runs automatically on a protected
-`main` pipeline after all preceding stages (including lint, typing, tests,
-coverage, security jobs, `validate-helm` and `log-scan`) succeed, and deploys the
-chart to staging with Helm; see [Containers and Kubernetes](#containers-and-kubernetes).
-`resource_group: kubernetes` serializes deployments, and `smoke-staging` then
-checks public `/api/health`. After that, the `production` stage's `deploy-production` is a manual
-button that deploys the same image to production, and `smoke-production`
-then checks production's public `/api/health`. No deployment runs on feature
-branches or merge-request pipelines.
+No job needs a database: the repositories are tested against mocked connections, so CI runs the same
+suite as local development. Python jobs share the `.python` template; jobs that run only on protected
+`main` use `.on-main`. Nothing deploys from feature branches or merge-request pipelines.
 
 ### Secrets detection
 
@@ -678,8 +651,9 @@ ignored: rotate the secret first, then remove it.
 
 The application runs on Kubernetes at <https://belief.kubernetes.devops.cs.ut.ee>, in the namespace
 `ns-belief-staging`, and the pipeline deploys it. The frontend image and manifest live in the FE repo.
-The former VM deployment is [archived in belief-docs](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/archive/vm-deployment/README.md). Every workload runs one replica, and the application containers run as
-non-root users.
+The former VM deployment is [archived in belief-docs](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/archive/vm-deployment/README.md). The backend and the frontend run two replicas each (the backend
+2–5 where autoscaling is on), the database two instances, and the application containers run as non-root
+users.
 
 **Architecture and traffic flow.** All Services are `ClusterIP`, so only the Ingress is reachable from
 outside the cluster:
@@ -751,20 +725,15 @@ production deploy, before the FE is deployed there, it fails; retry it after the
 Every deploy uses a new tag, so it replaces the backend pod; uploaded images stay on their volume. The
 pipeline never applies `k8s/storage/` or `k8s/rbac/`.
 
-**Evidence of successful and failed pipeline runs (week 13).** Staging was checked from outside with a
-request to `/api/posts` every 5 seconds during the failed deploy.
+**Evidence of successful and failed pipeline runs (week 13).** Staging was polled from outside on
+`/api/posts` every 5 seconds during the failed deploy.
 
-| Run                                                                                                     | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Pipeline #96337](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/96337) (`main`, 3 Dec)     | A successful deploy: `deploy-staging` installed Helm revision 19 (image `ca92f710`), `smoke-staging` passed                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| [Pipeline #96348](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/96348) (!79, demo)         | Validation fails and nothing deploys: a deliberate typo (`minReadySecond`) passes `helm lint`, but [`validate-helm`](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/jobs/330496) fails on kubeconform's `additional properties 'minReadySecond' not allowed`. The later stages are skipped, and the MR cannot be merged (a green pipeline is required), so it never reaches `main` and `deploy-staging`                                                                                                                                                                             |
-| [Pipeline #96354](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/96354) (`main`, !80, demo) | A failed deploy that rolls back automatically: the readiness probe points at a path that returns 404. [`deploy-staging`](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/jobs/330552) waited 5 minutes (`Updated: 1/2`, `context deadline exceeded`), Helm rolled back (`has been rolled back due to rollback-on-failure`) and the job failed; smoke and production jobs were skipped. `helm history`: revision 20 `failed`, 21 `Rollback to 19`; the Deployment runs `ca92f710` with `/readyz` again, 2/2 ready. The two old pods served throughout: 63 of 63 requests answered 200 |
-| [!81](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/merge_requests/81)'s `main` pipeline             | The next successful deploy, with the probe restored                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-
-When the chart changes the database's ConfigMap or pod template, the database pod restarts in the same
-deploy as the backend (both are `Recreate`), so the backend may restart once or twice until PostgreSQL
-is ready; its startup probe allows 2 minutes. The very first Helm deploy does this, because it adds the
-`checksum/config` annotation to both pods.
+| Run                                                                                                     | What it shows                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Pipeline #96337](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/96337) (`main`, 3 Dec)     | A successful deploy: Helm revision 19 (image `ca92f710`), `smoke-staging` passed                                                                                                                                                                                   |
+| [Pipeline #96348](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/96348) (!79, demo)         | A deliberate typo (`minReadySecond`) passes `helm lint`, but [`validate-helm`](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/jobs/330496) fails on kubeconform; the later stages are skipped and the MR cannot be merged                                        |
+| [Pipeline #96354](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/96354) (`main`, !80, demo) | A readiness probe on a 404 path: [`deploy-staging`](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/jobs/330552) waited 5 minutes and Helm rolled back to revision 19 (`helm history`: 20 `failed`, 21 `Rollback to 19`); the old pods answered 63 of 63 requests |
+| [!81](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/merge_requests/81)'s `main` pipeline             | The next successful deploy, with the probe restored                                                                                                                                                                                                                |
 
 The pipelines of both repos use a `cicd-serviceaccount` identity, never a personal account. Staging
 and production each have their own ServiceAccount, Role and token (`k8s/rbac/belief-cicd-rbac.yaml` in
@@ -780,9 +749,8 @@ cannot reach production. Both Roles hold the same rules, sized for Helm (week 13
 | `poddisruptionbudgets`                               | as for Deployments                                            | The backend's PodDisruptionBudget, rendered only with more than one replica                                                                       |
 | `scaledobjects.keda.sh`                              | as for Deployments                                            | KEDA autoscaling of the backend (week 14); KEDA creates the HPA itself                                                                            |
 
-Compared with the week 11 trim, `list` on Secrets and the `delete` verbs are back, because Helm's
-release storage and rollback need them; see the CI access analysis in belief-docs. There is still no
-access to RBAC objects, other namespaces, `exec` or `pods/log`.
+Helm's release storage and rollback need `list` on Secrets and the `delete` verbs; there is no access to
+RBAC objects, other namespaces, `exec` or `pods/log` (see the CI access analysis in belief-docs).
 
 The Roles are not applied by the CI pipeline, which deploys only the Helm chart. Apply them once with a
 personal account:
@@ -795,14 +763,10 @@ kubectl apply -f k8s/rbac/belief-cicd-rbac-prod.yaml
 Then generate a kubeconfig per namespace outside the repo with the
 [course's script](https://devops.cs.ut.ee/phase3/week10/#kubernetes-deployment-inside-the-cicd)
 (`NAMESPACE=ns-belief-staging`, then `NAMESPACE=ns-belief-prod`), and add these CI/CD variables
-(Settings → CI/CD → Variables), all **protected**, each with the **environment scope** shown, so a job
-only receives the values of the environment it deploys to. GitLab gives a job the variable whose scope
-matches its environment most specifically, so the `production` values win over `*` in production jobs.
-The staging values stay on `*`, so jobs without an environment, such as `restore-staging`, still
-get them; only `deploy-production` and `rollback-production` declare
-`environment: production`. For staging, keep the database password the cluster was created with,
-because a different one would no longer match the database; production gets a new one of its own. The
-backend builds `DATABASE_URL` from it, so there is no separate URL variable.
+(Settings → CI/CD → Variables), all **protected**, with the **environment scope** shown. The most
+specific scope wins, so `deploy-production` and `rollback-production` (the only jobs with
+`environment: production`) get the production values, and every other job the `*` ones. Never change a
+database password after its cluster exists: the database would no longer accept it.
 
 | Variable                | Type and setting | Scope        | Projects | Value                                                         |
 | ----------------------- | ---------------- | ------------ | -------- | ------------------------------------------------------------- |
@@ -827,8 +791,7 @@ The Deployments use them like this:
 | `belief-fe`              | none (Nginx starts at once)                                                                   | `/healthz` from Nginx            | `/healthz` from Nginx                       |
 
 Liveness never checks the database, so a database outage takes the backend out of the Service instead of
-restarting it. In week 11 this was tested by scaling the old single `belief-db` Deployment to 0. With
-CloudNativePG, the same outage is a hibernation, which stops every instance and keeps the volumes:
+restarting it. To test it, hibernate the database, which stops every instance and keeps the volumes:
 
 ```bash
 kubectl port-forward -n ns-belief-staging svc/belief-be 8000:http
@@ -876,69 +839,39 @@ kubectl apply -f k8s/storage/ -n ns-belief-prod
 kubectl get pvc -n ns-belief-staging
 ```
 
-**Moving staging's images to the shared volume (done once).** Staging first stored images on the
-ReadWriteOnce claim `belief-be-uploads`. `k8s/oneoff/copy-uploads-to-shared.yaml` copies them to
-`belief-be-uploads-shared` while the backend keeps running (the Job runs on the backend's node and mounts
-the old volume read-only); the commands are in the file. The Job fails unless `diff -r` finds the copy
-identical. Nobody uploads between the copy and the deploy that switches the chart to the new claim. After
-that deploy, open an old post's image to check it, then delete by hand, the Job first: its finished pod
-still mounts the old claim, and Kubernetes keeps a claim in `Terminating` while any pod uses it.
-`kubectl delete job copy-uploads-to-shared -n ns-belief-staging`, then
-`kubectl delete pvc belief-be-uploads -n ns-belief-staging` (done on 2 December). Production never had
-the old claim.
+`k8s/oneoff/copy-uploads-to-shared.yaml` is the one-time Job that moved staging's images from the old
+`ReadWriteOnce` claim to the shared one on 2 December 2026; production never had the old claim.
 
-To check that uploads survive, create a post with an image, then delete the backend pod and wait until
-it is Ready again. The post and its image must still be there, and the claim keeps its age. Losing a
-database pod is the failover test below.
+To check that uploads survive, create a post with an image, delete the backend pods and wait until they
+are Ready again: the image must still load and the claim keeps its age.
 
 ```bash
 kubectl delete pod -n ns-belief-staging -l app=belief-be
-kubectl get pods -n ns-belief-staging -w
-kubectl get pvc -n ns-belief-staging
+kubectl get pods,pvc -n ns-belief-staging
 ```
 
-**Rolling-update check.** Staging chart values select two backend and two frontend replicas with
-`RollingUpdate` and `maxUnavailable: 0`. The following tests were run on 2026-12-02 in
-`ns-belief-staging`, with no pod restarts at the start:
+**Rolling-update check.** `scripts/test-rolling-update.sh <public URL>` needs at least two Ready backend
+replicas: it runs `kubectl rollout restart`, polls every 250 ms and fails on any answer other than 200.
+The frontend run used the same loop with `kubectl rollout restart deployment/belief-fe`. Results in
+`ns-belief-staging` on 2 December 2026 (UTC), two replicas each, `RollingUpdate` with `maxSurge: 1` and
+`maxUnavailable: 0`:
 
-| Test                                     | Started (UTC) | Finished (UTC) | Requests | Failed requests | Restarts after |
-| ---------------------------------------- | ------------- | -------------- | -------: | --------------: | -------------- |
-| Backend `/api/health` (image `e1cfa544`) | 21:53:18      | 21:53:42       |       49 |               0 | BE: 0          |
-| Backend `/api/posts` (image `e1cfa544`)  | 21:53:52      | 21:54:23       |       62 |               0 | BE: 0          |
-| Frontend `/` (image `d6f0284c`)          | 21:55:37      | 21:55:52       |       43 |               0 | FE: 0          |
+| Test                                     | Started  | Finished | Requests | Failed requests | Restarts after |
+| ---------------------------------------- | -------- | -------- | -------: | --------------: | -------------- |
+| Backend `/api/health` (image `bc7ad2d0`) | 21:14:26 | 21:14:55 |       57 |               0 | BE: 0          |
+| Backend `/api/posts` (image `bc7ad2d0`)  | 21:15:11 | 21:15:51 |       80 |               0 | BE: 0          |
+| Backend `/api/health` (image `e1cfa544`) | 21:53:18 | 21:53:42 |       49 |               0 | BE: 0          |
+| Backend `/api/posts` (image `e1cfa544`)  | 21:53:52 | 21:54:23 |       62 |               0 | BE: 0          |
+| Frontend `/` (image `d6f0284c`)          | 21:55:37 | 21:55:52 |       43 |               0 | FE: 0          |
 
-**Earlier BE run (2 December 2026, UTC).** Image `bc7ad2d0` (including !68), two replicas, and
-`RollingUpdate` with `maxSurge: 1` and `maxUnavailable: 0`. Each run used
-`kubectl rollout restart deployment/belief-be`:
+No `lock timeout` or `canceling statement` lines appeared in the backend logs. The frontend run overlapped
+a backend deploy (Helm revision 16), which does not affect `/`, since Nginx serves it without the
+backend. A feed tab stayed open through a backend restart, and a post created in a second tab during it
+appeared live; delivery across independent browser sessions was not tested.
 
-| Endpoint      | Started    | Finished   | Requests | Failed requests |
-| ------------- | ---------- | ---------- | -------: | --------------: |
-| `/api/health` | `21:14:26` | `21:14:55` |       57 |               0 |
-| `/api/posts`  | `21:15:11` | `21:15:51` |       80 |               0 |
-
-The earlier run ended with 0 pod restarts and no lock-error log lines. The script requires at least two
-Ready backend replicas, polls every 250 ms, and fails if any health response is not HTTP 200.
-
-Both backend runs used `scripts/test-rolling-update.sh` with the public staging URL. The frontend run
-used the same 250 ms polling loop while running `kubectl rollout restart deployment/belief-fe -n
-ns-belief-staging`. The FE run overlapped with the BE deploy of Helm revision 16 (image `6367bb5a`),
-which started at 21:55:34 UTC, three seconds before FE polling began; the BE pods were being replaced
-during that interval. The FE `/` result remains valid because Nginx serves that static path without
-depending on the backend. After the BE and FE runs, their pods were `1/1 Running` with 0 restarts. No
-`lock timeout` or `canceling statement` lines appeared in the backend logs.
-
-A feed tab was kept open during separate backend and frontend `rollout restart` operations. After the BE
-restart, a test post created in a second tab appeared in the open feed without a reload. The two tabs
-shared the same browser context; delivery across independent browser sessions was not tested. The test
-post was made private after verification. No post was created after the FE-only restart, so live event
-delivery after that restart is not claimed.
-
-**Schema startup locks.** Both `AuthRepository.ensure_schema()` and `PostsRepository.ensure_schema()` use
-the shared advisory lock and `SET LOCAL lock_timeout = '5s'` for DDL. They check existing indexes in
-`pg_indexes`; `PostsRepository` also checks columns in `information_schema`. This avoids normal-startup
-DDL locks and bounds waits for missing legacy objects. The 62-request `/api/posts` rollout had 0 failures
-and no lock-error logs. The timeout/failure path itself remains untested because all columns and indexes
-already existed, so no migration needed to wait for a schema lock.
+**Schema startup locks.** Both repositories' `ensure_schema()` take a shared advisory lock with
+`SET LOCAL lock_timeout = '5s'` and first check `pg_indexes` and `information_schema`, so a normal start
+runs no DDL. The timeout path is untested: no migration has had to wait for the lock.
 
 **Database cluster.** PostgreSQL runs as a CloudNativePG `Cluster`, `cluster-postgresql`,
 created by the chart: a primary and a streaming replica on different nodes (`podAntiAffinityType:
@@ -949,38 +882,9 @@ builds `DATABASE_URL` from it. The backend connects to `cluster-postgresql-rw`, 
 CloudNativePG keeps pointed at the current primary, so after a failover new connections reach the
 promoted replica without any change to the backend.
 
-The change came in two steps. The first created the cluster next to the old single `belief-db`
-Deployment and, in staging, copied its database once (`initdb.import`, type `microservice`), so users
-and posts carried over. The second pointed the backend at the cluster and removed `belief-db` from the
-chart. Production starts with an empty database.
-
-_Switching staging without losing data._ The import is a one-time copy: whatever the backend writes to
-`belief-db` after it (a post, a vote, a login) is not in the cluster and is gone once the backend moves.
-So writes stop before the switch, and the two databases are compared:
-
-1. Once the first step is deployed and the cluster is Ready, stop the backend, which is the only writer:
-
-   ```bash
-   kubectl scale deployment/belief-be -n ns-belief-staging --replicas=0
-   ```
-
-2. Compare every row of the four tables in both databases (needs `psql`; prints counts and hashes, never
-   the password):
-
-   ```bash
-   bash scripts/compare-databases.sh ns-belief-staging belief-db cluster-postgresql-rw
-   ```
-
-3. If it reports the same rows, merge the second step. Its deploy starts the backend again, on the cluster.
-4. If the tables differ, copy again: delete the cluster (`kubectl delete clusters.postgresql.cnpg.io
-cluster-postgresql -n ns-belief-staging`, which also deletes its volumes) and retry `deploy-staging`
-   in the latest `main` pipeline. That creates the cluster and imports again, and also starts the backend,
-   so go back to step 1.
-
-Staging is down from step 1 until the second step's deploy finishes. Delete the old `belief-db-data`
-claim only after the backend works on the cluster: until then, a failed deploy rolls back to `belief-db`
-with its data intact. (Done on 3 Dec 2026, after two failover tests without data loss; production never
-used it, and its unused `belief-db-data` and `belief-be-uploads` claims were deleted the same day.)
+Staging's data was imported once from the old single `belief-db` Deployment (`initdb.import`, compared
+row by row with `scripts/compare-databases.sh` before the switch, 3 December 2026); production started
+empty.
 
 Check the cluster with:
 
@@ -1031,13 +935,9 @@ own. Run it in staging, with a logged-in browser tab open on the feed:
 Write down the times from step 2, the number of 503 answers and how long the switch took. The
 results go into the HA analysis.
 
-The first run (2 Dec 2026) lost no data and the backend recovered without a restart, but `/readyz`
-answered 503 for about 3 minutes: deleting the primary's pod starts a _smart_ shutdown, which waits for
-every client to disconnect, and the backend's `LISTEN` connection never does. CloudNativePG waits up to
-`smartShutdownTimeout` (default 180 s) before a fast shutdown, so the chart sets it to 10 s.
-
-Results (polling once a second in run 1, every 0.5 s afterwards, through the public Ingress,
-`/api/readyz` and `/api/posts`; times UTC+2 for staging and UTC for production):
+Results, polling through the public Ingress (`/api/readyz` and `/api/posts`; staging in UTC+2,
+production in UTC). Run 1 is why the chart sets `smartShutdownTimeout: 10`: the default smart shutdown
+waits up to 180 s for every client to disconnect, and the backend's `LISTEN` connection never does.
 
 | Run                                                | Primary deleted | New primary    | Requests failing                                           | Data                                 | Backend restarts |
 | -------------------------------------------------- | --------------- | -------------- | ---------------------------------------------------------- | ------------------------------------ | ---------------- |
@@ -1046,13 +946,9 @@ Results (polling once a second in run 1, every 0.5 s afterwards, through the pub
 | 3, staging, with the 503 handler                   | 23:25:03        | 23:25:18       | 16 s (23:25:04–23:25:20), 16 of 96 polls: 7 × 503, 9 × 502 | unchanged                            | 0                |
 | 4, **production** (3 Dec)                          | 10:27:49 UTC    | 10:28:02 UTC   | 14 s (10:27:50–10:28:03), 13 of 93 polls: 9 × 503, 4 × 502 | unchanged (2 users, 1 post, 2 votes) | 0                |
 
-In runs 2–4 the old primary came back as a replica on its own node and the cluster was healthy again
-after 60–70 s; the post event listener reconnected on both backend pods. The outage hits both pods at
-once, because `/readyz` checks the database: for part of the window the Ingress had no ready pod and
-answered 502. Two backend replicas protect against losing a pod or a node, not against a database
-failover, so the API's availability is bounded by the failover time. During a
-failover, database errors answer 503 with `Retry-After: 5` instead of 500 (`belief_application.py`);
-run 2 still showed 500 from `/api/posts`, before that handler.
+The outage hits both backend pods at once, because `/readyz` checks the database, so a second backend
+replica does not shorten it. During a failover, database errors answer 503 with `Retry-After: 5`
+(`belief_application.py`).
 
 The `Cluster` carries `helm.sh/resource-policy: keep`: Helm never deletes it, not on a rollback, not on
 uninstall and not if the chart stops rendering it, because CloudNativePG would delete the instances'
@@ -1074,7 +970,7 @@ The spread is `ScheduleAnyway` rather than `DoNotSchedule`, so a rolling update'
 replica added by autoscaling, still starts when no node fits the rule exactly. It is therefore a strong
 preference, not a guarantee. `matchLabelKeys: pod-template-hash` makes each rollout spread its own pods.
 
-Budgets and placement on 5 December 2026, 21:01 UTC, the same in `ns-belief-staging` and `ns-belief-prod`
+Budgets on 5 December 2026, 21:01 UTC, the same in `ns-belief-staging` and `ns-belief-prod`
 (`kubectl get pdb`):
 
 | Budget                       | Healthy pods | Must stay healthy | Allowed disruptions |
@@ -1114,101 +1010,58 @@ Uploads are a `ReadWriteMany` Longhorn volume, served over NFS by one Longhorn p
 the node it runs on would interrupt reading and writing images until Longhorn has restarted it elsewhere
 (predicted). Posts without images do not depend on it.
 
-_One thing seen while deploying (5 December 2026)._ During a staging rollout the scheduler placed new
-backend pods on `do-master1`, which was short of disk space: the first was evicted (`low on resource:
-ephemeral-storage`) and four more were refused with `DiskPressure`. The rollout finished once the pods
-landed on two workers, and the old pods kept serving throughout (`maxUnavailable: 0`). A staging deploy on
-3 December had timed out and rolled back after 5 minutes with one new pod not ready; its pod events were
-gone by the time we looked, so that it had the same cause is likely but not shown. Evicted pod records
-stay until someone deletes them:
-
-```bash
-kubectl delete pods -n ns-belief-staging --field-selector=status.phase=Failed
-```
-
 **Sessions.** Sessions use the database as a shared store, the second of the three approaches in the
 week 11 lecture. Logging in or registering creates a random 256-bit token. The browser keeps it in an
 `HttpOnly`, `SameSite=Lax`, `Secure` cookie for 14 days, and `user_sessions` in PostgreSQL keeps only its
 SHA-256 digest with an expiry ([design.md](design.md#database)). Every request looks the digest up in the
 database, so no backend process holds sessions in memory.
 
-| Event                                      | What happens to logins                                | Status                               |
-| ------------------------------------------ | ----------------------------------------------------- | ------------------------------------ |
-| Backend pod replaced (deploy, crash)       | Kept: they are in the database                        | Tested                               |
-| Database pod replaced                      | Kept: the table is on the instances' volumes          | Tested (week 11, single `belief-db`) |
-| Database primary lost                      | Kept: the replica has the table and takes over        | Predicted until the failover test    |
-| Database down                              | Nobody can log in or stay logged in; `/readyz` is 503 | Tested                               |
-| Two or more backend replicas               | Kept: every replica reads the same table              | Predicted                            |
-| Both database volumes or namespace deleted | Everyone is logged out, with all other data           | Predicted                            |
+| Event                                      | What happens to logins                                | Status                       |
+| ------------------------------------------ | ----------------------------------------------------- | ---------------------------- |
+| Backend pod replaced (deploy, crash)       | Kept: they are in the database                        | Tested                       |
+| Database pod replaced                      | Kept: the table is on the instances' volumes          | Tested                       |
+| Database primary lost                      | Kept: the replica has the table and takes over        | Tested (failover runs above) |
+| Database down                              | Nobody can log in or stay logged in; `/readyz` is 503 | Tested                       |
+| Two or more backend replicas               | Kept: every replica reads the same table              | Tested                       |
+| Both database volumes or namespace deleted | Everyone is logged out, with all other data           | Predicted                    |
 
-The "Tested" rows come from deleting both pods with a logged-in session, which stayed valid, and from
-scaling the single `belief-db` to 0 in week 11. Sessions are therefore ready for more replicas.
-
-Live updates no longer depend on one pod either: a change to a post is sent through
-PostgreSQL `NOTIFY`, and every backend replica `LISTEN`s and forwards it to its own WebSocket clients
+Live updates do not depend on one pod either: a change to a post goes through PostgreSQL `NOTIFY`, and
+every backend replica `LISTEN`s and forwards it to its own WebSocket clients
 (`adapter/db/beliefdb/posts/post_event_bus.py`, `adapter/web/belief/posts/posts_realtime.py`). After a
-lost connection the listener reconnects and tells its clients to reload. Both environments now run two
-backend replicas on the shared uploads volume. In the production check on 3 Dec 2026 a post created
-in one browser appeared live in a second one, but which backend pod each browser's WebSocket used was not
-recorded, so delivery _across_ pods is likely but not proven. Proving it means pinning a browser to one
-pod and posting through the other; the failover tests above cover the reconnect.
+lost connection the listener reconnects and tells its clients to reload. Delivery across two pods is
+likely but not proven: no test pinned each browser to a known pod.
 
-**Autoscaling (week 14, on in staging, off in production).** The chart can scale the backend between 2 and 5
-replicas with [KEDA](https://keda.sh), installed centrally in the cluster. With `autoscaling.enabled` it
-renders a `ScaledObject`; KEDA then creates and owns the HorizontalPodAutoscaler, so there is no HPA in the
-chart.
+**Autoscaling (on in staging).** The chart can scale the backend between 2 and 5 replicas with
+[KEDA](https://keda.sh), installed centrally in the cluster. With `autoscaling.enabled: true` in an
+environment's values file it renders a `ScaledObject`; KEDA then creates and owns the
+HorizontalPodAutoscaler, so there is no HPA in the chart.
 
-- **Metric:** the backend's own request rate, one number per namespace, without the probes:
-  `sum(rate(http_requests_total{namespace="<namespace>", route!~"/healthz|/readyz|/health"}[1m]))`. The
-  course's example uses Traefik's metric, but Traefik only sees the frontend here: API requests reach the
-  backend through the frontend's Nginx. Request rate rises before CPU does.
-- **Target:** KEDA wants `ceil(rate / requestsPerSecondPerReplica)` replicas. The value is 10: in the
-  stepped test (7 December 2026) one 500m replica kept the SLO up to about 17 req/s and served at most 22.
-  With the connection pool a request costs about 4 ms of CPU instead of about 6, so one replica at the
-  300m limit should carry roughly 18-20 req/s within the SLO (estimate, to be checked); scaling out at
-  half of that leaves time for the metric and a new pod.
-- **Which Deployment:** only the backend. The frontend serves static files and proxies, and the database
-  has a fixed primary and replica.
-- **Replica count in the chart:** while autoscaling is on, the Deployment keeps `replicas` in the manifest
-  with the live count (Helm's `lookup`), never below the minimum. Leaving the field out would make
-  server-side apply drop it and the Deployment would fall to 1 replica until KEDA reacted. A rollback
-  restores the count stored in the older revision; KEDA corrects it within seconds.
-- **Budget:** the PodDisruptionBudget stays `minAvailable: 1`.
-
-To switch it on, in this order:
-
-1. Done: both CI Roles (`k8s/rbac/`), which now allow `scaledobjects`, were applied by hand on 6 December 2026.
-2. Done: `autoscaling.serverAddress` is the query URL from the _Team endpoints (metrics, traces, KEDA)_
-   dashboard in Grafana, reachable only by KEDA. The query was tried on 5 December 2026 against the same
-   VictoriaMetrics data: 60 requests to staging showed up as one series, peaking at 2.7 requests per
-   second about half a minute later. Without any user request it returns nothing, which KEDA's Prometheus
-   trigger counts as 0 by default.
-3. Done in the chart: the limits fit the quota. Each namespace allows 4 CPUs of limits; the database
-   uses 1.0 and the frontend 0.4, plus 0.2 while it rolls out. At the old 500m, five backend pods used 2.5
-   and a rolling update's sixth pod did not fit; with `maxUnavailable: 0` a deploy at full scale would have
-   stalled. The backend's CPU limit is now 300m: five pods plus one rollout pod use 1.8, 3.4 in all.
-   `maxReplicas` stays 5, the course's range; five pods at roughly 18 req/s each are already above the
-   50 req/s a load test may send. Check at 300m: one pod at 15 req/s should show about 4 ms of CPU per
-   request and no throttling.
-4. Done for staging: `autoscaling.enabled: true` in `values-staging.yaml`, load-tested on 9 December
-   (below). Next is the same in `values-prod.yaml`.
+- **Metric:** the backend's own request rate per namespace, without the probes:
+  `sum(rate(http_requests_total{namespace="<namespace>", route!~"/healthz|/readyz|/health"}[1m]))`.
+  Traefik's metric, the course's example, sees only the frontend here, because API requests reach the
+  backend through the frontend's Nginx.
+- **Target:** 10 req/s per replica. A 300m replica uses about 4.9 ms of CPU per request and carries
+  roughly 25–40 req/s before its knee (analysis B, section 6); scaling at 10 leaves time for the metric
+  and a new pod.
+- **Query URL:** `autoscaling.serverAddress`, from Grafana's _Team endpoints (metrics, traces, KEDA)_
+  dashboard, reachable only by KEDA. With no requests the query returns nothing, which KEDA counts as 0.
+- **Quota:** five 300m backend pods plus one rollout pod use 1.8 CPU, 3.4 of the namespace's 4 with the
+  database (1.0) and the frontend (0.4, plus 0.2 while it rolls out).
+- **Replica count in the chart:** while autoscaling is on, the Deployment keeps `replicas` with the live
+  count (Helm's `lookup`), never below the minimum, so a deploy does not drop to 1 replica until KEDA
+  reacts. A rollback restores the older revision's count, and KEDA corrects it within seconds.
+- **Only the backend** scales; the PodDisruptionBudget stays `minAvailable: 1`. The CI Roles allow
+  `scaledobjects`.
 
 ```bash
 kubectl get scaledobject,hpa -n ns-belief-staging -w
 ```
 
-**Tested on staging.** The spike (`spike.js`, run in the cluster, 9 December 17:11–17:15 UTC) went from
-5 to 45 req/s. KEDA created the 3rd pod 71 s after the spike started (Ready at 83 s), the 4th was Ready at
-about 100 s and the 5th at about 129 s (times from a 5–6 s watch loop). The lag is the one-minute rate in
-KEDA's query, the 30-second scrape and the HPA's 15-second cycle; KEDA's `pollingInterval` matters only
-for activation from 0 to 1, which this chart never uses. The spike ended at about 17:15, and the HPA
-removed the extra pods from 17:20:38 to 17:21:04, about 5.5–6 minutes later: about a minute for the rate
-to fall, then its 300 s stabilization window. Users saw nothing of it: p95 for the list was 9 ms and for
-votes 13 ms, with 0 errors and no dropped iterations, and every pod stayed Ready. Since paging, two pods
-already carry 45 req/s (the busiest used 0.1 of its 0.3 cores), so the scale-out is the target of 10
-req/s per replica at work, not rescue from overload. Database connections: each pod keeps a pool of 2 to 10
-(`DB_POOL_MAX_SIZE`) plus one LISTEN connection, so six pods (five and one during a rollout) hold at most 66 of
-PostgreSQL's 100.
+**Tested on staging (9 December 2026).** A spike from 5 to 45 req/s scaled 2 → 5 → 2 with 0 errors and a
+p95 of 9 ms: the third pod was Ready 83 s after the spike began, and the extra pods went about 6 minutes
+after it ended (the one-minute rate, then the HPA's 300 s stabilization window). Details are in
+analysis B, section 4. Each pod holds at most 11 database connections (a pool of 2–10 plus `LISTEN`), so
+six pods stay under PostgreSQL's 100.
 
 **Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
 `belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole
@@ -1258,39 +1111,25 @@ The backend restarts a few times if it starts before PostgreSQL is ready, then s
 - **PostgreSQL runs in the cluster** as the CloudNativePG `Cluster` `cluster-postgresql` (the chart's
   `cnpg-cluster.yaml`), with two instances. The user and database name come from `database` in the
   values, and the password from the `belief-db-app` Secret; see _Database cluster_ above.
-- **Metrics** are served on `:9464` on all pod interfaces (`METRICS_HOST: 0.0.0.0` in `belief-be-config`)
-  and scraped by the course's VictoriaMetrics agent, which finds the pod by the Pod template's
-  `agent.victoriametrics.io/*` annotations (team `belife`). The port is also on the ClusterIP Service for
-  checking by hand; the Ingress never routes to it:
+- **Metrics** are served on `:9464` on all pod interfaces (`METRICS_HOST: 0.0.0.0`) and scraped by the
+  course's VictoriaMetrics agent, which finds the pod by its `agent.victoriametrics.io/*` annotations
+  (team `belife`). The port is on the ClusterIP Service for checking by hand; the Ingress never routes to
+  it:
 
   ```bash
   kubectl port-forward -n ns-belief-staging svc/belief-be 9464:9464
   curl -s localhost:9464/metrics | grep -E '^(belief_|http_request)'
   ```
 
-  In Grafana Explore (`monitoring.kubernetes.devops.cs.ut.ee`), `up{namespace="ns-belief-staging"}` is 1
-  once the target is scraped. Key queries: p95 latency
-  `histogram_quantile(0.95, sum by (le) (rate(belief_http_request_duration_seconds_bucket{namespace="ns-belief-staging"}[5m])))`,
-  request rate `sum(rate(http_requests_total{namespace="ns-belief-staging"}[5m]))`, errors `http_request_errors_total`, error ratio as in
-  [design.md](design.md#metrics), and the post count
-  `belief_posts{namespace="ns-belief-staging"}`.
-
-  The team's dashboard is the
-  [BELIEF Grafana board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-phase3/belief-application-health-ns-belief-staging?orgId=62)
-  in the `belife` folder. The monitoring workflow, every panel with its query, and how to re-import the
-  board are in the shared
-  [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
-
-  Production (and staging, through the `namespace` variable) has the
-  [BELIEF production board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-prod/belief-slos-golden-signals-ha-ns-belief-prod?orgId=62),
-  made for the week 14 chaos tests: the three SLIs of
-  [phase4-slo.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/phase4-slo.md)
-  over seven days with their targets as thresholds, the four golden signals, ready replicas per
-  component, pod restarts, and CloudNativePG health (current primary, instances up, streaming replicas,
-  replication lag, connections, volume usage). Its JSON is versioned in belief-docs
-  (`docs/analysis/grafana/phase4-prod-dashboard.json`). The CloudNativePG metrics are scraped twice
-  (`job="pods"` and through the `cluster-postgresql-r` Service), so its database panels filter on
-  `job="pods"`.
+  `up{namespace="ns-belief-staging"}` is 1 in Grafana Explore once the target is scraped. The boards are
+  the [BELIEF application board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-phase3/belief-application-health-ns-belief-staging?orgId=62)
+  (its panels and queries are in the shared
+  [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring))
+  and the [BELIEF production board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-prod/belief-slos-golden-signals-ha-ns-belief-prod?orgId=62):
+  the SLIs of [phase4-slo.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/phase4-slo.md),
+  the golden signals, ready replicas, restarts and CloudNativePG health, for production or staging
+  through its `namespace` variable (JSON in belief-docs `docs/analysis/grafana/`). CloudNativePG metrics
+  are scraped twice, so its database panels filter on `job="pods"`.
 
 ## Load tests (week 14)
 
@@ -1324,8 +1163,7 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   the API cannot delete them, and on staging that does no harm.
 - **Objective:** both scripts check the service level objective: the 95th percentile of listing and
   voting under 250 ms, and under 1 % failed requests. The latency is measured on those named requests, so
-  the one-off account registrations in setup (password hashing) do not count; in the first smoke run they
-  pushed the overall 95th percentile to 303 ms, while listing was at 58 ms and voting at 79 ms.
+  the account registrations in setup (password hashing) do not count.
 - **Course rules, checked by the scripts before any request:** only our own two hostnames, at most 50
   requests per second and 50 virtual users, at most 5 minutes. `stepped.js` refuses the production
   hostname because stress tests run on staging only; `deploy-under-load.js` and `spike.js` accept both.
@@ -1339,11 +1177,9 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   the ready backend pods panel, and the cost to users from p95 and errors in the minutes in between.
 - **The spike can outrun its own virtual users:** when the answers slow down, all 50 virtual users are
   waiting and k6 skips the requests it has no user for. So read `dropped_iterations` in k6's summary and
-  the served rate on the board, not the 45 the script asks for. KEDA scales on the rate it sees, which is
-  the served rate. In the first staging spike (7 December, from a laptop) the slow part was the laptop's
-  own connection: Traefik and the backend answered in under 0.1 s while k6 saw a p95 of 6 s, 3,436
-  iterations were dropped, and KEDA saw only about 24 req/s. That is why the spike and the production
-  runs go in the cluster.
+  the served rate on the board, not the 45 the script asks for; KEDA scales on the served rate. From a
+  laptop the laptop's own connection was the limit (7 December), which is why the spike and the
+  production runs go in the cluster.
 - **Scale-in comes later:** the HPA waits 300 seconds (its scale-down stabilization window) after the
   rate falls before it removes pods, so the replicas go back to 2 a few minutes after the test ends.
   `kubectl get -w` watches one resource type only; to see the autoscaler and the pods together with a
@@ -1353,8 +1189,6 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   & { while ($true) { "--- $(Get-Date -Format 'HH:mm:ss')"; kubectl get hpa,pods -n ns-belief-staging --no-headers; Start-Sleep 5 } } | Tee-Object spike-watch.txt
   ```
 
-- **Spike on production:** the course allows production only to show autoscaling, which includes the
-  spike in Analysis B, and the deploy under load. Stress tests and the stepped test stay on staging.
 - **Not covered:** WebSocket connections and image uploads.
 
 ### Running k6 in the cluster
@@ -1483,25 +1317,8 @@ coarser than k6's figure and leaves out the network and the frontend's proxy.
 The database metrics are scraped once from each pod and again through each of its Services, so the
 connection query keeps only the series with `cnpg_io_instanceName`, which come from the pods.
 
-Over a whole run the per-pod rate is the one to trust: in the staging smoke runs the two pods got 16/17,
-26/15 and 22/10 requests, while a single one-minute window could show all of it on one pod. If the split
-stays uneven in the stepped test, one pod reaches its limit first and the average hides it.
-
-### Idle baseline (staging, 6 December 2026, about 21:35 UTC)
-
-With no user requests, two backend replicas of image `50e29c45`:
-
-| Container                                 | CPU (cores) | CPU of limit      | Memory    | Memory of limit       |
-| ----------------------------------------- | ----------- | ----------------- | --------- | --------------------- |
-| backend (each of 2)                       | 0.004-0.005 | about 1 % of 500m | 69-75 MiB | 27-29 % of 256 MiB    |
-| frontend (each of 2)                      | under 0.001 | under 1 % of 200m | 14-15 MiB | about 11 % of 128 MiB |
-| postgres primary (`cluster-postgresql-2`) | 0.041       | 8 % of 500m       | 104 MiB   | 20 % of 512 MiB       |
-| postgres replica (`cluster-postgresql-1`) | 0.029       | 6 % of 500m       | 67 MiB    | 13 % of 512 MiB       |
-
-No CPU throttling; the application held 2 database connections on the primary, out of 100. In the
-15-second smoke runs at 2 requests per second, the backend's own p95 was about 90 ms for the post list and
-49 ms for upvotes (21:22 UTC run); k6 measured 58 ms for listing and 79 ms for voting end to end (20:50 UTC
-run). Both are far below the 250 ms objective, and at that rate say nothing about load.
+Over a whole run the per-pod rate is the one to trust: a single one-minute window can show all requests
+on one pod. If the split stays uneven, one pod reaches its limit first and the average hides it.
 
 ## Development workflow
 
@@ -1591,6 +1408,16 @@ missing or has a different password.
 usually a second backend instance, already serves metrics on 9464. Stop it, or
 give this instance another loopback port for the session:
 `$env:METRICS_PORT = "9465"`.
+
+### Pods evicted or refused for disk pressure
+
+A node short of disk evicts pods (`low on resource: ephemeral-storage`) or refuses them (`DiskPressure`);
+a rollout continues once the pods land on other nodes, and the old pods keep serving
+(`maxUnavailable: 0`). The evicted pod records stay until deleted:
+
+```bash
+kubectl delete pods -n ns-belief-staging --field-selector=status.phase=Failed
+```
 
 ### Frontend requests are blocked by the browser (CORS error)
 

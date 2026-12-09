@@ -68,14 +68,10 @@ HTTP and WebSocket requests alike.
 Auth storage uses immutable dataclasses under `beliefdb/auth/entity/`:
 `UserEntity` holds the internal credential hash, `AccountEntity` is an explicitly
 non-secret projection, and `SessionEntity` holds a token digest and expiry.
-`created_at` remains database-managed and is not needed in these projections.
-PostgreSQL maps selected columns directly with psycopg's typed `class_row`.
-Only `AccountEntity`
-crosses the current-user dependency into posts/response mapping. API responses
-use safe account/post projections rather than `UserEntity` or the raw token in
-`SessionResult`. Database tables,
-indexes, existing rows, 14-day expiry, and atomic password-change revocation
-are unchanged; no migration is required.
+PostgreSQL maps selected columns directly with psycopg's typed `class_row`. Only
+`AccountEntity` crosses the current-user dependency into posts and response
+mapping; API responses never carry `UserEntity` or the raw token in
+`SessionResult`.
 
 `UpdatePostPrivacyUsecase` owns the ownership-guarded privacy change and
 missing-versus-forbidden decision; `ViewPostImageUsecase` owns associated-post
@@ -367,7 +363,7 @@ and [BE guide](dev.md#containers-and-kubernetes).
 
 ## Database
 
-**PostgreSQL** (18, natively for local development and as a container on Kubernetes). Users, posts
+**PostgreSQL** (18, natively for local development and as a CloudNativePG cluster on Kubernetes). Users, posts
 and votes are relational: a vote references both a user and a post, and the
 "one vote per user per post" rule, owner-only privacy changes and the vote
 toggle all need constraints and row locks inside one transaction
@@ -387,10 +383,8 @@ pod dies mid-startup.
 
 Every repository call borrows a connection from one `psycopg_pool` pool per
 backend process (`get_connection()` in `adapter/db/beliefdb/connection.py`) and
-gives it back at the end; whatever it did not commit is rolled back first. Before
-week 14 each call opened a connection of its own, so every query also paid for a
-TCP handshake and SCRAM password authentication, and an upvote opened three
-connections. The pool keeps 2 connections open and grows to `DB_POOL_MAX_SIZE`
+gives it back at the end; whatever it did not commit is rolled back first, and no
+query pays for a TCP handshake and password authentication. The pool keeps 2 connections open and grows to `DB_POOL_MAX_SIZE`
 (default 10) under load. That times the number of pods has to stay under
 PostgreSQL's `max_connections` (100), with room for each pod's LISTEN connection
 for the live feed, which stays outside the pool. Each borrowed connection is first
@@ -445,15 +439,15 @@ are the only untrusted content. They are stored as given and made harmless where
 they are displayed, with several independent layers so one mistake is not
 enough for a script to run:
 
-| Layer                        | What it does                                                                                                                                                                                                                                                                                                                                                                                        | Where                                                                                                                                                                                            |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Output escaping (FE)         | Angular interpolation (`{{ }}`) and property bindings escape all text, so `<script>` or `onerror=` in a title is shown as text. The FE never uses `innerHTML`, `bypassSecurityTrust*` or other raw-HTML APIs. Component tests render `<script>alert(1)</script>` and `<img src=x onerror=alert(1)>` as username, title, content and author and assert that no element or `on*` attribute is created | FE `post-item.component.spec.ts`, `auth-panel.component.spec.ts`                                                                                                                                 |
-| No HTML in responses (BE)    | The API returns JSON only (`application/json`), and the backend adds `X-Content-Type-Options: nosniff` to every response, so a browser never interprets a response as HTML or script                                                                                                                                                                                                                | `application/belief_application.py` (`validate_mutation_origin` middleware)                                                                                                                      |
-| Input validation (FE and BE) | Usernames are limited to `^[A-Za-z0-9_]{3,32}$`; titles are required and at most 75 characters after trimming; a post needs content or an image; passwords follow the length/character policy. The FE checks the same rules for feedback, the BE enforces them                                                                                                                                      | `auth_controller.py`, `posts_controller.py`; FE `auth-panel.component.ts`, `post-form.component.ts`                                                                                              |
-| Image uploads                | Only PNG, JPEG, WebP and GIF are accepted, and the file's leading bytes must match the declared type, so an HTML or SVG file renamed to `.png` is rejected (400). The server picks the stored extension; the client's filename is ignored                                                                                                                                                           | `posts_controller.py` (`_save_image`, `_image_signature_matches`)                                                                                                                                |
-| Image responses              | `/uploads/...` is served with an explicit image media type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so an image opened directly cannot run script even if its content were crafted                                                                                                                                                            | `posts_controller.py` (`get_post_image`)                                                                                                                                                         |
-| Site-wide headers            | Nginx enforces `Content-Security-Policy` with `script-src 'self'` (no inline or `eval` script), `object-src 'none'`, `frame-ancestors 'none'`, plus `X-Frame-Options: DENY` and `Referrer-Policy`. Even if markup were injected, the browser would refuse to run inline script                                                                                                                      | `ansible/roles/nginx/templates/belief-http(s).conf.j2`; see [Browser security headers and CSP](https://gitlab.cs.ut.ee/devops/teams/belief/FE/-/blob/main/docs/dev.md#containers-and-kubernetes) |
-| Session cookie               | The session token is in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` in production), so script on the page could not read it even if one ran                                                                                                                                                                                                                                                 | `auth_controller.py` (`_set_session_cookie`)                                                                                                                                                     |
+| Layer                        | What it does                                                                                                                                                                                                                                                                                                                                                                                        | Where                                                                                                                                        |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Output escaping (FE)         | Angular interpolation (`{{ }}`) and property bindings escape all text, so `<script>` or `onerror=` in a title is shown as text. The FE never uses `innerHTML`, `bypassSecurityTrust*` or other raw-HTML APIs. Component tests render `<script>alert(1)</script>` and `<img src=x onerror=alert(1)>` as username, title, content and author and assert that no element or `on*` attribute is created | FE `post-item.component.spec.ts`, `auth-panel.component.spec.ts`                                                                             |
+| No HTML in responses (BE)    | The API returns JSON only (`application/json`), and the backend adds `X-Content-Type-Options: nosniff` to every response, so a browser never interprets a response as HTML or script                                                                                                                                                                                                                | `application/belief_application.py` (`validate_mutation_origin` middleware)                                                                  |
+| Input validation (FE and BE) | Usernames are limited to `^[A-Za-z0-9_]{3,32}$`; titles are required and at most 75 characters after trimming; a post needs content or an image; passwords follow the length/character policy. The FE checks the same rules for feedback, the BE enforces them                                                                                                                                      | `auth_controller.py`, `posts_controller.py`; FE `auth-panel.component.ts`, `post-form.component.ts`                                          |
+| Image uploads                | Only PNG, JPEG, WebP and GIF are accepted, and the file's leading bytes must match the declared type, so an HTML or SVG file renamed to `.png` is rejected (400). The server picks the stored extension; the client's filename is ignored                                                                                                                                                           | `posts_controller.py` (`_save_image`, `_image_signature_matches`)                                                                            |
+| Image responses              | `/uploads/...` is served with an explicit image media type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so an image opened directly cannot run script even if its content were crafted                                                                                                                                                            | `posts_controller.py` (`get_post_image`)                                                                                                     |
+| Site-wide headers            | Nginx enforces `Content-Security-Policy` with `script-src 'self'` (no inline or `eval` script), `object-src 'none'`, `frame-ancestors 'none'`, plus `X-Frame-Options: DENY` and `Referrer-Policy`. Even if markup were injected, the browser would refuse to run inline script                                                                                                                      | FE `nginx/belief.conf`; see [the FE guide](https://gitlab.cs.ut.ee/devops/teams/belief/FE/-/blob/main/docs/dev.md#containers-and-kubernetes) |
+| Session cookie               | The session token is in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` in production), so script on the page could not read it even if one ran                                                                                                                                                                                                                                                 | `auth_controller.py` (`_set_session_cookie`)                                                                                                 |
 
 Live updates go through the same path: WebSocket events carry the same JSON
 post shape as `GET /posts` (`PostResponse`), and the FE renders them with the
@@ -501,18 +495,12 @@ both histograms use explicit boundaries (requests: 0.005 … 10 s; images: 10 kB
 (0, 5, 10, 25 … 10000) would put every observation in one bucket.
 
 **Build and delivery metrics.** `app_build_info` is the course's mandatory
-build metric; the two timestamps exist for the delivery-metrics analysis. All
-three are set once at startup from `APP_VERSION`, `APP_DEPLOYED_AT` and
-`APP_COMMIT_TIMESTAMP`, which the deploy job writes into
-`/etc/belief/backend.env` (`unknown`/0 locally). The deploy time comes from the
-pipeline, not from process start, so a `systemctl restart belief-be` does not
-look like a deployment: a deployment is a change of
-`app_deploy_timestamp_seconds` (or of the `version` label), and its lead time
-for changes is `app_deploy_timestamp_seconds - app_commit_timestamp_seconds`.
-`app_build_info` carries no commit time because a timestamp label would create
-a new series on every deploy for no extra information. Gauges fit because each
-value is a current state that a later deploy replaces, not an accumulating
-total.
+build metric; its `version` comes from `APP_VERSION`, a build argument of the
+image (the short commit SHA). `app_deploy_timestamp_seconds` and
+`app_commit_timestamp_seconds` read `APP_DEPLOYED_AT` and `APP_COMMIT_TIMESTAMP`,
+which the Kubernetes deploy does not set, so they are 0 there; a deployment shows
+as a change of the `version` label. `app_build_info` carries no time label,
+because a timestamp label would create a new series on every deploy.
 
 **Golden signals.** Latency, traffic and errors come from one middleware in
 `application/belief_application.py`, registered last so it is the outermost one
@@ -520,10 +508,8 @@ and also sees requests the origin check rejects; an unhandled exception counts
 as a 500. Saturation is read from the pod's CPU and memory in Grafana. The
 latency histogram is exported as `belief_http_request_duration_seconds`; its
 name, labels and buckets are ours and do not change with FastAPI. FastAPI's
-built-in HTTP metrics (`http_server_request_duration_seconds`,
-`http_server_active_requests`) measured the same requests a second time; they
-are switched off since week 14 (`telemetry={"metrics": False}`), so each thing
-has one metric. FastAPI still creates the request spans for tracing; see
+built-in HTTP metrics would measure the same requests a second time, so they are
+switched off (`telemetry={"metrics": False}`). FastAPI still creates the request spans for tracing; see
 [dev.md](dev.md#view-traces). Errors are
 counted by `http_request_errors_total`, which goes up by one for every 5xx
 response. 4xx responses are expected client behaviour (a visitor's `/auth/me`
@@ -590,96 +576,19 @@ every port, so no extra policy is needed. That policy is not in this repository:
 the course's Kyverno policy `generate-allow-from-vmagent` creates it in each team
 namespace (label `app.kubernetes.io/managed-by: kyverno`).
 
-Check by hand with
-`kubectl port-forward -n ns-belief-staging svc/belief-be 9464:9464` and
-`curl -s localhost:9464/metrics | grep -E '^(belief_|http_request)'`. In
-Grafana Explore, `up{namespace="ns-belief-staging"}` is 1 once the target is
-scraped.
-
-Excerpt of `curl -s localhost:9464/metrics`, recorded on the former VM deployment
-with one browser connected. Repeated
-`otel_scope_schema_url`/`otel_scope_version`/`network_protocol_version` labels
-and most buckets are omitted for brevity; the `app_*` values are shown as
-placeholders because they change with every deploy:
-
-```text
-[centos@belief-reddit-vm ~]$ curl -s localhost:9464/metrics
-# HELP process_resident_memory_bytes Resident memory size in bytes.
-# TYPE process_resident_memory_bytes gauge
-process_resident_memory_bytes 7.0127616e+07
-# HELP target_info Target metadata
-# TYPE target_info gauge
-target_info{service_name="belief-backend",telemetry_sdk_language="python",telemetry_sdk_name="opentelemetry",telemetry_sdk_version="1.45.1"} 1.0
-# HELP app_build_info Always 1; the version label names the deployed build.
-# TYPE app_build_info gauge
-app_build_info{otel_scope_name="belief",version="<short SHA>"} 1.0
-# HELP app_deploy_timestamp_seconds Unix time the running version was deployed.
-# TYPE app_deploy_timestamp_seconds gauge
-app_deploy_timestamp_seconds{otel_scope_name="belief"} <deploy time>
-# HELP app_commit_timestamp_seconds Unix time of the deployed commit.
-# TYPE app_commit_timestamp_seconds gauge
-app_commit_timestamp_seconds{otel_scope_name="belief"} <commit time>
-# HELP belief_votes_total Accepted vote actions on posts, by direction.
-# TYPE belief_votes_total counter
-belief_votes_total{direction="up",otel_scope_name="belief"} 0.0
-belief_votes_total{direction="down",otel_scope_name="belief"} 0.0
-# HELP belief_logins_total Login attempts, by result.
-# TYPE belief_logins_total counter
-belief_logins_total{otel_scope_name="belief",result="success"} 0.0
-belief_logins_total{otel_scope_name="belief",result="failure"} 0.0
-# HELP belief_websocket_connections Currently open post-feed WebSocket connections.
-# TYPE belief_websocket_connections gauge
-belief_websocket_connections{otel_scope_name="belief"} 1.0
-# HELP belief_http_request_duration_seconds Time to handle an HTTP request, by route and method.
-# TYPE belief_http_request_duration_seconds histogram
-belief_http_request_duration_seconds_bucket{le="0.005",method="GET",otel_scope_name="belief",route="/posts"} 0.0
-belief_http_request_duration_seconds_bucket{le="0.01",method="GET",otel_scope_name="belief",route="/posts"} 6.0
-belief_http_request_duration_seconds_bucket{le="0.025",method="GET",otel_scope_name="belief",route="/posts"} 9.0
-belief_http_request_duration_seconds_bucket{le="+Inf",method="GET",otel_scope_name="belief",route="/posts"} 9.0
-belief_http_request_duration_seconds_count{method="GET",otel_scope_name="belief",route="/posts"} 9.0
-belief_http_request_duration_seconds_sum{method="GET",otel_scope_name="belief",route="/posts"} 0.08449104498140514
-# HELP http_requests_total Handled HTTP requests, by route, method and status class.
-# TYPE http_requests_total counter
-http_requests_total{method="GET",otel_scope_name="belief",route="/posts",status_class="2xx"} 9.0
-http_requests_total{method="GET",otel_scope_name="belief",route="/auth/me",status_class="4xx"} 4.0
-http_requests_total{method="GET",otel_scope_name="belief",route="/uploads/{image_path}",status_class="2xx"} 21.0
-```
-
-Reading it: the open browser tab holds one WebSocket connection; nine feed
-loads averaged about 9 ms (`_sum / _count`), six of them under 10 ms; images
-are labelled by the route template `/uploads/{image_path}`, never by file name;
-and the counters are exported at 0 before anyone has voted or logged in.
-
 `belief_post_image_size_bytes` appears after the first image upload (histograms
-cannot be pre-initialized). How to view metrics locally is in
-[dev.md](dev.md#view-metrics).
+cannot be pre-initialized). How to view the metrics locally and in the cluster is
+in [dev.md](dev.md#view-metrics).
 
 ## Important functions and signatures
 
-### Authentication and visibility entry points
-
-`RegisterUsecase`, `LoginUsecase`, `ChangePasswordUsecase`, `LogoutUsecase`, and
-`ResolveSessionUsecase` each receive their matching narrow adapter and the
-framework-free `AuthSecurity` protocol. Request DTOs are nested in each usecase;
-composition factories in `application/composition.py` wire the usecases to the
-repository. `SessionResult` carries the safe `AccountEntity` plus a raw token
-only for cookie transport. Persistence stores only the token digest in
-`SessionEntity`; `UserEntity` carries the password hash, while
-`AccountEntity` is the non-secret projection. PostgreSQL maps selected columns
-with psycopg `class_row`. Password
-replacement retains the current session digest and atomically revokes the
-account's other sessions. The schema, indexes, existing rows and 14-day expiry
-remain unchanged; no migration is required.
-
-`UpdatePostPrivacyUsecase` owns the ownership-guarded privacy change and
-missing-versus-forbidden decision. `ViewPostImageUsecase` authorizes access to
-an associated post's image; the web adapter maps denial to the same 404 as a
-missing image. See [conventions.md](conventions.md#transport-and-data-boundaries)
-for required boundaries and safe projection rules.
+### Error mapping
 
 `UsernameTakenError` maps to 409; invalid credentials and authentication-required
-errors map to 401. Missing/invalid optional sessions resolve to anonymous rather
-than raising. Privacy maps missing posts to 404 and non-owners to 403.
+errors map to 401. Missing or invalid optional sessions resolve to anonymous
+rather than raising. Privacy maps missing posts to 404 and non-owners to 403;
+`ViewPostImageUsecase` denials answer the same 404 as a missing image. The layer
+boundaries are in [conventions.md](conventions.md#transport-and-data-boundaries).
 
 ### Existing post and health signatures
 
@@ -733,8 +642,7 @@ Once the project grows, this repo will likely add:
 - additional subdomain modules mirroring `posts` (e.g. comments) under `core/belief/`, `adapter/db/belief/` (per-usecase adapters) + `adapter/db/beliefdb/` (entities/ports/implementations), and `adapter/web/belief/`
 - a real migration tool (e.g. Alembic) if the `CREATE TABLE IF NOT EXISTS` bootstrap in `PostsRepository.ensure_schema()` stops being enough
 - a Postgres service in CI for a small real-database tier, if mocked-connection tests stop being enough to trust query changes
-- shared publish/subscribe infrastructure for WebSocket events if the backend ever scales beyond the current single-process deployment
-- moving uploaded post images to object storage (e.g. MinIO/S3) if the app needs to scale beyond one backend instance
+- object storage (S3-style) for uploaded images in place of the shared `ReadWriteMany` volume, once the cluster offers one
 
 ## AI-assisted work
 
