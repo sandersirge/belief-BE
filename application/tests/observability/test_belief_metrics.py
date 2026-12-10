@@ -172,3 +172,34 @@ def test_schema_ready_follows_the_watched_check(recorded_metrics: RecordedMetric
 
     ready[0] = True
     assert recorded_metrics.value("belief.schema.ready") == 1
+
+
+def test_pool_metrics_are_absent_until_the_pool_exists(
+    recorded_metrics: RecordedMetrics,
+):
+    get_metrics().watch_pool(dict)
+
+    assert not any(
+        name.startswith("belief.db.pool") for name in recorded_metrics.series_names()
+    )
+
+
+def test_pool_metrics_report_the_pool_statistics(recorded_metrics: RecordedMetrics):
+    stats = {"pool_max": 10, "pool_size": 4, "pool_available": 1}
+    get_metrics().watch_pool(lambda: stats)
+
+    assert recorded_metrics.value("belief.db.pool.connections", state="in_use") == 3
+    assert recorded_metrics.value("belief.db.pool.connections", state="idle") == 1
+    assert recorded_metrics.value("belief.db.pool.max") == 10
+    # psycopg_pool leaves counters out until they are first counted: still 0.
+    assert "belief.db.pool.request.errors" in recorded_metrics.series_names()
+    assert recorded_metrics.value("belief.db.pool.waiting") == 0
+    assert recorded_metrics.value("belief.db.pool.request.errors") == 0
+
+    stats.update(requests_waiting=2, requests_errors=5, connections_errors=1)
+    stats["connections_lost"] = 2
+
+    assert recorded_metrics.value("belief.db.pool.waiting") == 2
+    assert recorded_metrics.value("belief.db.pool.request.errors") == 5
+    assert recorded_metrics.value("belief.db.pool.connection.errors") == 1
+    assert recorded_metrics.value("belief.db.pool.connections.lost") == 2

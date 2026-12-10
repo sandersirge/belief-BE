@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
-from adapter.db.beliefdb.connection import close_pool, request_deadline
+from adapter.db.beliefdb.connection import close_pool, pool_stats, request_deadline
 from adapter.observability.belief_metrics import UNMATCHED_ROUTE, get_metrics
 from adapter.web.belief.auth.auth_controller import router as auth_router
 from adapter.web.belief.health.health_controller import router as health_router
@@ -85,6 +85,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         start_tracing() if get_tracing_enabled() else None
     )
     get_metrics().watch_schema(get_schema_state().is_ready)  # pragma: no cover
+    get_metrics().watch_pool(pool_stats)  # pragma: no cover
     schema_task = asyncio.create_task(  # pragma: no cover
         create_schema_until_ready(
             get_posts_repository().ensure_schema, get_schema_state()

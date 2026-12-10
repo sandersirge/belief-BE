@@ -512,20 +512,26 @@ from the application port (8000). This section is the canonical metrics
 catalogue; shared monitoring rules are in the
 shared [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/deployment.md#metrics-and-monitoring).
 
-| Prometheus name                        | OTel instrument (type)                                 | Measures                                                                | Labels                                                                      |
-| -------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `belief_votes_total`                   | `belief.votes` (Counter)                               | Accepted upvote/downvote actions (including toggles and switches)       | `direction` = `up` \| `down`                                                |
-| `belief_logins_total`                  | `belief.logins` (Counter)                              | Login attempts                                                          | `result` = `success` \| `failure`                                           |
-| `belief_websocket_connections`         | `belief.websocket.connections` (UpDownCounter → gauge) | Currently open `/ws/posts` connections                                  | none                                                                        |
-| `belief_post_image_size_bytes`         | `belief.post.image.size` (Histogram, bytes)            | Size of each image accepted with a new post                             | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif` |
-| `belief_http_request_duration_seconds` | `belief.http.request.duration` (Histogram, seconds)    | **Latency**: time to handle each HTTP request (our middleware)          | `route` (template, or `unmatched`), `method`                                |
-| `http_requests_total`                  | `http.requests` (Counter)                              | **Traffic**: handled HTTP requests                                      | `route`, `method`, `status_class` = `2xx` \| `3xx` \| `4xx` \| `5xx`        |
-| `http_request_errors_total`            | `http.request.errors` (Counter)                        | **Errors**: requests answered with a 5xx status, health checks excluded | none (exported at 0 from startup)                                           |
-| `belief_schema_ready`                  | `belief.schema.ready` (ObservableGauge)                | 1 once this process has created the schema, else 0                      | none                                                                        |
-| `belief_posts`                         | `belief.posts` (ObservableGauge)                       | Posts stored in PostgreSQL, refreshed in the background every 60 s      | none                                                                        |
-| `app_build_info`                       | `app.build.info` (Gauge)                               | Always 1; names the running build                                       | `version` = the deployed commit's short SHA (one value per deploy)          |
-| `app_deploy_timestamp_seconds`         | `app.deploy.timestamp` (Gauge, seconds)                | Unix time the running version was deployed                              | none                                                                        |
-| `app_commit_timestamp_seconds`         | `app.commit.timestamp` (Gauge, seconds)                | Unix time of the deployed commit                                        | none                                                                        |
+| Prometheus name                          | OTel instrument (type)                                 | Measures                                                                | Labels                                                                      |
+| ---------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `belief_votes_total`                     | `belief.votes` (Counter)                               | Accepted upvote/downvote actions (including toggles and switches)       | `direction` = `up` \| `down`                                                |
+| `belief_logins_total`                    | `belief.logins` (Counter)                              | Login attempts                                                          | `result` = `success` \| `failure`                                           |
+| `belief_websocket_connections`           | `belief.websocket.connections` (UpDownCounter → gauge) | Currently open `/ws/posts` connections                                  | none                                                                        |
+| `belief_post_image_size_bytes`           | `belief.post.image.size` (Histogram, bytes)            | Size of each image accepted with a new post                             | `content_type` = `image/png` \| `image/jpeg` \| `image/webp` \| `image/gif` |
+| `belief_http_request_duration_seconds`   | `belief.http.request.duration` (Histogram, seconds)    | **Latency**: time to handle each HTTP request (our middleware)          | `route` (template, or `unmatched`), `method`                                |
+| `http_requests_total`                    | `http.requests` (Counter)                              | **Traffic**: handled HTTP requests                                      | `route`, `method`, `status_class` = `2xx` \| `3xx` \| `4xx` \| `5xx`        |
+| `http_request_errors_total`              | `http.request.errors` (Counter)                        | **Errors**: requests answered with a 5xx status, health checks excluded | none (exported at 0 from startup)                                           |
+| `belief_schema_ready`                    | `belief.schema.ready` (ObservableGauge)                | 1 once this process has created the schema, else 0                      | none                                                                        |
+| `belief_posts`                           | `belief.posts` (ObservableGauge)                       | Posts stored in PostgreSQL, refreshed in the background every 60 s      | none                                                                        |
+| `belief_db_pool_connections`             | `belief.db.pool.connections` (ObservableGauge)         | Pooled database connections, `in_use` or `idle`                         | `state`                                                                     |
+| `belief_db_pool_max`                     | `belief.db.pool.max` (ObservableGauge)                 | Most connections the pool may open                                      | none                                                                        |
+| `belief_db_pool_waiting`                 | `belief.db.pool.waiting` (ObservableGauge)             | Requests waiting for a free pooled connection                           | none                                                                        |
+| `belief_db_pool_request_errors_total`    | `belief.db.pool.request.errors` (ObservableCounter)    | Requests that got no connection in time (503)                           | none                                                                        |
+| `belief_db_pool_connection_errors_total` | `belief.db.pool.connection.errors` (ObservableCounter) | Failed attempts to open a database connection                           | none                                                                        |
+| `belief_db_pool_connections_lost_total`  | `belief.db.pool.connections.lost` (ObservableCounter)  | Pooled connections found broken and replaced                            | none                                                                        |
+| `app_build_info`                         | `app.build.info` (Gauge)                               | Always 1; names the running build                                       | `version` = the deployed commit's short SHA (one value per deploy)          |
+| `app_deploy_timestamp_seconds`           | `app.deploy.timestamp` (Gauge, seconds)                | Unix time the running version was deployed                              | none                                                                        |
+| `app_commit_timestamp_seconds`           | `app.commit.timestamp` (Gauge, seconds)                | Unix time of the deployed commit                                        | none                                                                        |
 
 Every series also carries `otel_scope_name` (`belief`), and `target_info{service_name="belief-backend"}`
 names the service. The registry also includes the standard `process_*` and
@@ -580,6 +586,28 @@ scrape never waits for the database. If a refresh fails, the last value is kept
 and a warning is logged; until the first refresh succeeds the gauge has no
 sample. The count is per database, not per pod, so it stays correct after a
 restart.
+
+**Connection pool.** The `belief_db_pool_*` series come from psycopg_pool's
+`get_stats()`, read on each scrape (in memory, no database call; nothing is
+exported before the pool opens). They tell the two causes of a 503 apart:
+
+- **Pool full:** `belief_db_pool_waiting` above 0, `in_use` at
+  `belief_db_pool_max`, and `belief_db_pool_request_errors_total` rising. Too
+  many slow requests for the connections; more replicas or a bigger pool help.
+- **Database gone:** `belief_db_pool_connection_errors_total` rising and the
+  pool shrinking. `belief_db_pool_connections_lost_total` steps up once after a
+  failover, when the check finds the old connections dead.
+
+Counters run from when the pool opened, so they restart at 0 with the pod (or
+after `close_pool()`): panels use `rate()` or `increase()`, never the raw value.
+A request whose deadline passed before it
+asked the pool (`request_deadline()`) also gets 503 but is not counted here.
+
+```promql
+sum by (pod) (belief_db_pool_connections{namespace="ns-belief-prod", state="in_use"})
+  / max by (pod) (belief_db_pool_max{namespace="ns-belief-prod"})
+sum(rate(belief_db_pool_request_errors_total{namespace="ns-belief-prod"}[5m]))
+```
 
 **Bounded labels only.** Each label takes values from a small fixed set; route
 labels are templates, never raw paths. Usernames, user/post ids, session ids

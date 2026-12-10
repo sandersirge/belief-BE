@@ -29,10 +29,11 @@ AI assistance: the app_build_info and deploy/commit timestamp instruments
 reviewed, run and tested by the developer; the request and post-count
 instruments were written with Claude (Anthropic, Nov 2026) and reviewed, run
 and tested by the developer. The schema-ready gauge was written by Sander
-Sirge with Claude Code (Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
+Sirge with Claude Code (Claude Opus 5.5, Dec 2026); the connection pool
+instruments likewise. See README.md#ai-usage.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Literal
 
 from opentelemetry import metrics
@@ -131,6 +132,43 @@ class BeliefMetrics:
             callbacks=[self._observe_schema_ready],
             unit="1",
             description="1 once this process has created the database schema, else 0.",
+        )
+        self._pool_stats: Callable[[], Mapping[str, int]] | None = None
+        self.pool_connections = meter.create_observable_gauge(
+            "belief.db.pool.connections",
+            callbacks=[self._observe_pool_connections],
+            unit="{connection}",
+            description="Database connections in the pool, by state (in_use, idle).",
+        )
+        self.pool_max = meter.create_observable_gauge(
+            "belief.db.pool.max",
+            callbacks=[self._pool_value("pool_max")],
+            unit="{connection}",
+            description="Most connections the pool may open.",
+        )
+        self.pool_waiting = meter.create_observable_gauge(
+            "belief.db.pool.waiting",
+            callbacks=[self._pool_value("requests_waiting")],
+            unit="{request}",
+            description="Requests waiting for a free pooled connection right now.",
+        )
+        self.pool_request_errors = meter.create_observable_counter(
+            "belief.db.pool.request.errors",
+            callbacks=[self._pool_value("requests_errors")],
+            unit="{request}",
+            description="Requests that got no pooled connection in time (then 503).",
+        )
+        self.pool_connection_errors = meter.create_observable_counter(
+            "belief.db.pool.connection.errors",
+            callbacks=[self._pool_value("connections_errors")],
+            unit="{connection}",
+            description="Failed attempts to open a new database connection.",
+        )
+        self.pool_connections_lost = meter.create_observable_counter(
+            "belief.db.pool.connections.lost",
+            callbacks=[self._pool_value("connections_lost")],
+            unit="{connection}",
+            description="Pooled connections found broken and replaced.",
         )
         self.votes = meter.create_counter(
             "belief.votes",
@@ -233,6 +271,49 @@ class BeliefMetrics:
         if self._schema_ready is None:
             return []
         return [Observation(int(self._schema_ready()))]
+
+    def watch_pool(self, stats: Callable[[], Mapping[str, int]]) -> None:
+        """Report the connection pool's statistics from now on.
+
+        Tells "pool full" (waiting requests, every connection in use, request
+        errors rising) apart from "database gone" (connection errors rising,
+        the pool shrinking), which both answer 503.
+
+        Args:
+            stats: psycopg_pool `get_stats()`-style mapping; cheap and
+                non-blocking, called on every scrape. Empty before the pool
+                exists, which exports nothing.
+        """
+        self._pool_stats = stats
+
+    def _current_pool_stats(self) -> Mapping[str, int]:
+        return self._pool_stats() if self._pool_stats is not None else {}
+
+    def _observe_pool_connections(
+        self, _options: CallbackOptions
+    ) -> Iterable[Observation]:
+        """Report connections in use and idle, or nothing before the pool exists."""
+        stats = self._current_pool_stats()
+        if "pool_size" not in stats:
+            return []
+        idle = stats.get("pool_available", 0)
+        return [
+            Observation(stats["pool_size"] - idle, {"state": "in_use"}),
+            Observation(idle, {"state": "idle"}),
+        ]
+
+    def _pool_value(
+        self, key: str
+    ) -> Callable[[CallbackOptions], Iterable[Observation]]:
+        """Build a callback reporting one pool statistic (0 if not counted yet)."""
+
+        def observe(_options: CallbackOptions) -> Iterable[Observation]:
+            stats = self._current_pool_stats()
+            if not stats:
+                return []
+            return [Observation(stats.get(key, 0))]
+
+        return observe
 
     def record_vote(self, direction: VoteDirection) -> None:
         """Count one accepted upvote or downvote action."""

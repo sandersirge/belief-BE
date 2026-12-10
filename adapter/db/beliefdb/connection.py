@@ -121,6 +121,24 @@ def get_pool() -> ConnectionPool:
         return _pool
 
 
+def pool_stats() -> dict[str, int]:
+    """Return the pool's current statistics, for the metrics.
+
+    Does not open the pool and never waits on the database: `get_stats()` only
+    reads counters in memory. It does not take `_pool_lock` either, which
+    `get_pool()` holds while creating the pool, so a scrape never queues behind
+    that; reading the `_pool` reference is atomic. Counters (`requests_errors`,
+    `connections_errors`, `connections_lost`) run from when this pool opened and
+    restart at 0 with a new one; psycopg_pool leaves a counter out until it is
+    first counted.
+
+    Returns:
+        dict[str, int]: psycopg_pool's `get_stats()`, or `{}` before the pool exists.
+    """
+    pool = _pool
+    return pool.get_stats() if pool is not None else {}
+
+
 def close_pool() -> None:
     """Close the pool and its connections; the next `get_pool()` opens a new one."""
     global _pool
