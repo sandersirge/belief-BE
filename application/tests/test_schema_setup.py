@@ -72,6 +72,19 @@ def test_a_bug_in_the_schema_is_logged_and_not_retried(
     assert "stays NotReady" in caplog.text
 
 
+def test_readiness_waits_for_the_live_feed_listener():
+    adapter = MagicMock()
+    adapter.database_is_reachable.return_value = True
+    listening = [False]
+    usecase = ReadinessCheckUsecase(adapter, lambda: True, lambda: listening[0])
+
+    assert usecase.execute() is False
+    adapter.database_is_reachable.assert_not_called()
+
+    listening[0] = True
+    assert usecase.execute() is True
+
+
 def test_readiness_waits_for_the_schema_before_pinging_the_database():
     state = SchemaState()
     adapter = MagicMock()
@@ -89,24 +102,30 @@ def test_readiness_waits_for_the_schema_before_pinging_the_database():
 
 
 def test_the_lifespan_starts_without_a_database(monkeypatch: pytest.MonkeyPatch):
-    """The app starts and answers /healthz 200 and /readyz 503 with no database."""
+    """The app starts and answers /healthz 200 and /readyz 503 with no database.
+
+    The live feed's listener runs for real, against a database that refuses
+    every connection: an earlier version patched it out, which hid that it
+    stopped the startup (staging hibernation test, 10 Dec 2026).
+    """
     from fastapi.testclient import TestClient
 
+    from adapter.db.beliefdb.posts import post_event_bus
+    from adapter.web.belief.posts import posts_realtime
     from application import belief_application
 
-    def no_database() -> None:
+    def no_database(*_args: object, **_kwargs: object) -> None:
         raise psycopg.OperationalError("connection refused")
 
     repository = MagicMock()
     repository.ensure_schema.side_effect = no_database
     repository.count_posts.side_effect = no_database
     monkeypatch.setattr(belief_application, "get_posts_repository", lambda: repository)
-    monkeypatch.setattr(belief_application.post_events, "start", lambda _repo: None)
-    monkeypatch.setattr(
-        belief_application.post_events,
-        "shutdown",
-        MagicMock(return_value=asyncio.sleep(0)),
-    )
+    listen_attempts = MagicMock(side_effect=no_database)
+    monkeypatch.setattr(post_event_bus.psycopg, "connect", listen_attempts)
+    monkeypatch.setattr(post_event_bus, "get_database_url", lambda: "postgresql://db")
+    monkeypatch.setattr(post_event_bus, "_RECONNECT_DELAY_SECONDS", 0.05)
+    monkeypatch.setattr(posts_realtime, "LISTENER_CONNECT_WAIT_S", 0.2)
     monkeypatch.setattr(
         belief_application, "start_metrics_server", lambda _host, _port: MagicMock()
     )
@@ -117,5 +136,9 @@ def test_the_lifespan_starts_without_a_database(monkeypatch: pytest.MonkeyPatch)
         assert client.get("/healthz").status_code == 200
         assert client.get("/readyz").status_code == 503
         assert not state.is_ready()
+        assert not belief_application.post_events.has_listened()
 
     assert repository.ensure_schema.called
+    assert listen_attempts.call_count >= 2  # it kept retrying until shutdown
+    # Shutdown stops the listener thread even though it never connected.
+    assert belief_application.post_events._listener_thread is None
