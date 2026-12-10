@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
-from adapter.db.beliefdb.connection import close_pool
+from adapter.db.beliefdb.connection import close_pool, request_deadline
 from adapter.observability.belief_metrics import UNMATCHED_ROUTE, get_metrics
 from adapter.web.belief.auth.auth_controller import router as auth_router
 from adapter.web.belief.health.health_controller import router as health_router
@@ -164,6 +164,20 @@ async def validate_mutation_origin(
         response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@app.middleware("http")
+async def limit_database_time(
+    request: Request, call_next: RequestResponseEndpoint
+) -> Response:
+    """Give each HTTP request one deadline for all its database work.
+
+    `REQUEST_BUDGET_S` from the start, no new database call or retry begins;
+    the request then answers 503. WebSocket connections are not HTTP requests
+    and keep no deadline.
+    """
+    with request_deadline():
+        return await call_next(request)
 
 
 @app.middleware("http")

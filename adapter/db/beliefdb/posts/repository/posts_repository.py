@@ -24,6 +24,7 @@ from adapter.db.beliefdb.connection import (
     existing_indexes,
     get_connection,
     lock_schema,
+    retry_read,
 )
 from adapter.db.beliefdb.posts.entity.post_entity import PostEntity
 
@@ -171,6 +172,7 @@ class PostsRepository:
                 raise RuntimeError(msg)
             return PostEntity(**row)
 
+    @retry_read
     def list_posts(
         self, voter_id: str, limit: int, before: int | None = None
     ) -> list[PostEntity]:
@@ -233,6 +235,7 @@ class PostsRepository:
             )
             return [PostEntity(**row) for row in cursor.fetchall()]
 
+    @retry_read
     def count_posts(self) -> int:
         """Return the number of stored posts, for the posts gauge."""
         with get_connection() as connection, connection.cursor() as cursor:
@@ -240,6 +243,7 @@ class PostsRepository:
             row = cursor.fetchone()
             return int(row[0]) if row else 0
 
+    @retry_read
     def get(self, post_id: int) -> PostEntity | None:
         """Look up a post by id.
 
@@ -264,6 +268,7 @@ class PostsRepository:
                 return None
             return PostEntity(**row)
 
+    @retry_read
     def get_for_viewer(self, post_id: int, viewer_id: int | None) -> PostEntity | None:
         """Look up a post only when it is visible to the viewer."""
         with (
@@ -451,6 +456,7 @@ class PostsRepository:
             connection.commit()
         return self.get_for_viewer(post_id, owner_id)
 
+    @retry_read
     def can_view_image(self, image_path: str, viewer_id: int | None) -> bool:
         """Check whether this viewer may access an uploaded post image."""
         with get_connection() as connection, connection.cursor() as cursor:
