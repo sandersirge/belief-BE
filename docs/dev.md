@@ -248,8 +248,10 @@ data source pointing at the same local instance:
 ## Run the application
 
 The app needs the local PostgreSQL database from the previous section to be
-running — posts are persisted there, and the `posts` table is created
-automatically on startup if it doesn't already exist.
+running — posts are persisted there, and the tables are created
+automatically on startup if they don't already exist. Without the database the
+app still starts: it logs `Database unavailable, creating the schema again`,
+`/readyz` answers 503, and it creates the tables once the database is up.
 
 Start the development server with hot reload:
 
@@ -717,10 +719,12 @@ what differs (the public origin, replicas). `scripts/helm-deploy.sh <staging|pro
    release and delete the adopted objects. Later deploys use `--rollback-on-failure` instead. Every
    deploy uses `--force-conflicts`, so Helm takes over fields that kubectl set by hand.
    On a namespace's very first install (production, 3 Dec 2026) the backend pods start before
-   CloudNativePG has created the database: each exits with `Connection refused` in `ensure_schema()`
-   and Kubernetes restarts it (4 times each, about 90 s) until the primary is up. `--wait` covers that,
-   and later deploys find the database running. The restarts stay in the restart counter, so the
-   production dashboard shows them.
+   CloudNativePG has created the database. They used to exit with `Connection refused` in
+   `ensure_schema()` and restart (4 times each, about 90 s) until the primary was up; since 10 December
+   2026 they stay up, NotReady, and create the schema once the database answers. `--wait` covers both.
+   A later deploy during a database outage always fails and is rolled back: the new pods stay NotReady,
+   `--wait` gives up after 5 minutes and `--rollback-on-failure` returns to the previous release. Wait for
+   the database before deploying, or run the job again afterwards.
 
 On `main`, `deploy-staging` deploys to `ns-belief-staging` and `smoke-staging` then checks
 `/api/health` on the public address. `deploy-production` is a manual button that is offered
@@ -809,7 +813,9 @@ kubectl annotate clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-sta
 ```
 
 While the database is down, `/readyz` answers 503 and the backend shows `0/1` Ready, while `/healthz`
-stays 200 and the restart count stays the same. It becomes Ready again on its own. Losing only the
+stays 200 and the restart count stays the same. It becomes Ready again on its own. A backend pod that
+starts while the database is down (a deploy or a node drain during the outage) behaves the same: it
+waits NotReady for the database instead of restarting. Losing only the
 primary is a different case, a failover, described under _Database cluster_ below.
 
 **Persistent storage.** Nothing that must survive a pod being replaced lives in a container or an
@@ -1158,7 +1164,8 @@ helm history belief-be -n ns-belief-staging
 kubectl get pods -n ns-belief-staging
 ```
 
-The backend restarts a few times if it starts before PostgreSQL is ready, then settles. Things to know:
+If the backend starts before PostgreSQL is ready, it stays NotReady until the database answers, then
+creates its tables and becomes Ready. Things to know:
 
 - **`SESSION_COOKIE_SECURE` is `true`**, so `/auth/*` answers 403 through a plain HTTP port-forward. Test
   sign-in on the public HTTPS address.

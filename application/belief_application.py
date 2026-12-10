@@ -48,6 +48,7 @@ from application.config import (
     get_session_cookie_secure,
     get_tracing_enabled,
 )
+from application.schema_setup import create_schema_until_ready, get_schema_state
 from application.telemetry import (
     refresh_post_count,
     start_metrics_server,
@@ -74,13 +75,21 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     Starts request tracing when the environment configures an OTLP endpoint
     (staging and production). Ensures account, session, post, and vote tables
     exist with a plain `CREATE TABLE IF NOT EXISTS`, not a migration tool — see
-    `docs/design.md` for why that's the right amount of tooling for now. Then
-    serves Prometheus metrics on their own loopback-only port until shutdown.
+    `docs/design.md` for why that's the right amount of tooling for now. The
+    schema is created by a background task that retries until the database
+    answers, so the pod starts even without one and stays NotReady meanwhile
+    (`application/schema_setup.py`). Then serves Prometheus metrics on their
+    own loopback-only port until shutdown.
     """
     tracer_provider = (  # pragma: no cover
         start_tracing() if get_tracing_enabled() else None
     )
-    get_posts_repository().ensure_schema()  # pragma: no cover
+    get_metrics().watch_schema(get_schema_state().is_ready)  # pragma: no cover
+    schema_task = asyncio.create_task(  # pragma: no cover
+        create_schema_until_ready(
+            get_posts_repository().ensure_schema, get_schema_state()
+        )
+    )
     metrics_server = start_metrics_server(  # pragma: no cover
         get_metrics_host(), get_metrics_port()
     )
@@ -98,9 +107,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
             await post_events.shutdown()
         finally:
-            post_count_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await post_count_task
+            for task in (post_count_task, schema_task):
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             metrics_server.shutdown()
             # Last of the database users above, so none of them waits on a closed pool.
             close_pool()
