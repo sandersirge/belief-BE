@@ -302,8 +302,8 @@ validate-helm:
       - rendered/
 
 # Shared by the jobs that change the cluster: on main only, one at a time, as that namespace's
-# cicd-serviceaccount, with Helm (helm/belief-be). A job with environment: production receives the
-# production-scoped CI/CD variables; every other job gets the staging ones.
+# cicd-serviceaccount, with Helm (helm/belief-be). The cluster credentials are scoped to the staging and
+# production environments, so only jobs that declare one of them receive any.
 .helm:
   extends:
     - .deploy-tools
@@ -371,6 +371,9 @@ restore-staging:
   needs:
     - job: smoke-staging
       artifacts: false
+  environment:
+    name: staging
+    action: access
   when: on_failure
   script:
     - helm rollback belief-be 0 -n ns-belief-staging --wait --timeout 5m

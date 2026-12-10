@@ -55,12 +55,14 @@ spec:
         {{- end }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
-      # Replicas on different nodes where possible, so losing one node leaves a backend serving.
-      # ScheduleAnyway: a rolling update's extra pod still starts when no other node fits.
+      # Replicas on different nodes, so losing one node leaves a backend serving. DoNotSchedule makes it a
+      # rule, not a preference: a pod that cannot be placed stays Pending, and a rollout that stalls on it
+      # is rolled back by helm-deploy.sh. Tainted nodes our pods cannot use do not count (Honor).
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:
               app: belief-be
