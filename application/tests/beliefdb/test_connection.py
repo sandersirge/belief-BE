@@ -319,3 +319,20 @@ def test_the_request_deadline_reaches_sync_endpoints_and_ends_with_the_request()
 
     assert 4 < seconds <= connection_module.REQUEST_BUDGET_S
     assert connection_module._seconds_left() is None
+
+
+def test_pool_stats_are_empty_before_the_pool_exists_and_do_not_open_it(
+    pool_class: MagicMock,
+):
+    assert connection_module.pool_stats() == {}
+    pool_class.assert_not_called()
+
+
+def test_pool_stats_come_from_the_open_pool(
+    monkeypatch: pytest.MonkeyPatch, pool_class: MagicMock
+):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://db")
+    pool_class.return_value.get_stats.return_value = {"pool_size": 3}
+    connection_module.get_pool()
+
+    assert connection_module.pool_stats() == {"pool_size": 3}
