@@ -161,3 +161,14 @@ def test_post_count_is_absent_until_first_refresh(recorded_metrics: RecordedMetr
     get_metrics().set_post_count(12)
 
     assert recorded_metrics.value("belief.posts") == 12
+
+
+def test_schema_ready_follows_the_watched_check(recorded_metrics: RecordedMetrics):
+    assert "belief.schema.ready" not in recorded_metrics.series_names()
+    ready = [False]
+
+    get_metrics().watch_schema(lambda: ready[0])
+    assert recorded_metrics.value("belief.schema.ready") == 0
+
+    ready[0] = True
+    assert recorded_metrics.value("belief.schema.ready") == 1

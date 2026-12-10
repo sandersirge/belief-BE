@@ -91,7 +91,7 @@ For the contributor rules that govern these layer boundaries, see
 main.py                          # thin: imports and re-exports the app from application/belief_application.py
 
 application/
-  belief_application.py          # composition root: builds the FastAPI app, lifespan (schema bootstrap), registers routers
+  belief_application.py          # composition root: builds the FastAPI app, lifespan (starts the schema task), registers routers
   composition.py                 # per-usecase DI provider functions + the cached repository provider
   config.py                      # get_database_url() — reads DATABASE_URL, with a local dev default
   security.py                    # existing password and opaque-session cryptographic helpers
@@ -243,14 +243,16 @@ All three live in `adapter/web/belief/health/health_controller.py`:
 | ---------- | -------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
 | `/health`  | Smoke tests, frontend, CI public check | Nothing (process answers)                          | `200 {"status":"ok"}`                                   |
 | `/healthz` | Kubernetes liveness and startup probes | Nothing; no I/O, so it never waits on the database | `200 {"status":"ok"}`                                   |
-| `/readyz`  | Kubernetes readiness probe             | `SELECT 1` on PostgreSQL                           | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
+| `/readyz`  | Kubernetes readiness probe             | The schema exists, then `SELECT 1` on PostgreSQL   | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
 
 `/readyz` goes through `ReadinessCheckUsecase` → `ReadinessCheckAdapter` →
 `HealthRepository.ping()`, which connects with `connect_timeout=1` (libpq
 raises values below 2 s to 2 s) and sets `statement_timeout = '1s'`, so a dead
 or stuck database fails the check within about 2 s instead of hanging the
-probe. Liveness deliberately does not check the database: a database outage
-takes the pods out of the Service (not ready) but does not restart them.
+probe. Before that it checks that this process has created the schema
+(`SchemaState`, below); until then the pod is not ready and the ping is skipped.
+Liveness deliberately does not check the database: a database outage takes the
+pods out of the Service (not ready) but does not restart them.
 
 Test through a port-forward:
 
@@ -373,7 +375,14 @@ application code; PostgreSQL is the team's most familiar one and needs no
 extra service to run. Access is plain parameterized SQL through psycopg (no
 ORM, see the shared [stack analysis](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/01-stack-and-architecture.md)).
 
-The schema is created on startup by `ensure_schema()` in the repositories. Each of
+The schema is created at startup by `ensure_schema()` in the repositories, in a
+background task (`application/schema_setup.py`), not before serving: with the
+database unreachable the task tries again after 1, 2, 4, 8 s and then every 15 s,
+while the pod answers `/healthz` and stays NotReady. Before 10 December 2026 the
+lifespan created the schema itself, so a missing database made the process exit
+and the pod restart over and over (171 restarts in production on 9–10 December).
+Only database availability errors are tried again; any other error in the schema
+statements is logged and the pod stays NotReady, so the log says why. Each of
 its two transactions (accounts and sessions, then posts and votes) first takes a
 transaction-scoped PostgreSQL advisory lock (`lock_schema()` in
 `adapter/db/beliefdb/connection.py`), because several backend pods can start at
@@ -504,6 +513,7 @@ shared [deployment guide](https://gitlab.cs.ut.ee/devops/teams/belief/belief-doc
 | `belief_http_request_duration_seconds` | `belief.http.request.duration` (Histogram, seconds)    | **Latency**: time to handle each HTTP request (our middleware)          | `route` (template, or `unmatched`), `method`                                |
 | `http_requests_total`                  | `http.requests` (Counter)                              | **Traffic**: handled HTTP requests                                      | `route`, `method`, `status_class` = `2xx` \| `3xx` \| `4xx` \| `5xx`        |
 | `http_request_errors_total`            | `http.request.errors` (Counter)                        | **Errors**: requests answered with a 5xx status, health checks excluded | none (exported at 0 from startup)                                           |
+| `belief_schema_ready`                  | `belief.schema.ready` (ObservableGauge)                | 1 once this process has created the schema, else 0                      | none                                                                        |
 | `belief_posts`                         | `belief.posts` (ObservableGauge)                       | Posts stored in PostgreSQL, refreshed in the background every 60 s      | none                                                                        |
 | `app_build_info`                       | `app.build.info` (Gauge)                               | Always 1; names the running build                                       | `version` = the deployed commit's short SHA (one value per deploy)          |
 | `app_deploy_timestamp_seconds`         | `app.deploy.timestamp` (Gauge, seconds)                | Unix time the running version was deployed                              | none                                                                        |
@@ -640,7 +650,7 @@ def health(usecase: HealthCheckUsecaseDep) -> HealthResponse:
 PostgreSQL-backed storage class; each operation-specific adapter exposes only
 the methods its usecase needs, and tests replace it with an autospec mock
 rather than an in-memory copy. Composition providers wire each adapter to the
-process-wide repository. `PostsRepository.ensure_schema()` is called in FastAPI's lifespan and
+process-wide repository. `PostsRepository.ensure_schema()` is started from FastAPI's lifespan as a background task and
 creates account/session/posts/votes tables while adding ownership/privacy
 columns to existing schemas. Repository SQL is parameterized through
 `adapter/db/beliefdb/connection.py`. Votes are one row per account/post and

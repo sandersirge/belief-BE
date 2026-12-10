@@ -32,6 +32,7 @@ from adapter.db.beliefdb.posts.repository.posts_repository import PostsRepositor
 from adapter.security.auth_security_adapter import AuthSecurityAdapter
 from adapter.storage.image_store import FileImageStore, ImageStore
 from application.config import get_upload_dir
+from application.schema_setup import get_schema_state
 from core.belief.auth.change_password_usecase import ChangePasswordUsecase
 from core.belief.auth.login_usecase import LoginUsecase
 from core.belief.auth.logout_usecase import LogoutUsecase
@@ -105,7 +106,9 @@ async def get_readiness_check_usecase() -> ReadinessCheckUsecase:
         ReadinessCheckUsecase: A usecase backed by `ReadinessCheckAdapter`,
         which in turn delegates to `HealthRepository`.
     """
-    return ReadinessCheckUsecase(ReadinessCheckAdapter(HealthRepository()))
+    return ReadinessCheckUsecase(
+        ReadinessCheckAdapter(HealthRepository()), get_schema_state().is_ready
+    )
 
 
 def get_create_post_usecase() -> CreatePostUsecase:

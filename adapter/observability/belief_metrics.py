@@ -28,10 +28,11 @@ AI assistance: the app_build_info and deploy/commit timestamp instruments
 (record_build) were written with Claude Code (Anthropic, Oct 2026) and
 reviewed, run and tested by the developer; the request and post-count
 instruments were written with Claude (Anthropic, Nov 2026) and reviewed, run
-and tested by the developer. See README.md#ai-usage.
+and tested by the developer. The schema-ready gauge was written by Sander
+Sirge with Claude Code (Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Literal
 
 from opentelemetry import metrics
@@ -124,6 +125,13 @@ class BeliefMetrics:
             unit="{post}",
             description="Posts stored in PostgreSQL, refreshed every 60 s.",
         )
+        self._schema_ready: Callable[[], bool] | None = None
+        self.schema_ready = meter.create_observable_gauge(
+            "belief.schema.ready",
+            callbacks=[self._observe_schema_ready],
+            unit="1",
+            description="1 once this process has created the database schema, else 0.",
+        )
         self.votes = meter.create_counter(
             "belief.votes",
             unit="{vote}",
@@ -207,6 +215,24 @@ class BeliefMetrics:
         if self._post_count is None:
             return []
         return [Observation(self._post_count)]
+
+    def watch_schema(self, is_ready: Callable[[], bool]) -> None:
+        """Report `is_ready()` as the schema-ready gauge from now on.
+
+        A pod stays NotReady while the schema is missing, which looks the same
+        as a database outage on the readiness panels; this gauge tells them
+        apart (0 with the database up means the schema statements failed).
+
+        Args:
+            is_ready: Cheap, non-blocking check, called on every scrape.
+        """
+        self._schema_ready = is_ready
+
+    def _observe_schema_ready(self, _options: CallbackOptions) -> Iterable[Observation]:
+        """Report 1 or 0, or nothing before `watch_schema` was called."""
+        if self._schema_ready is None:
+            return []
+        return [Observation(int(self._schema_ready()))]
 
     def record_vote(self, direction: VoteDirection) -> None:
         """Count one accepted upvote or downvote action."""
