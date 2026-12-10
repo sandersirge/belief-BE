@@ -8,11 +8,13 @@ override these through the `belief-be-config` ConfigMap (`k8s/`).
 AI assistance: first version and the production settings generated with Claude
 (Anthropic); Ralf Andreas Vendel's changes were made with GitHub Copilot (auto
 mode, GPT-6) assisting; the APP_* build-info readers were written with Claude
-Code (Oct 2026). All reviewed, run and tested by the team; see
+Code (Oct 2026), their ISO 8601 parsing by Sander Sirge with Claude Code (Dec
+2026). All reviewed, run and tested by the team; see
 README.md#ai-usage.
 """
 
 import os
+from datetime import UTC, datetime
 
 DEFAULT_LOCAL_DATABASE_URL = "postgresql://belief:belief@localhost:5432/belief"
 DEFAULT_CORS_ORIGINS = "http://localhost:4200"
@@ -159,8 +161,19 @@ def get_app_commit_timestamp() -> float:
 
 
 def _read_unix_seconds(name: str) -> float:
-    raw = os.environ.get(name, "")
+    """Read a time as Unix seconds or as ISO 8601, GitLab's `CI_COMMIT_TIMESTAMP`.
+
+    A time without a zone counts as UTC. Unset or invalid gives 0 (unknown).
+    """
+    raw = os.environ.get(name, "").strip()
     try:
         return float(raw)
     except ValueError:
+        pass
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
         return 0.0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.timestamp()

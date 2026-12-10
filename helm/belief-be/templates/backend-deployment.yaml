@@ -94,6 +94,10 @@ spec:
                   key: password
             - name: DATABASE_URL
               value: "postgresql://{{ .Values.database.user }}:$(DATABASE_PASSWORD)@{{ .Values.database.host }}:5432/{{ .Values.database.name }}"
+            - name: APP_DEPLOYED_AT
+              value: {{ .Values.deployedAt | quote }}
+            - name: APP_COMMIT_TIMESTAMP
+              value: {{ .Values.commitTimestamp | quote }}
           lifecycle:
             preStop:
               exec:

@@ -5,6 +5,8 @@ AI assistance: developed by the team: Sander Sirge's changes made with Claude
 GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
 """
 
+import pytest
+
 from application.config import (
     DEFAULT_APP_VERSION,
     DEFAULT_CORS_ORIGINS,
@@ -145,6 +147,21 @@ def test_build_info_reads_pipeline_values(monkeypatch) -> None:
     assert get_app_version() == "e6451a4"
     assert get_app_deployed_at() == 1_760_900_000
     assert get_app_commit_timestamp() == 1_760_890_000
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("2026-12-10T15:00:00+02:00", 1_796_907_600),
+        ("2026-12-10T13:00:00Z", 1_796_907_600),
+        ("2026-12-10T13:00:00", 1_796_907_600),
+    ],
+)
+def test_commit_timestamp_accepts_gitlabs_iso_8601(monkeypatch, raw, expected) -> None:
+    """The deploy passes CI_COMMIT_TIMESTAMP as GitLab gives it; no zone means UTC."""
+    monkeypatch.setenv("APP_COMMIT_TIMESTAMP", raw)
+
+    assert get_app_commit_timestamp() == expected
 
 
 def test_build_info_ignores_blank_or_malformed_values(monkeypatch) -> None:

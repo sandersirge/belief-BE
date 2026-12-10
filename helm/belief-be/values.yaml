@@ -22,6 +22,12 @@ secretName: belief-secrets
 # annotation, so a changed password restarts the pods; the hash reveals nothing about the values.
 # Empty leaves the annotation out.
 secretChecksum: ''
+# When this release was deployed and when its commit was made, for app_deploy_timestamp_seconds and
+# app_commit_timestamp_seconds (lead time on the delivery dashboard). Set by the deploy job:
+# --set-string deployedAt=$(date -u +%s) and commitTimestamp=$CI_COMMIT_TIMESTAMP (ISO 8601). Empty
+# reports 0, unknown.
+deployedAt: ''
+commitTimestamp: ''
 
 backend:
   replicaCount: 1
