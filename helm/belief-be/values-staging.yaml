@@ -8,5 +8,12 @@ backend:
 # replica (values.yaml). Staging first; production follows once a load test has shown it scaling here.
 autoscaling:
   enabled: true
+# The database volumes keep three Longhorn copies on different nodes, so an instance's volume can be
+# attached on another node when its own node goes (production stays on longhorn-single until the move
+# has been tested here; BE docs/dev.md, Database cluster). Changes only volumes created after it: the
+# existing instances are rebuilt one at a time by hand.
+cnpg:
+  storage:
+    storageClass: longhorn
 tracing:
   serviceName: backend-staging
