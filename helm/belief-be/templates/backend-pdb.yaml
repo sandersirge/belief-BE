@@ -6,6 +6,11 @@ Evictions (kubectl drain, node maintenance, the eviction API) leave at least one
 It does not cover kubectl delete pod or a node failing: a chaos test that deletes pods bypasses it.
 Only with more than one replica (with autoscaling: at least two as the minimum): with one, minAvailable 1
 would block every drain of its node.
+
+unhealthyPodEvictionPolicy AlwaysAllow: a pod that is running but not Ready can always be evicted. The
+default (IfHealthyBudget) evicts such a pod only while the Ready pods still meet the budget. /readyz
+checks the database, so a database outage makes both pods unready at once: 0 Ready pods, and a node
+drain would wait until the database is back, although evicting an unready pod costs no traffic.
 */ -}}
 {{- $minimum := int .Values.backend.replicaCount }}
 {{- if .Values.autoscaling.enabled }}
@@ -21,6 +26,7 @@ metadata:
     {{- include "belief-be.labels" . | nindent 4 }}
 spec:
   minAvailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       app: belief-be
