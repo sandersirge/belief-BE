@@ -66,7 +66,8 @@ def test_ensure_schema_locks_each_transaction_before_creating_tables(db: FakeDb)
     assert statements.count(lock) == 2
     first_lock = statements.index(lock)
     second_lock = statements.index(lock, first_lock + 1)
-    assert first_lock == 0
+    assert first_lock == 1  # After raising the statement timeout for the wait.
+    assert statements[second_lock - 1] == "SET LOCAL statement_timeout = '30s'"
     assert statements[second_lock + 1] == "SET LOCAL lock_timeout = '5s'"
     after_second_lock = statements[second_lock + 2].strip()
     assert after_second_lock.startswith("CREATE TABLE IF NOT EXISTS posts")

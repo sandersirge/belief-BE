@@ -404,10 +404,40 @@ for two database calls per open browser on every post event. The probe still
 shares the pod's CPU, so throttling slows it too; in the stepped test a pod
 throttled 44-53 % of the time stayed Ready with the 3 s probe timeout.
 
-And when no connection frees up within 10 s (`POOL_TIMEOUT_S`), the pool
-raises `PoolTimeout`, a `psycopg.OperationalError`, which the app answers with
-503 and `Retry-After`: under heavy overload some requests now fail fast with
-503 instead of only getting slower.
+Every wait on the database has a limit, and each HTTP request has one deadline for all its
+database work, so a slow or missing database ends in a 503 within about 8 s, below nginx's
+10 s, instead of a request that hangs until the proxy gives up:
+
+| Wait                                   | Limit                       | Set by                                                                         |
+| -------------------------------------- | --------------------------- | ------------------------------------------------------------------------------ |
+| Starting database work in one request  | 5 s from the request start  | `request_deadline()`, set by the `limit_database_time` middleware              |
+| A free pooled connection               | 2 s, or up to the deadline  | `POOL_TIMEOUT_S`; raises `PoolTimeout`                                         |
+| Opening a new connection               | 3 s                         | `CONNECT_TIMEOUT_S` (libpq `connect_timeout`)                                  |
+| One statement                          | 2 s                         | `statement_timeout`, sent as a connection option                               |
+| A row or table lock                    | 1 s                         | `lock_timeout`, sent as a connection option                                    |
+| Sent data unacknowledged (dead server) | 3 s                         | `tcp_user_timeout` (libpq; Linux only)                                         |
+| An idle connection to a dead server    | about 25 s                  | TCP keepalives: after 10 s idle, 3 probes 5 s apart                            |
+| Retries of one read                    | 3 tries, until the deadline | `retry_read`, jittered 0.1 s / 0.2 s; outside a request 5 s (`RETRY_BUDGET_S`) |
+
+The worst case for one request is the deadline plus one last database call that started just
+before it: 5 s + at most 3 s (statement 2 s, or the TCP timeout on a dead server), about 8 s
+(**P**). Every limit ends in a `psycopg.OperationalError`, which the app answers with 503 and
+`Retry-After`. The server-side timeouts cannot help when the primary's node disappears without
+closing the connection; the TCP timeout and keepalives cover that case, as the live feed's
+`LISTEN` connection already did. Schema creation and the live feed run outside any request, so
+they have no deadline, and schema creation raises its own statement timeout to 30 s for the
+advisory-lock wait (`lock_schema()`), because another pod may hold the lock for longer than 2 s.
+
+Read-only repository methods (`@retry_read`: listing and counting posts, one post, image access,
+user and session lookups) are tried again when the connection was lost or refused, as in a
+failover: at most 3 times, and no new try after the request's deadline. A request that reads the
+session and then the posts shares that deadline between both reads. A pool timeout, a cancelled
+statement or a lock timeout is not retried: those mean overload or a slow query, which a retry
+only makes worse. Writes are never retried, since a write whose answer was lost may have been
+applied. In the staging switchover of 10 December 2026, with the earlier 10 s pool wait and no
+statement timeout, requests hung for about 8 s instead of failing or recovering. `lock_timeout`
+1 s should never fire for a vote's row lock (milliseconds); a `LockNotAvailable` 503 in a load
+test would point at contention there.
 
 ![BELIEF database schema: users, user_sessions, posts and votes with their primary keys, foreign keys and ON DELETE rules](images/database-schema.png)
 

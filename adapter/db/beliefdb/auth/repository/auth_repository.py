@@ -16,6 +16,7 @@ from adapter.db.beliefdb.connection import (
     existing_indexes,
     get_connection,
     lock_schema,
+    retry_read,
 )
 
 _CREATE_USERS_SQL = """
@@ -84,6 +85,7 @@ class AuthRepository:
             connection.commit()
             return row
 
+    @retry_read
     def get_user_by_username(self, username: str) -> UserEntity | None:
         """Find an account by its case-insensitive username."""
         with (
@@ -97,6 +99,7 @@ class AuthRepository:
             )
             return cursor.fetchone()
 
+    @retry_read
     def get_user_by_id(self, user_id: int) -> AccountEntity | None:
         """Find an account by its id."""
         with (
@@ -126,6 +129,7 @@ class AuthRepository:
             connection.commit()
             return session
 
+    @retry_read
     def get_user_for_session(self, token_hash: str) -> AccountEntity | None:
         """Resolve an account from a non-expired session digest."""
         with (

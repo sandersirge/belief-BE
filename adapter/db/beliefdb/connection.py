@@ -8,17 +8,24 @@ AI assistance: `lock_schema` written by Ralf Andreas Vendel with Claude
 (Anthropic, Nov 2026), then reviewed, run and tested by the developer. Its
 `lock_timeout` and `existing_indexes` added by Sander Sirge with GitHub
 Copilot (Claude Opus 5.5, Dec 2026). The connection pool added by Sander
-Sirge with Claude Code (Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
+Sirge with Claude Code (Claude Opus 5.5, Dec 2026). The statement and lock
+timeouts, the TCP timeouts, the request deadline and `retry_read` added by
+Sander Sirge with Claude Code (Claude Opus 5.5, Dec 2026). See
+README.md#ai-usage.
 """
 
-from collections.abc import Iterator, Sequence
+import functools
+import random
+import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Lock
 
 import psycopg
-from psycopg import Connection, Cursor
+from psycopg import Connection, Cursor, errors
 from psycopg.pq import TransactionStatus
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from application.config import get_database_url, get_db_pool_max_size
 
@@ -31,15 +38,49 @@ SCHEMA_LOCK_KEY = 0x42454C46
 # both sides; in the week 14 stepped test that happened for every query. The
 # pool keeps connections open between requests instead.
 POOL_MIN_SIZE = 2
-# Seconds a request waits for a free pooled connection before it fails.
-POOL_TIMEOUT_S = 10.0
+# Every wait has a limit, and an HTTP request starts no database work after
+# REQUEST_BUDGET_S, so a slow or missing database answers 503 within about 8 s
+# (5 s budget + a last call of at most 3 s) instead of holding requests until
+# the proxy gives up (nginx reads for 10 s).
+#
+# Seconds a request waits for a free pooled connection before it fails. In the
+# staging switchover of 10 December requests hung for about 8 s at 10 s.
+POOL_TIMEOUT_S = 2.0
 # Seconds libpq waits when the pool opens a new connection.
-CONNECT_TIMEOUT_S = 5
+CONNECT_TIMEOUT_S = 3
+# Server-side limits for every pooled connection: a query running longer than
+# STATEMENT_TIMEOUT is cancelled, and one waiting longer than LOCK_TIMEOUT for a
+# row or table lock fails. Both end in a psycopg.OperationalError, so in a 503.
+STATEMENT_TIMEOUT = "2s"
+LOCK_TIMEOUT = "1s"
+SERVER_OPTIONS = (
+    f"-c statement_timeout={STATEMENT_TIMEOUT} -c lock_timeout={LOCK_TIMEOUT}"
+)
+# Client-side limits for a server that vanished without closing the connection
+# (its node went down): the server-side timeouts above never fire then, and the
+# kernel would retransmit for minutes. TCP_USER_TIMEOUT_MS fails a connection
+# whose sent data stays unacknowledged that long (a query in flight); the
+# keepalives find a dead idle connection within about 25 s. Both end in a
+# psycopg.OperationalError, which reads retry. Windows ignores tcp_user_timeout.
+TCP_USER_TIMEOUT_MS = 3000
+KEEPALIVES = {
+    "keepalives": 1,
+    "keepalives_idle": 10,
+    "keepalives_interval": 5,
+    "keepalives_count": 3,
+}
+# Seconds an HTTP request may spend starting database work: after it, pool waits
+# are cut short and no retry or new call starts (`request_deadline()`).
+REQUEST_BUDGET_S = 5.0
 # Seconds an idle connection above the minimum stays open.
 POOL_MAX_IDLE_S = 300.0
 
 _pool: ConnectionPool | None = None
 _pool_lock = Lock()
+# The current HTTP request's deadline (time.monotonic()), or None outside one
+# (startup, the live feed). FastAPI copies the context into the worker thread
+# that runs a sync endpoint, so the repositories see the request's value.
+_deadline: ContextVar[float | None] = ContextVar("belief_db_deadline", default=None)
 
 
 def get_pool() -> ConnectionPool:
@@ -66,7 +107,12 @@ def get_pool() -> ConnectionPool:
                 max_size=max(POOL_MIN_SIZE, get_db_pool_max_size()),
                 timeout=POOL_TIMEOUT_S,
                 max_idle=POOL_MAX_IDLE_S,
-                kwargs={"connect_timeout": CONNECT_TIMEOUT_S},
+                kwargs={
+                    "connect_timeout": CONNECT_TIMEOUT_S,
+                    "options": SERVER_OPTIONS,
+                    "tcp_user_timeout": TCP_USER_TIMEOUT_MS,
+                    **KEEPALIVES,
+                },
                 check=ConnectionPool.check_connection,
                 name="belief",
                 open=False,
@@ -85,6 +131,33 @@ def close_pool() -> None:
 
 
 @contextmanager
+def request_deadline(seconds: float = REQUEST_BUDGET_S) -> Iterator[None]:
+    """Give the database work inside this block one shared time budget.
+
+    The HTTP middleware wraps every request in it. One request may read the
+    session and then the posts, each with retries; without a shared deadline
+    each read had its own 5 s, and together they could outlast nginx's 10 s.
+
+    Args:
+        seconds: The budget, from now.
+
+    Yields:
+        None: Inside the block `get_connection()` and `retry_read` keep to it.
+    """
+    token = _deadline.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def _seconds_left() -> float | None:
+    """Seconds until the current request's deadline, or None outside a request."""
+    deadline = _deadline.get()
+    return None if deadline is None else deadline - time.monotonic()
+
+
+@contextmanager
 def get_connection(timeout: float | None = None) -> Iterator[Connection]:
     """Borrow a connection from the pool, and give it back on exit.
 
@@ -92,15 +165,25 @@ def get_connection(timeout: float | None = None) -> Iterator[Connection]:
     commit is rolled back, so a connection always goes back to the pool idle.
 
     Args:
-        timeout: Seconds to wait for a free connection; None uses the pool's
-            `POOL_TIMEOUT_S`. The wait ends in `PoolTimeout`, a
+        timeout: Seconds to wait for a free connection; None uses
+            `POOL_TIMEOUT_S`. Inside `request_deadline()` the wait also ends
+            at the deadline. The wait ends in `PoolTimeout`, a
             `psycopg.OperationalError`.
 
     Yields:
         Connection: A pooled psycopg connection, outside any transaction.
+
+    Raises:
+        PoolTimeout: The request's deadline has already passed.
     """
+    wait = POOL_TIMEOUT_S if timeout is None else timeout
+    left = _seconds_left()
+    if left is not None:
+        if left <= 0:
+            raise PoolTimeout("request deadline passed before the database call")
+        wait = min(wait, left)
     pool = get_pool()
-    connection = pool.getconn(timeout)
+    connection = pool.getconn(wait)
     try:
         yield connection
     finally:
@@ -145,6 +228,10 @@ def lock_schema(cursor: Cursor) -> None:
     other pods wait, then find the tables already there. The lock is released
     automatically by the transaction's commit or rollback, also if the pod dies.
 
+    Waiting for the advisory lock can take longer than the pooled connections'
+    2 s `statement_timeout` while another pod creates the schema, so the
+    transaction first raises it to 30 s.
+
     Once this pod holds it, the rest of the transaction gets a `lock_timeout`:
     a `CREATE INDEX` or `ALTER TABLE` waiting on a table lock would otherwise
     queue every request of the pods still serving behind it. A timeout fails
@@ -154,8 +241,66 @@ def lock_schema(cursor: Cursor) -> None:
     Args:
         cursor: A cursor of the connection whose transaction creates the schema.
     """
+    cursor.execute("SET LOCAL statement_timeout = '30s'")
     cursor.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK_KEY,))
     cursor.execute("SET LOCAL lock_timeout = '5s'")
+
+
+# Bounded retries for reads: at most READ_ATTEMPTS tries, a full-jitter pause of
+# up to RETRY_BASE_S * 2**n before try n+1, and no new try after the request's
+# deadline, or RETRY_BUDGET_S after the first try outside a request.
+READ_ATTEMPTS = 3
+RETRY_BASE_S = 0.1
+RETRY_BUDGET_S = 5.0
+
+
+def is_retryable(error: BaseException) -> bool:
+    """Whether a failed read may simply be tried again.
+
+    Yes for a lost or refused connection, which a failover causes and a new
+    connection fixes. No for a pool timeout (every connection busy: retrying
+    adds load) and for a cancelled statement (the query itself is slow: it
+    would be slow again).
+
+    Args:
+        error: The exception the read raised.
+
+    Returns:
+        bool: True when another try can succeed.
+    """
+    return isinstance(error, psycopg.OperationalError) and not isinstance(
+        error, (PoolTimeout, errors.QueryCanceled, errors.LockNotAvailable)
+    )
+
+
+def retry_read[**P, R](read: Callable[P, R]) -> Callable[P, R]:
+    """Retry a read-only repository method on connection failures.
+
+    Only for methods that change nothing: a retried write could apply twice.
+
+    Args:
+        read: The method to wrap.
+
+    Returns:
+        Callable: The same method, retried as described above.
+    """
+
+    @functools.wraps(read)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        deadline = _deadline.get() or time.monotonic() + RETRY_BUDGET_S
+        for attempt in range(READ_ATTEMPTS):
+            try:
+                return read(*args, **kwargs)
+            except psycopg.Error as error:
+                pause = random.uniform(0, RETRY_BASE_S * 2**attempt)  # noqa: S311 -- jitter, not security
+                last = attempt + 1 == READ_ATTEMPTS
+                over_budget = time.monotonic() + pause >= deadline
+                if last or over_budget or not is_retryable(error):
+                    raise
+                time.sleep(pause)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    return wrapper
 
 
 def existing_indexes(cursor: Cursor, names: Sequence[str]) -> set[str]:

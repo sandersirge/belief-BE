@@ -19,8 +19,11 @@ ADA = UserEntity(id=1, username="Ada", password_hash="test-hash")
 def test_ensure_schema_creates_users_sessions_and_indexes(db: FakeDb):
     AuthRepository().ensure_schema()
 
-    assert db.statements()[0] == "SELECT pg_advisory_xact_lock(%s)"
-    assert db.params()[0] == (SCHEMA_LOCK_KEY,)
+    assert db.statements()[:2] == [
+        "SET LOCAL statement_timeout = '30s'",
+        "SELECT pg_advisory_xact_lock(%s)",
+    ]
+    assert db.params()[1] == (SCHEMA_LOCK_KEY,)
     statements = " ".join(db.statements())
     assert "CREATE TABLE IF NOT EXISTS users" in statements
     assert "ON users (lower(username))" in statements
