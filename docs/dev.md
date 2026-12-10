@@ -763,16 +763,17 @@ kubectl apply -f k8s/rbac/belief-cicd-rbac-prod.yaml
 Then generate a kubeconfig per namespace outside the repo with the
 [course's script](https://devops.cs.ut.ee/phase3/week10/#kubernetes-deployment-inside-the-cicd)
 (`NAMESPACE=ns-belief-staging`, then `NAMESPACE=ns-belief-prod`), and add these CI/CD variables
-(Settings → CI/CD → Variables), all **protected**, with the **environment scope** shown. The most
-specific scope wins, so `deploy-production` and `rollback-production` (the only jobs with
-`environment: production`) get the production values, and every other job the `*` ones. Never change a
+(Settings → CI/CD → Variables), all **protected**, with the **environment scope** shown. Only jobs that
+declare that environment receive them: `deploy-staging`, `restore-staging` and `rollback-staging` have
+`environment: staging`, `deploy-production` and `rollback-production` have `environment: production`,
+and the build, test and scan jobs get no cluster credentials at all. Never change a
 database password after its cluster exists: the database would no longer accept it.
 
 | Variable                | Type and setting | Scope        | Projects | Value                                                         |
 | ----------------------- | ---------------- | ------------ | -------- | ------------------------------------------------------------- |
-| `KUBECONFIG`            | File             | `*`          | BE, FE   | The staging kubeconfig                                        |
+| `KUBECONFIG`            | File             | `staging`    | BE, FE   | The staging kubeconfig                                        |
 | `KUBECONFIG`            | File             | `production` | BE, FE   | The production kubeconfig                                     |
-| `K8S_POSTGRES_PASSWORD` | Variable, masked | `*`          | BE       | The staging database owner's password                         |
+| `K8S_POSTGRES_PASSWORD` | Variable, masked | `staging`    | BE       | The staging database owner's password                         |
 | `K8S_POSTGRES_PASSWORD` | Variable, masked | `production` | BE       | A new password for production, such as `openssl rand -hex 24` |
 
 Each namespace also needs its registry pull Secrets (`belief-gitlab-be`, `belief-gitlab-fe`), created by
@@ -960,15 +961,17 @@ to send backups yet: losing both instances' volumes or the namespace still loses
 **Node failure and node drain (week 14).** Both environments run two backend pods, two frontend pods and
 two database instances:
 
-| Component | Spread over nodes                                                    | Disruption budget                                      |
-| --------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
-| Backend   | `topologySpreadConstraints`, `maxSkew: 1` per node, `ScheduleAnyway` | `belief-be`, `minAvailable: 1`                         |
-| Frontend  | The same constraint, in the frontend's chart                         | `belief-fe`, `minAvailable: 1`                         |
-| Database  | Required pod anti-affinity: the two instances never share a node     | `cluster-postgresql-primary`, created by CloudNativePG |
+| Component | Spread over nodes                                                   | Disruption budget                                      |
+| --------- | ------------------------------------------------------------------- | ------------------------------------------------------ |
+| Backend   | `topologySpreadConstraints`, `maxSkew: 1` per node, `DoNotSchedule` | `belief-be`, `minAvailable: 1`                         |
+| Frontend  | The same constraint, in the frontend's chart                        | `belief-fe`, `minAvailable: 1`                         |
+| Database  | Required pod anti-affinity: the two instances never share a node    | `cluster-postgresql-primary`, created by CloudNativePG |
 
-The spread is `ScheduleAnyway` rather than `DoNotSchedule`, so a rolling update's extra pod, or a further
-replica added by autoscaling, still starts when no node fits the rule exactly. It is therefore a strong
-preference, not a guarantee. `matchLabelKeys: pod-template-hash` makes each rollout spread its own pods.
+The spread is `DoNotSchedule`, a rule rather than a preference: no two replicas share a node while
+another usable node is free. A pod that cannot be placed stays Pending; in a rollout that means the old
+pods keep serving (`maxUnavailable: 0`) and Helm rolls back after 5 minutes. With five replicas at most
+and more nodes than that, this does not happen in practice. `nodeTaintsPolicy: Honor` leaves out nodes
+our pods cannot run on, and `matchLabelKeys: pod-template-hash` makes each rollout spread its own pods.
 
 Budgets on 5 December 2026, 21:01 UTC, the same in `ns-belief-staging` and `ns-belief-prod`
 (`kubectl get pdb`):

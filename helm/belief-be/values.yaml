@@ -118,8 +118,9 @@ cnpg:
     limits:
       cpu: 500m
       memory: 512Mi
-  # Copy an existing database into the new cluster when it is created (staging only; see
-  # values-staging.yaml). Read only at bootstrap: later releases do not import again.
+  # Copy an existing database into a new cluster when it is created. Staging used it once, on
+  # 3 December 2026, to move from the old belief-db Deployment; it is off everywhere now, since that
+  # database is gone and a recreated cluster must not try to reach it.
   import:
     enabled: false
     host: belief-db
