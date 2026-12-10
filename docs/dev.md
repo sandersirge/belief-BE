@@ -985,6 +985,14 @@ Budgets on 5 December 2026, 21:01 UTC, the same in `ns-belief-staging` and `ns-b
 In both namespaces the two backend pods, the two frontend pods and the two database instances were each
 on two different nodes.
 
+- **Unready pods can always be evicted.** The backend's budget sets
+  `unhealthyPodEvictionPolicy: AlwaysAllow` (the frontend's the same, in its chart). With the default,
+  `IfHealthyBudget`, a running but unready pod may be evicted only while the _Ready_ pods still meet the
+  budget. `/readyz` checks the database, so a database outage makes both backend pods unready at once: 0
+  Ready pods are fewer than 1, and every eviction, so every node drain, would wait until the database is
+  back, although the pods take no traffic. This does not apply to the database's budget, which
+  CloudNativePG creates with the default policy: a primary that is running but not Ready can still hold
+  up its node's drain.
 - **The 0 is intended.** The budget selects only the primary. When its node is drained, CloudNativePG
   first switches the primary over to the replica; the pod being evicted is then no longer the primary, and
   the drain continues. There is no separate budget for the single replica, so it can be evicted. Both
@@ -996,12 +1004,15 @@ on two different nodes.
   the second replica on another node is what covers those.
 
 ```bash
-kubectl get pdb -n ns-belief-staging
+kubectl get pdb -n ns-belief-staging \
+  -o custom-columns=NAME:.metadata.name,ALLOWED:.status.disruptionsAllowed,POLICY:.spec.unhealthyPodEvictionPolicy
 kubectl get pods -n ns-belief-staging -o wide
 ```
 
-What we expect when a node goes away. Team accounts may not list nodes, drain them or evict pods, so
-these rows are predictions until the course's chaos stage 2 (week 15):
+What we expect when a node goes away. Team accounts may not list or drain nodes, and evicting a pod is
+refused too, even as a dry run (`kubectl auth can-i create pods/eviction` answers `yes`, but the
+eviction API returns 403; 10 December 2026). So these rows are predictions until the course's chaos
+stage 2 (week 15):
 
 | Event                     | Backend and frontend                                                                                                                       | Database                                                                                                  | Status    |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | --------- |
