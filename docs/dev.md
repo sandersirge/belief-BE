@@ -815,7 +815,10 @@ kubectl annotate clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-sta
 While the database is down, `/readyz` answers 503 and the backend shows `0/1` Ready, while `/healthz`
 stays 200 and the restart count stays the same. It becomes Ready again on its own. A backend pod that
 starts while the database is down (a deploy or a node drain during the outage) behaves the same: it
-waits NotReady for the database instead of restarting. Losing only the
+waits NotReady for the database instead of restarting. Tested on staging on 10 December 2026: BE !107
+alone still restarted a new pod 5 times during hibernation, because the live feed's listener stopped the
+startup when it could not connect; since the follow-up fix both the schema task and the listener retry in
+the background. Losing only the
 primary is a different case, a failover, described under _Database cluster_ below.
 
 **Persistent storage.** Nothing that must survive a pod being replaced lives in a container or an

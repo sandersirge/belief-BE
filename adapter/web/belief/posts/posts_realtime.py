@@ -2,7 +2,9 @@
 
 AI assistance: developed by the team: Sander Sirge's changes made with Claude
 (Anthropic) and those by Ralf Andreas Vendel with GitHub Copilot (auto mode,
-GPT-6) assisting, then reviewed and tested by the team. See README.md#ai-usage.
+GPT-6) assisting, then reviewed and tested by the team. Starting without a
+database (no exception when the listener cannot connect yet) by Sander Sirge
+with Claude Code (Claude Opus 5.5, Dec 2026). See README.md#ai-usage.
 """
 
 import asyncio
@@ -24,6 +26,9 @@ from adapter.observability.belief_metrics import get_metrics
 from adapter.web.belief.posts.post_response import PostResponse
 
 logger = logging.getLogger(__name__)
+
+# How long `start` waits for the first LISTEN before it lets the app start anyway.
+LISTENER_CONNECT_WAIT_S = 5.0
 
 
 @dataclass(slots=True)
@@ -55,7 +60,13 @@ class PostEvents:
         self._listener_thread: Thread | None = None
 
     def start(self, repository: PostsRepository) -> None:
-        """Start this replica's PostgreSQL listener before serving requests."""
+        """Start this replica's PostgreSQL listener before serving requests.
+
+        Waits up to `LISTENER_CONNECT_WAIT_S` for the first `LISTEN`. Without a
+        database it only logs a warning: the listener thread keeps reconnecting
+        every second, and the pod stays NotReady until the database answers
+        (`/readyz`), so it misses no events that clients could see.
+        """
         with self._lock:
             if self._listener_thread is not None and self._listener_thread.is_alive():
                 return
@@ -73,9 +84,23 @@ class PostEvents:
                 daemon=True,
             )
             self._listener_thread.start()
-        if not self._listener_ready.wait(timeout=5):
-            self.stop()
-            raise RuntimeError("Post event listener did not connect to PostgreSQL")
+        if not self._listener_ready.wait(timeout=LISTENER_CONNECT_WAIT_S):
+            logger.warning(
+                "Post event listener has not connected to PostgreSQL yet; "
+                "it keeps trying in the background"
+            )
+
+    def has_listened(self) -> bool:
+        """Return whether the listener has connected at least once.
+
+        After that, a lost connection is covered by the listener itself: on
+        reconnecting it tells every client to reload, so no event is lost for
+        good. Before it, the pod must not be ready (`/readyz`).
+
+        Returns:
+            bool: True once the first `LISTEN` succeeded.
+        """
+        return self._listener_ready.is_set()
 
     def stop(self) -> None:
         """Stop the listener and wait briefly for its connection to close."""

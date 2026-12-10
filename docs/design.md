@@ -243,14 +243,19 @@ All three live in `adapter/web/belief/health/health_controller.py`:
 | ---------- | -------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
 | `/health`  | Smoke tests, frontend, CI public check | Nothing (process answers)                          | `200 {"status":"ok"}`                                   |
 | `/healthz` | Kubernetes liveness and startup probes | Nothing; no I/O, so it never waits on the database | `200 {"status":"ok"}`                                   |
-| `/readyz`  | Kubernetes readiness probe             | The schema exists, then `SELECT 1` on PostgreSQL   | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
+| `/readyz`  | Kubernetes readiness probe             | Schema and live feed ready, then `SELECT 1`        | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
 
 `/readyz` goes through `ReadinessCheckUsecase` → `ReadinessCheckAdapter` →
 `HealthRepository.ping()`, which connects with `connect_timeout=1` (libpq
 raises values below 2 s to 2 s) and sets `statement_timeout = '1s'`, so a dead
 or stuck database fails the check within about 2 s instead of hanging the
 probe. Before that it checks that this process has created the schema
-(`SchemaState`, below); until then the pod is not ready and the ping is skipped.
+(`SchemaState`, below) and that the live feed's `LISTEN` connection has come up
+at least once; until then the pod is not ready and the ping is skipped. Without
+the second check a pod that started without a database could become Ready and
+take WebSocket clients a moment before it listens, and they would miss other
+pods' post events. A `LISTEN` connection lost later does not make the pod
+NotReady: on reconnecting the listener tells its clients to reload.
 Liveness deliberately does not check the database: a database outage takes the
 pods out of the Service (not ready) but does not restart them.
 
@@ -382,7 +387,10 @@ while the pod answers `/healthz` and stays NotReady. Before 10 December 2026 the
 lifespan created the schema itself, so a missing database made the process exit
 and the pod restart over and over (171 restarts in production on 9–10 December).
 Only database availability errors are tried again; any other error in the schema
-statements is logged and the pod stays NotReady, so the log says why. Each of
+statements is logged and the pod stays NotReady, so the log says why. The live
+feed's `LISTEN` connection starts the same way: if it cannot connect within 5 s,
+the lifespan logs a warning and goes on, and the listener keeps reconnecting
+every second in its own thread. Each of
 its two transactions (accounts and sessions, then posts and votes) first takes a
 transaction-scoped PostgreSQL advisory lock (`lock_schema()` in
 `adapter/db/beliefdb/connection.py`), because several backend pods can start at

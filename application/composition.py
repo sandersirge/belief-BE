@@ -106,8 +106,14 @@ async def get_readiness_check_usecase() -> ReadinessCheckUsecase:
         ReadinessCheckUsecase: A usecase backed by `ReadinessCheckAdapter`,
         which in turn delegates to `HealthRepository`.
     """
+    # Imported here: the live feed module is the web adapter's, and this keeps
+    # importing the composition root free of it.
+    from adapter.web.belief.posts.posts_realtime import post_events
+
     return ReadinessCheckUsecase(
-        ReadinessCheckAdapter(HealthRepository()), get_schema_state().is_ready
+        ReadinessCheckAdapter(HealthRepository()),
+        get_schema_state().is_ready,
+        post_events.has_listened,
     )
 
 
