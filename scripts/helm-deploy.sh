@@ -68,6 +68,8 @@ helm upgrade --install belief-be "$chart" \
   --namespace "$namespace" \
   --set image.tag="$CI_COMMIT_SHORT_SHA" \
   --set secretChecksum="$secret_checksum" \
+  --set-string deployedAt="$(date -u +%s)" \
+  --set-string commitTimestamp="${CI_COMMIT_TIMESTAMP:-}" \
   --server-side=true \
   --force-conflicts \
   $release_options \

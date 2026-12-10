@@ -363,7 +363,13 @@ the VictoriaMetrics agent scrapes the pod's IP; see
 
 `app_build_info{version="<short SHA>"}` names the running build, and
 `app_deploy_timestamp_seconds` / `app_commit_timestamp_seconds` give the
-deploy and commit times. Locally they report `unknown` and 0.
+deploy and commit times: `scripts/helm-deploy.sh` passes the deploy time and GitLab's
+`CI_COMMIT_TIMESTAMP` (ISO 8601) to Helm (`deployedAt`, `commitTimestamp`), which sets
+`APP_DEPLOYED_AT` and `APP_COMMIT_TIMESTAMP` on the pod. Their difference is the lead time on the delivery
+dashboard. A `helm rollback` restores the older revision's values, including its `deployedAt`, so after a
+rollback the dashboard shows when that older version was first deployed, not the rollback; the rollback
+itself shows as a deploy annotation (a new image appears). Locally they report `unknown` and 0. (Between the move to Kubernetes and 10 December 2026 the
+chart did not set them, so they read 0 there too.)
 
 Tests never open the port: `testsupport/metrics.py` provides a
 `recorded_metrics` fixture that records into an in-memory reader, e.g.
