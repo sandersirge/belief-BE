@@ -1146,10 +1146,17 @@ likely but not proven: no test pinned each browser to a known pod.
 environment's values file it renders a `ScaledObject`; KEDA then creates and owns the
 HorizontalPodAutoscaler, so there is no HPA in the chart.
 
-- **Metric:** the backend's own request rate per namespace, without the probes:
-  `sum(rate(http_requests_total{namespace="<namespace>", route!~"/healthz|/readyz|/health"}[1m]))`.
+- **Metric:** the backend's own request rate per namespace, without the probes, as the requests counted
+  in the last minute divided by 60:
+  `sum(increase(http_requests_total{namespace="<namespace>", route!~"/healthz|/readyz|/health"}[1m])) / 60`.
   Traefik's metric, the course's example, sees only the frontend here, because API requests reach the
-  backend through the frontend's Nginx.
+  backend through the frontend's Nginx, and it also counts page loads and images.
+- **Why `increase`, not `rate`:** VictoriaMetrics computes `rate` from the samples left in the window,
+  so a pod replaced in a rollout keeps reporting its last rate for up to a minute while the new pods
+  report the same traffic. In the production deploy under load on 11 December, `rate` read 21–28 req/s
+  for k6's 15 and KEDA added a third pod; `increase / 60` reads at most 17 on the same data. During the
+  production spike both queries match until the new pods arrive, so the scale-out is as fast as before
+  (analysis B, sections 4 and 5).
 - **Target:** 10 req/s per replica. A 300m replica uses about 4.9 ms of CPU per request and carries
   roughly 25–40 req/s before its knee (analysis B, section 6); scaling at 10 leaves time for the metric
   and a new pod.
@@ -1370,7 +1377,7 @@ coarser than k6's figure and leaves out the network and the frontend's proxy.
 - Request rate, as KEDA sees it:
 
   ```promql
-  sum(rate(http_requests_total{namespace="ns-belief-staging", route!~"/healthz|/readyz|/health"}[1m]))
+  sum(increase(http_requests_total{namespace="ns-belief-staging", route!~"/healthz|/readyz|/health"}[1m])) / 60
   ```
 
 - Request rate per pod (is the load spread?):
