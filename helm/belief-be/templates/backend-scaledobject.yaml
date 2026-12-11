@@ -24,7 +24,10 @@ spec:
     - type: prometheus
       metadata:
         serverAddress: {{ required "autoscaling.serverAddress is required: copy it from the Team endpoints dashboard in Grafana" .Values.autoscaling.serverAddress | quote }}
-        # One number for the whole namespace; the probes do not count as load.
-        query: sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}", route!~"/healthz|/readyz|/health"}[1m]))
+        # One number for the whole namespace; the probes do not count as load. increase()/60, not rate():
+        # rate() of a pod replaced in a rollout keeps its last value for up to a minute, so the old and new
+        # pods were added together (21-28 req/s for 15 in production). increase() counts only what each pod
+        # served within the minute. See docs/dev.md, "Autoscaling".
+        query: sum(increase(http_requests_total{namespace="{{ .Release.Namespace }}", route!~"/healthz|/readyz|/health"}[1m])) / 60
         threshold: {{ .Values.autoscaling.requestsPerSecondPerReplica | quote }}
 {{- end }}
