@@ -1141,7 +1141,7 @@ every backend replica `LISTEN`s and forwards it to its own WebSocket clients
 lost connection the listener reconnects and tells its clients to reload. Delivery across two pods is
 likely but not proven: no test pinned each browser to a known pod.
 
-**Autoscaling (on in staging).** The chart can scale the backend between 2 and 5 replicas with
+**Autoscaling (on in staging and production).** The chart can scale the backend between 2 and 5 replicas with
 [KEDA](https://keda.sh), installed centrally in the cluster. With `autoscaling.enabled: true` in an
 environment's values file it renders a `ScaledObject`; KEDA then creates and owns the
 HorizontalPodAutoscaler, so there is no HPA in the chart.
@@ -1171,7 +1171,8 @@ kubectl get scaledobject,hpa -n ns-belief-staging -w
 p95 of 9 ms: the third pod was Ready 83 s after the spike began, and the extra pods went about 6 minutes
 after it ended (the one-minute rate, then the HPA's 300 s stabilization window). Details are in
 analysis B, section 4. Each pod holds at most 11 database connections (a pool of 2–10 plus `LISTEN`), so
-six pods stay under PostgreSQL's 100.
+six pods stay under PostgreSQL's 100. Production gets autoscaling with its next manual
+`deploy-production`, which is also the deploy under load (analysis B, section 5).
 
 **Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
 `belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole

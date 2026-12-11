@@ -67,10 +67,10 @@ backend:
 autoscaling:
   enabled: false
   minReplicas: 2
-  # The course asks for scaling between 2 and 5 replicas; five at about 18 req/s each is already above
-  # the 50 req/s a load test may send. Quota (4 CPUs of limits): five backend pods at 300m plus one
-  # rollout pod use 1.8; with the database (1.0) and the frontend (0.4, plus 0.2 for its rollout pod)
-  # that is 3.4. At the old 500m the rollout pod did not fit.
+  # The course asks for scaling between 2 and 5 replicas; five carry 125–200 req/s before their knee
+  # (25–40 each, analysis B), above the 50 req/s a load test may send. Quota (4 CPUs of limits): five
+  # backend pods at 300m plus one rollout pod use 1.8; with the database (1.0) and the frontend (0.4,
+  # plus 0.2 for its rollout pod) that is 3.4. At the old 500m the rollout pod did not fit.
   maxReplicas: 5
   # The team's VictoriaMetrics tenant, copied from the Team endpoints dashboard in Grafana. The same for
   # staging and production; the query filters by namespace.

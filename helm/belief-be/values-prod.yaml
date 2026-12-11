@@ -10,5 +10,9 @@ backend:
   replicaCount: 2
   strategy:
     type: RollingUpdate
+# KEDA scales the backend between 2 and 5 replicas, as in staging (values.yaml). Turned on after the
+# staging spike of 9 December scaled 2 -> 5 -> 2 with no failed request (BE docs/dev.md).
+autoscaling:
+  enabled: true
 tracing:
   serviceName: backend-prod
