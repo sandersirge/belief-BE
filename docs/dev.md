@@ -869,10 +869,10 @@ primary is a different case, a failover, described under _Database cluster_ belo
 **Persistent storage.** Nothing that must survive a pod being replaced lives in a container or an
 `emptyDir`. All volumes are Longhorn PersistentVolumeClaims:
 
-| Data                             | Volume                                     | Size     | Copies                                                                                                                 |
-| -------------------------------- | ------------------------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Users, sessions, posts and votes | `cluster-postgresql-<n>`, one per instance | 1Gi each | Staging `longhorn`, 3 per volume; production `longhorn-single`, 1 per volume; PostgreSQL streams to the other instance |
-| Uploaded images                  | `belief-be-uploads-shared` (ReadWriteMany) | 2Gi      | `longhorn`: 3 replicas on different nodes, served over NFS by Longhorn's share-manager                                 |
+| Data                             | Volume                                     | Size     | Copies                                                                                 |
+| -------------------------------- | ------------------------------------------ | -------- | -------------------------------------------------------------------------------------- |
+| Users, sessions, posts and votes | `cluster-postgresql-<n>`, one per instance | 1Gi each | `longhorn`, 3 per volume; PostgreSQL also streams to the other instance                |
+| Uploaded images                  | `belief-be-uploads-shared` (ReadWriteMany) | 2Gi      | `longhorn`: 3 replicas on different nodes, served over NFS by Longhorn's share-manager |
 
 - **ReadWriteMany for images:** every backend pod mounts the same uploads volume,
   on any node, so a rolling update and a second replica no longer wait for the volume. Longhorn
@@ -945,16 +945,17 @@ promoted replica without any change to the backend.
 
 **Database volumes: `longhorn` instead of `longhorn-single`.** The volumes were first `longhorn-single`
 (one Longhorn copy), because PostgreSQL already keeps a second copy on the other instance. That copy
-does not help while the other instance is down: a `longhorn-single` volume lives on one node's disk, so
-its instance cannot start anywhere else, and in the production outage of 9–10 December (belief-docs
+does not help while the other instance is down: a `longhorn-single` volume's only copy lives on one
+node's disk. The instance can start on another node and reach that copy over the network (both
+production instances did so on 11 December), but not while that node is down, and in the production outage of 9–10 December (belief-docs
 incident log, row 7) the course staff advised moving off it. On `longhorn` each volume has three copies
 on different nodes and can be attached wherever the instance is scheduled. The storage quota counts
 the claim's size, not the copies, so the database still uses 2 of the namespace's 25Gi.
 
-Staging is on `longhorn` (`values-staging.yaml`); production follows after its load tests and before
-the game day, whose node drains would otherwise meet the same `longhorn-single` risk. The class only
-applies to volumes created after the change, so the existing instances are rebuilt one at a time, the
-replica first:
+Both environments are on `longhorn` (`values-staging.yaml`, `values-prod.yaml`); production moved on
+11 December 2026, after its load tests and before the game day, whose node drains would otherwise meet
+the same `longhorn-single` risk. The class only applies to volumes created after the change, so the
+existing instances are rebuilt one at a time, the replica first:
 
 1. Deploy the chart with the new class. The Cluster's spec shows it; the existing claims keep theirs.
 2. Delete the replica's claim and pod. CloudNativePG creates a new instance with the next number on the
@@ -978,6 +979,34 @@ kubectl delete pvc,pod <instance> -n $NS --wait=false
 kubectl patch cluster cluster-postgresql -n $NS --subresource=status --type=merge \
   -p '{"status":{"targetPrimary":"<new instance>"}}'
 ```
+
+_The production move (11 December 2026, UTC)._ The same deploy also added the node rule below, so
+CloudNativePG first recreated both pods in a rolling update. It restarts the primary in place, without
+a switchover, so the primary was down once for the deploy and once for the switchover:
+
+| Step                                | Time              | Result                                                                                                                                  |
+| ----------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. `deploy-production` (`e7231530`) | 18:49:45–18:51:52 | Replica restarted; primary `-2` moved from `do-master1` to `do-worker1`, down 18:50:09–18:51:00 (51 s, 30 s of it attaching its volume) |
+| 2. Replica `-1` rebuilt as `-3`     | 18:52:23–18:53:07 | `-3` on `longhorn`, streaming 44 s after the delete                                                                                     |
+| 3. Switchover to `-3`               | 18:53:18–18:53:30 | Primary changed at 18:53:21 (`currentPrimaryTimestamp`)                                                                                 |
+| 4. Old primary `-2` rebuilt as `-4` | 18:53:37–18:54:21 | `-4` on `longhorn`, streaming                                                                                                           |
+
+All steps ran between the 18:45 and 19:00 chaos kills (every 15 minutes). Rows on both
+instances before and after: 3 users, 5 posts, 11 votes, 3 sessions; `smoke-production` passed. Production
+had no user traffic in those minutes, so the 51 s outage failed no request. In staging, where the
+instances already met the node rule, the same deploy restarted the primary in place for 24 s.
+
+**Not on the control-plane nodes.** The Cluster also has a required `nodeAffinity` (`cnpg.nodeAffinity`
+in `values.yaml`): no node with the `node-role.kubernetes.io/control-plane` label, and none of the
+hostnames `do-master1`–`3`, since our role cannot read node labels to check that the label is there. In
+the three slow failovers of 11 December (belief-docs incident log, rows 8, 9 and 11) an instance was on a
+master. The rule applies when a pod is created: CloudNativePG recreates its pods in a rolling update
+when the Cluster changes, and an instance whose volume could not attach elsewhere would stay Pending
+until it is rebuilt. Only the database has the rule. The backend and frontend pods may still run on a
+master: they have no volume to attach, two replicas each are spread over nodes, and a lost pod is
+replaced on any node. A master in trouble costs them one of two pods, as any other node would. If
+the masters turn out less reliable in general (we have asked the course staff), the same rule
+can go into both charts.
 
 Staging's data was imported once from the old single `belief-db` Deployment (`initdb.import`, compared
 row by row with `scripts/compare-databases.sh` before the switch, 3 December 2026); production started
@@ -1057,11 +1086,11 @@ to send backups yet: losing both instances' volumes or the namespace still loses
 **Node failure and node drain (week 14).** Both environments run two backend pods, two frontend pods and
 two database instances:
 
-| Component | Spread over nodes                                                   | Disruption budget                                      |
-| --------- | ------------------------------------------------------------------- | ------------------------------------------------------ |
-| Backend   | `topologySpreadConstraints`, `maxSkew: 1` per node, `DoNotSchedule` | `belief-be`, `minAvailable: 1`                         |
-| Frontend  | The same constraint, in the frontend's chart                        | `belief-fe`, `minAvailable: 1`                         |
-| Database  | Required pod anti-affinity: the two instances never share a node    | `cluster-postgresql-primary`, created by CloudNativePG |
+| Component | Spread over nodes                                                                   | Disruption budget                                      |
+| --------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Backend   | `topologySpreadConstraints`, `maxSkew: 1` per node, `DoNotSchedule`                 | `belief-be`, `minAvailable: 1`                         |
+| Frontend  | The same constraint, in the frontend's chart                                        | `belief-fe`, `minAvailable: 1`                         |
+| Database  | Required pod anti-affinity: the two instances never share a node; never on a master | `cluster-postgresql-primary`, created by CloudNativePG |
 
 The spread is `DoNotSchedule`, a rule rather than a preference: no two replicas share a node while
 another usable node is free. A pod that cannot be placed stays Pending; in a rollout that means the old
@@ -1110,11 +1139,11 @@ refused too, even as a dry run (`kubectl auth can-i create pods/eviction` answer
 eviction API returns 403; 10 December 2026). So these rows are predictions until the course's chaos
 stage 2 (week 15):
 
-| Event                     | Backend and frontend                                                                                                                       | Database                                                                                                  | Status    |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | --------- |
-| Node drained              | One pod is evicted while the other serves; `preStop` and graceful shutdown finish its requests, and the replacement starts on another node | Replica node: it is evicted. Primary node: switchover first, with a short interruption of writes          | Predicted |
-| Node fails                | The other pod serves once the node is marked not ready; requests routed there before that fail. The lost pod is replaced after about 5 min | Primary node: the replica is promoted. The lost instance's `longhorn-single` volume may wait for its node | Predicted |
-| Primary database pod lost | No restarts; requests that need the database fail for the length of the failover                                                           | The replica is promoted; 14–16 s of failed requests in the week 13 tests                                  | Tested    |
+| Event                     | Backend and frontend                                                                                                                       | Database                                                                                                                                                                   | Status    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Node drained              | One pod is evicted while the other serves; `preStop` and graceful shutdown finish its requests, and the replacement starts on another node | Replica node: it is evicted. Primary node: switchover first, with a short interruption of writes                                                                           | Predicted |
+| Node fails                | The other pod serves once the node is marked not ready; requests routed there before that fail. The lost pod is replaced after about 5 min | Primary node: the replica is promoted. The lost instance's `longhorn` volume attaches on another node, so the instance can be recreated there (**P** until a node is lost) | Predicted |
+| Primary database pod lost | No restarts; requests that need the database fail for the length of the failover                                                           | The replica is promoted; 14–16 s of failed requests in the week 13 tests                                                                                                   | Tested    |
 
 Uploads are a `ReadWriteMany` Longhorn volume, served over NFS by one Longhorn pod. Losing or draining
 the node it runs on would interrupt reading and writing images until Longhorn has restarted it elsewhere
