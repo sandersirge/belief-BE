@@ -66,6 +66,10 @@ spec:
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: required
+    {{- with .Values.cnpg.nodeAffinity }}
+    nodeAffinity:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
   # Added to the instance pods, so the course's VictoriaMetrics agent scrapes CloudNativePG's exporter.
   inheritedMetadata:
     annotations:
