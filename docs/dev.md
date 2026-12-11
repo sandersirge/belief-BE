@@ -1151,12 +1151,17 @@ HorizontalPodAutoscaler, so there is no HPA in the chart.
   `sum(increase(http_requests_total{namespace="<namespace>", route!~"/healthz|/readyz|/health"}[1m])) / 60`.
   Traefik's metric, the course's example, sees only the frontend here, because API requests reach the
   backend through the frontend's Nginx, and it also counts page loads and images.
-- **Why `increase`, not `rate`:** VictoriaMetrics computes `rate` from the samples left in the window,
+- **Why `increase`, not `rate`:** both environments use `increase` since 11 December 2026 (staging
+  16:48, production 16:56 UTC); before that the query was `sum(rate(...[1m]))`. VictoriaMetrics computes
+  `rate` from the samples left in the window,
   so a pod replaced in a rollout keeps reporting its last rate for up to a minute while the new pods
   report the same traffic. In the production deploy under load on 11 December, `rate` read 21–28 req/s
   for k6's 15 and KEDA added a third pod; `increase / 60` reads at most 17 on the same data. During the
   production spike both queries match until the new pods arrive, so the scale-out is as fast as before
-  (analysis B, sections 4 and 5).
+  (analysis B, sections 4 and 5). Checked on staging after the change (11 December, 16:49–16:53 UTC):
+  `deploy-under-load.js` at 15 req/s with a `kubectl rollout restart` at 16:50:17. On the same data `rate`
+  read up to 28.1 req/s and `increase / 60` at most 15.9; the HPA stayed at 2 pods, and 0 of 3 607
+  requests failed (p95 13 ms).
 - **Target:** 10 req/s per replica. A 300m replica uses about 4.9 ms of CPU per request and carries
   roughly 25–40 req/s before its knee (analysis B, section 6); scaling at 10 leaves time for the metric
   and a new pod.
@@ -1178,8 +1183,16 @@ kubectl get scaledobject,hpa -n ns-belief-staging -w
 p95 of 9 ms: the third pod was Ready 83 s after the spike began, and the extra pods went about 6 minutes
 after it ended (the one-minute rate, then the HPA's 300 s stabilization window). Details are in
 analysis B, section 4. Each pod holds at most 11 database connections (a pool of 2–10 plus `LISTEN`), so
-six pods stay under PostgreSQL's 100. Production gets autoscaling with its next manual
-`deploy-production`, which is also the deploy under load (analysis B, section 5).
+six pods stay under PostgreSQL's 100.
+
+**Tested in production (11 December 2026).** Autoscaling reached production with the deploy of
+`c92d60aa`. The same spike scaled 2 → 5 → 2 with 0 failed requests of 7 600 and a p95 of 8 ms: KEDA
+added pods at 71, 86 and 101 s after the spike began, as on staging, and removed them about 6 minutes
+after it ended. Two pods would have carried the spike: the busiest used about 0.1 of its 0.3 cores, and
+the pool never had a request waiting. The deploys under load (15 req/s during the rollout) failed no
+request: 0 of 3 601 for the frontend, and 0 during the backend's rollout; the 25 failed requests in the
+backend's run came from a chaos kill of the database primary two minutes later. That run also showed
+the `rate` overshoot that the `increase` query fixes (above). Details are in analysis B, sections 4 and 5.
 
 **Going back to an earlier version.** Helm keeps every deploy as a numbered revision of the
 `belief-be` release (`helm history belief-be -n ns-belief-staging`), and going back restores a whole
