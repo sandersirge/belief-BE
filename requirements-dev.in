@@ -1,6 +1,11 @@
 # Development-only tools, pinned. requirements-dev.txt is generated from this
 # file together with requirements.in (see docs/dev.md#update-dependencies):
 #   uv pip compile --universal --python-version=3.12 --output-file=requirements-dev.txt requirements.in requirements-dev.in
+# Tests, type checks and linting: CI and local only, kept out of the image.
+pytest==9.2.0
+httpx==0.29.0
+mypy==2.4.1
+ruff==0.17.6
 pytest-cov==7.1.0
 pre-commit==4.7.0
 uv==0.13.13

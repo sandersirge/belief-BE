@@ -42,7 +42,7 @@
       "dependencyDashboardApproval": false
     },
     {
-      "description": "Python CI images: 3.14 is the CI runtime and 3.12 mirrors production; changing either is a deliberate decision, not a routine bump.",
+      "description": "Python CI images: 3.14 is the CI and image runtime, and the lock files are resolved from 3.12 upwards; changing either is a deliberate decision, not a routine bump.",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["python"],
       "matchUpdateTypes": ["major", "minor"],
