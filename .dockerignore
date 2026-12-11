@@ -2,6 +2,8 @@
 .git
 .gitignore
 .gitlab-ci.yml
+.trivyignore
+.trivycache
 .idea
 .vscode
 .claude

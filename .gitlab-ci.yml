@@ -3,7 +3,8 @@
 # and deploy timestamps were written with Claude Code (Oct 2026), and build-image, the Kubernetes
 # jobs and shared templates, and the Helm validation and deploy jobs (week 13), in Nov 2026;
 # smoke-production, the stage layout shared with the FE pipeline, docs-lint and the docs-only
-# pipelines with GitHub Copilot (Claude Opus 5.5, Dec 2026).
+# pipelines with GitHub Copilot (Claude Opus 5.5, Dec 2026); scan-image (Trivy, SBOM) by Sander Sirge
+# with Claude Code (Claude Opus 5.5, Dec 2026).
 # Reviewed and run by the team; see README.md#ai-usage.
 #
 # The former VM jobs are archived in belief-docs (docs/archive/vm-deployment).
@@ -117,6 +118,7 @@ workflow:
         - helm/**/*
         - scripts/**/*
         - .gitlab-ci.yml
+        - .trivyignore
 
 .python:
   image: python:3.14
@@ -167,6 +169,56 @@ build-image:
     - printf '%s' "$CI_REGISTRY_PASSWORD" | buildah login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
     - buildah build --build-arg APP_VERSION="$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" .
     - buildah push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+
+# Scans the image build-image just pushed and writes its SBOM. Runs after every image build: on main
+# before the deploy stages (they have no needs:, so a failed scan blocks the deploy), on other branches
+# after the build-image button. Trivy is pinned by version and digest; its vulnerability database and
+# layer analysis are cached, but the shared runners have no shared cache server, so in practice each job
+# downloads the database again (a few seconds).
+# - sbom.cdx.json: CycloneDX SBOM of everything in the image (OS packages and Python packages), kept 90
+#   days and shown under the pipeline's Security/Dependency tabs where GitLab supports it.
+# - trivy-report.json: every finding, any severity, for triage.
+# - The job log lists HIGH and CRITICAL findings; it fails only on a CRITICAL one that has a fixed
+#   version. Accepted findings go in .trivyignore, each with a reason and a review date.
+scan-image:
+  stage: docker
+  image:
+    name: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+    entrypoint: [""]
+  needs:
+    - job: build-image
+      artifacts: false
+  dependencies: []
+  variables:
+    IMAGE: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    TRIVY_USERNAME: "$CI_REGISTRY_USER"
+    TRIVY_PASSWORD: "$CI_REGISTRY_PASSWORD"
+    TRIVY_CACHE_DIR: .trivycache
+    TRIVY_NO_PROGRESS: "true"
+    TRIVY_SKIP_VERSION_CHECK: "true"
+  cache:
+    key: trivy
+    paths:
+      - .trivycache/
+  rules:
+    - !reference [.on-main-release, rules]
+    - if: '$CI_COMMIT_BRANCH'
+  script:
+    - trivy --version
+    # The first scan downloads the vulnerability database; the SBOM needs none, and the later scans reuse it.
+    - trivy image --format json --output trivy-report.json "$IMAGE"
+    - trivy image --skip-db-update --format cyclonedx --output sbom.cdx.json "$IMAGE"
+    - trivy image --skip-db-update --severity HIGH,CRITICAL "$IMAGE"
+    - trivy image --skip-db-update --severity CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths:
+      - sbom.cdx.json
+      - trivy-report.json
+    reports:
+      cyclonedx:
+        - sbom.cdx.json
 
 # Fails the pipeline when a secret appears in a job log (see
 # scripts/scan-job-logs.sh). Masked variables show as [MASKED] in logs and do
