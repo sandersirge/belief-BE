@@ -25,6 +25,7 @@
 - [Run pre-commit checks](#run-pre-commit-checks)
 - [GitLab CI/CD (build, test, staging and production stages)](#gitlab-cicd-build-test-staging-and-production-stages)
   - [Secrets detection](#secrets-detection)
+  - [Image scanning and SBOM](#image-scanning-and-sbom)
 - [Containers and Kubernetes](#containers-and-kubernetes)
 - [Load tests (week 14)](#load-tests-week-14)
   - [Running k6 in the cluster](#running-k6-in-the-cluster)
@@ -553,7 +554,8 @@ flowchart TB
         secretsscan["secrets-scan"]
     end
     subgraph s4["docker"]
-        image["build-image<br/>manual on other branches"]
+        direction TB
+        image["build-image<br/>manual on other branches"] --> scan["scan-image<br/>Trivy, SBOM"]
     end
     subgraph s5["log-check"]
         logscan["log-scan"]
@@ -607,6 +609,7 @@ npx --yes markdownlint-cli2@0.24.2
 | `test`            | `unit-tests`, `integration-tests`, `coverage-report`         | Each suite under `coverage run`; `coverage-report` combines both and enforces the 90 % gate on the whole application, and publishes the Cobertura report (the README badge is green from 50 %)      |
 | `test`            | `sast`, `secret_detection`, `secrets-scan`                   | GitLab's SAST and secret detection templates, and gitleaks as a blocking check (see [Secrets detection](#secrets-detection))                                                                        |
 | `docker`          | `build-image`                                                | Buildah builds the `Dockerfile` and pushes it tagged with the short commit SHA; automatic on `main`, a manual button on other branches                                                              |
+| `docker`          | `scan-image`                                                 | Trivy scans the pushed image, keeps a CycloneDX SBOM and a JSON report, and fails on a fixable CRITICAL finding, which blocks the deploy (see [Image scanning and SBOM](#image-scanning-and-sbom))  |
 | `log-check`       | `log-scan`                                                   | gitleaks over every job log so far                                                                                                                                                                  |
 | `staging`         | `deploy-staging`, `smoke-staging`                            | Helm deploy (`resource_group: kubernetes` keeps deploys one at a time), then `/api/health` on the public address                                                                                    |
 | `production`      | `deploy-production`, `smoke-production`                      | A manual button that deploys the same image, then checks production's `/api/health`                                                                                                                 |
@@ -654,6 +657,48 @@ allowed with an inline `gitleaks:allow` comment on that line, which both the
 pre-commit hook and `secrets-scan` respect. Use a `.gitleaksignore`
 fingerprint only for content that cannot carry a comment. A real leak is never
 ignored: rotate the secret first, then remove it.
+
+### Image scanning and SBOM
+
+Every image the pipeline builds is scanned before it can be deployed. GitLab's SAST and secret detection
+look at our source; the image also holds Debian packages and the Python packages from
+`requirements.txt`, and their known vulnerabilities are what `scan-image` finds.
+
+- **Tool: [Trivy](https://trivy.dev).** One open-source binary that scans the OS packages and the
+  language packages of an image, writes SBOMs in CycloneDX and SPDX, and needs no server or account.
+  GitLab's own container scanning uses Trivy too, but the template pins neither version nor digest and
+  hides the commands. The job's image is `aquasec/trivy:0.76.2` pinned by its digest, like the other
+  tools in this pipeline; bump the tag and the digest together
+  (`https://hub.docker.com/r/aquasec/trivy/tags` lists both).
+- **When.** `scan-image` runs right after `build-image` (`needs:`), on the image it just pushed
+  (`$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA`), so on `main` on every image that can be deployed. The
+  deploy stages have no `needs:` and wait for it. On other branches it runs after the `build-image`
+  button.
+- **What fails the pipeline.** A **CRITICAL** finding that has a fixed version (`--severity CRITICAL
+--ignore-unfixed --exit-code 1`). HIGH findings and those without a fix are listed in the job log and
+  the report but do not block: there is nothing to upgrade to yet, and blocking on them would stop every
+  deploy until Debian ships a fix.
+- **The SBOM.** `sbom.cdx.json` (CycloneDX JSON) lists every package in the image with its version and
+  licence. It is a job artifact kept 90 days (pipeline → `scan-image` → Job artifacts → Browse) and a
+  `cyclonedx` report. Use it to answer "do we ship package X, and which version?" for a running image
+  without pulling it: find the image's tag (`kubectl get deploy belief-be -n <namespace>
+-o jsonpath='{..image}'`), open that commit's pipeline and search the file, or scan it again later for
+  new CVEs with `trivy sbom sbom.cdx.json`.
+- **The report.** `trivy-report.json` has every finding of every severity, with the package, the
+  installed and the fixed version, for triage.
+- **Base image updates.** Renovate pins the `Dockerfile` base image by digest (`pinDigests` in
+  `renovate.json`), so a rebuilt base image arrives as its own MR, even when its tag stays the same, and
+  `scan-image` checks it there.
+- **Triage.** Fix by upgrading: the base image (merge the Renovate MR, or change the tag in the
+  `Dockerfile`) for OS packages, or the package in
+  `requirements.in` (then `uv pip compile`, see [Update dependencies](#update-dependencies)). A finding
+  that does not apply or cannot be fixed yet goes in `.trivyignore`, one ID per line with a comment
+  above it: why, who decided and a date to look again. Remove the line once the fix is in.
+- **In an incident.** `main` deploys nothing while the scan fails, so a CVE published the same day can
+  hold back an urgent fix. Then add the finding to `.trivyignore` with a review date a few days ahead
+  and the incident's number, deploy, then fix the dependency or base image and remove the line.
+- **Cache.** The job keeps `.trivycache/`, but the shared runners have no shared cache server, so in
+  practice each job downloads the vulnerability database again.
 
 ## Containers and Kubernetes
 

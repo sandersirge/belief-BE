@@ -1,0 +1,9 @@
+# Vulnerabilities accepted after triage, one ID per line, read by the scan-image job (Trivy).
+# Each entry needs a comment above it: why it does not apply or cannot be fixed yet, who decided,
+# and a date to look at it again. Remove the entry once a fixed version is in the image.
+# In an incident, when the scan blocks an urgent deploy: a review date a few days ahead and the
+# incident's number, then fix the image and remove the entry (docs/dev.md, Image scanning and SBOM).
+#
+# Example:
+# # Only reachable through feature X, which we do not use. Sander Sirge, 10 Dec 2026; review 10 Jan 2027.
+# CVE-2026-00000

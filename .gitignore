@@ -20,3 +20,5 @@ uploads/
 .vscode/
 .mcp.json
 *.tmp
+# Trivy's cache, when the scan runs locally
+.trivycache/
