@@ -114,6 +114,21 @@ cnpg:
   storage:
     size: 1Gi
     storageClass: longhorn-single
+  # Never on the control-plane nodes: in the three slow failovers of 11 December (belief-docs incident
+  # log, rows 8, 9 and 11) an instance was on one of them. Our role cannot read node labels, so the
+  # masters are also named by hostname; the control-plane label is the Kubernetes default. Both
+  # expressions must hold. Applies when an instance's pod is created: CloudNativePG recreates the pods
+  # in a rolling update, and a pod whose volume can only attach on its old node stays Pending until
+  # its instance is rebuilt (BE docs/dev.md, Database cluster).
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+            - key: kubernetes.io/hostname
+              operator: NotIn
+              values: [do-master1, do-master2, do-master3]
   # kubernetes.io/basic-auth Secret with the owner's username and password, written by the deploy job
   # from the same CI/CD variable as belief-secrets, so the password never enters Git or Helm values.
   appSecret: belief-db-app

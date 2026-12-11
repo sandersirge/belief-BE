@@ -14,5 +14,12 @@ backend:
 # staging spike of 9 December scaled 2 -> 5 -> 2 with no failed request (BE docs/dev.md).
 autoscaling:
   enabled: true
+# The database volumes keep three Longhorn copies on different nodes, as in staging, so an instance's
+# volume can be attached on another node when its own node goes; on longhorn-single the instance could
+# only start on the node that holds its one copy (BE docs/dev.md, Database cluster). Changes only
+# volumes created after it: the existing instances are rebuilt one at a time by hand.
+cnpg:
+  storage:
+    storageClass: longhorn
 tracing:
   serviceName: backend-prod
