@@ -435,10 +435,10 @@ Direct dependencies are pinned by hand in two small source files; the
 `requirements*.txt` files that pip installs are **generated** lock files and
 must not be edited directly:
 
-| Source file           | Generated lock file    | Contents                                               |
-| --------------------- | ---------------------- | ------------------------------------------------------ |
-| `requirements.in`     | `requirements.txt`     | Runtime dependencies (installed in CI and the image)   |
-| `requirements-dev.in` | `requirements-dev.txt` | Runtime + dev tools (`pytest-cov`, `pre-commit`, `uv`) |
+| Source file           | Generated lock file    | Contents                                                                                              |
+| --------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| `requirements.in`     | `requirements.txt`     | Runtime dependencies (installed in CI and the image)                                                  |
+| `requirements-dev.in` | `requirements-dev.txt` | Runtime + dev tools (pytest, httpx, mypy, Ruff, `pytest-cov`, `pre-commit`, `uv`), never in the image |
 
 The locks pin every indirect dependency too and are resolved from Python 3.12
 upwards with platform markers (`--universal`), so the same files install in CI,

@@ -4,10 +4,6 @@
 fastapi==0.165.2
 uvicorn==0.56.0
 websockets==17.4
-pytest==9.2.0
-httpx==0.29.0
-mypy==2.4.1
-ruff==0.17.6
 psycopg[binary]==3.3.9
 # Connection pool: one pool per backend process instead of a new connection per query.
 psycopg-pool==3.3.3
