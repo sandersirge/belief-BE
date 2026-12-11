@@ -439,7 +439,14 @@ database work, so a slow or missing database ends in a 503 within about 8 s, bel
 The worst case for one request is the deadline plus one last database call that started just
 before it: 5 s + at most 3 s (statement 2 s, or the TCP timeout on a dead server), about 8 s
 (**P**). Every limit ends in a `psycopg.OperationalError`, which the app answers with 503 and
-`Retry-After`. The server-side timeouts cannot help when the primary's node disappears without
+`Retry-After`. Above nginx, the shared Traefik sets the last limit. Our Ingress (`belief-fe`) sets no
+timeout of its own (no annotation and no Middleware), and the cluster's Traefik configuration
+cannot be read with our role, so its values are unknown. With Traefik's defaults it does not
+limit how long it waits for our answer, so nginx's 10 s stays the outermost limit we control,
+and every layer gives up before the one above it. Traefik's own read timeout for the client's
+request (60 s by default in Traefik v3) limits slow uploads, such as an 11 MB image on a slow
+connection, not our answers. Both are **P**: the course staff could confirm the cluster's
+settings. The server-side timeouts cannot help when the primary's node disappears without
 closing the connection; the TCP timeout and keepalives cover that case, as the live feed's
 `LISTEN` connection already did. Schema creation and the live feed run outside any request, so
 they have no deadline, and schema creation raises its own statement timeout to 30 s for the
