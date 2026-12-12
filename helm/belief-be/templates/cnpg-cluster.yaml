@@ -25,8 +25,13 @@ metadata:
 spec:
   instances: {{ .Values.cnpg.instances }}
   imageName: {{ .Values.cnpg.imageName }}
-  # Switch over to an updated replica first, then restart the old primary, without waiting for a person.
+  # Update the replicas first, then the primary without waiting for a person. switchover: promote an
+  # updated replica and restart the old primary as a replica, about 5 s of failed requests in staging.
+  # The default, restart, restarts the primary in place: when its pod was recreated on 11 December 2026
+  # it was down for 24 s in staging and for 51 s in production, where the pod also moved to another node
+  # (BE docs/dev.md, Database cluster).
   primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
   smartShutdownTimeout: {{ .Values.cnpg.smartShutdownTimeout }}
   enableSuperuserAccess: false
   bootstrap:

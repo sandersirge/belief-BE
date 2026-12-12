@@ -996,6 +996,30 @@ instances before and after: 3 users, 5 posts, 11 votes, 3 sessions; `smoke-produ
 had no user traffic in those minutes, so the 51 s outage failed no request. In staging, where the
 instances already met the node rule, the same deploy restarted the primary in place for 24 s.
 
+**Updating the primary: switchover.** Since this move the Cluster sets `primaryUpdateMethod:
+switchover`: when the Cluster changes, CloudNativePG updates the replica, promotes it, and only then
+restarts the old primary as a replica. The default, `restart`, restarts the primary in place, as in the
+move above. Both compared in staging (UTC) with `deploy-under-load.js` at 15 req/s and a rolling restart
+of the Cluster (`kubectl.kubernetes.io/restartedAt`) about a minute into the run, two runs each:
+
+| Method       | Restart         | Failed requests (k6) | When              | Answer users got                    |
+| ------------ | --------------- | -------------------- | ----------------- | ----------------------------------- |
+| `switchover` | 11 Dec 21:46:56 | 60 of 3 592 (1.7 %)  | 21:47:18–21:47:23 | 503 with `Retry-After`, the backend |
+| `restart`    | 11 Dec 22:01:57 | 147 of 3 607 (4.1 %) | 22:02:36–22:02:46 | 502, nginx                          |
+| `restart`    | 12 Dec 12:53:02 | 76 of 3 607 (2.1 %)  | 12:53:41–12:53:46 | 502, nginx                          |
+| `switchover` | 12 Dec 12:57:36 | 60 of 3 591 (1.7 %)  | 12:58:00–12:58:04 | 503 with `Retry-After`, the backend |
+
+- **The switchover** failed requests for about 5 s in both runs (**T**). The time before it, about 20 s,
+  goes to restarting the replica while the old primary still serves.
+- **The restart** failed them for 6 and 10 s (**T**), through `/readyz`. The probe opens a new connection,
+  which PostgreSQL refuses as soon as it starts to shut down, while the pooled connections keep working
+  (`smartShutdownTimeout: 10`). After two failed probes both backend pods left the Service although they
+  were still answering 200, and nginx had nowhere to send requests. The backend never saw these
+  requests, so its metrics do not show them.
+- **The difference here is small**, because the annotation restarts PostgreSQL inside its pod. A change to
+  the pod itself recreates the pod, which took the primary down for 24 s in staging and 51 s in
+  production (the move above); a switchover should stay at about 5 s there (**P**).
+
 **Not on the control-plane nodes.** The Cluster also has a required `nodeAffinity` (`cnpg.nodeAffinity`
 in `values.yaml`): no node with the `node-role.kubernetes.io/control-plane` label, and none of the
 hostnames `do-master1`–`3`, since our role cannot read node labels to check that the label is there. In
