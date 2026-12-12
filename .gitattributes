@@ -1,3 +1,6 @@
 # Shell scripts and the k6 Job template must keep LF line endings: bash fails on CRLF.
 *.sh text eol=lf
 loadtest/k8s/*.yaml text eol=lf
+# The chart too: the backend's config checksum covers the rendered ConfigMap, so a helm upgrade from a
+# Windows checkout with CRLF would replace the pods for nothing.
+helm/** text eol=lf

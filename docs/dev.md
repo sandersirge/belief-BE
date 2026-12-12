@@ -842,9 +842,39 @@ The Deployments use them like this:
 
 | Workload                 | Startup                                                                                       | Liveness                         | Readiness                                   |
 | ------------------------ | --------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------- |
-| `belief-be`              | `/healthz`, every 5 s, up to 2 min                                                            | `/healthz`, every 10 s, 3 misses | `/readyz`, every 5 s, 2 misses, 3 s timeout |
+| `belief-be`              | `/healthz`, every 5 s, up to 2 min                                                            | `/healthz`, every 10 s, 3 misses | `/readyz`, every 5 s, 6 misses, 3 s timeout |
 | `cluster-postgresql-<n>` | Set by CloudNativePG: its instance manager answers the startup, liveness and readiness probes |                                  |                                             |
 | `belief-fe`              | none (Nginx starts at once)                                                                   | `/healthz` from Nginx            | `/healthz` from Nginx                       |
+
+**How readiness asks the database.** `/readyz` runs `SELECT 1` through the connection pool, as the
+requests do, so it reports what they would get. While a primary shuts down it refuses new connections but
+keeps answering on the pooled ones, and the pod stays ready. If requests hold every pooled connection,
+the check opens one of its own: a busy pod must not leave the Service and push its load onto the other.
+
+**Why 6 misses.** Both backend pods share one database, so a failed check takes both out of the Service
+at once, and users get nginx's 502 instead of the backend's own 503 with `Retry-After`. Until
+12 December 2026 the limit was 2 misses, about 10 s, and the check opened a connection of its own, so this
+happened while the pods still answered 200. Tested in staging that day with `deploy-under-load.js` at
+15 req/s (the runs before the change are from 11 and 12 December):
+
+| Event                                           | Before: failed requests         | Now: failed requests                      | Now: missed checks per pod |
+| ----------------------------------------------- | ------------------------------- | ----------------------------------------- | -------------------------- |
+| Primary restarted in place                      | 147 and 76 of 3 607, all 502    | 0 of 3 606                                | 0 and 0                    |
+| Switchover                                      | 60 of 3 592 and 60 of 3 591     | 42 of 3 593, all 503                      | 1 and 1                    |
+| Pool exhausted (`posts` locked for 45 s)        | not run                         | 657 of 3 603, all 503                     | 0 and 0                    |
+| Database stopped for about 3 min, then returned | API back 28 s after the primary | API back within 9 s of the primary, twice | not counted                |
+
+With 6 misses alone, before the check used the pool, two in-place restarts also failed no request.
+
+- **What 30 s covers:** a switchover or an in-place restart. **Not** a primary whose pod is recreated
+  without a switchover (29 s of errors in staging, the last ones 502; 51 s in production), nor a slow
+  failover. There the pods still leave the Service and users get 502.
+- **A long outage still makes both pods unready**, on purpose: SLI 3 counts minutes with an available
+  backend pod, so without the check such an outage would not show there.
+- **The price:** a pod that cannot serve but still runs gets requests for about 30 s instead of 10.
+
+The faster return after a long outage comes from the pool: it gives a lost connection up after 5 s
+(`POOL_RECONNECT_TIMEOUT_S`) instead of retrying with ever longer pauses for 5 minutes.
 
 Liveness never checks the database, so a database outage takes the backend out of the Service instead of
 restarting it. To test it, hibernate the database, which stops every instance and keeps the volumes:
@@ -857,7 +887,7 @@ kubectl get pods -n ns-belief-staging -w
 kubectl annotate clusters.postgresql.cnpg.io cluster-postgresql -n ns-belief-staging cnpg.io/hibernation=off --overwrite
 ```
 
-While the database is down, `/readyz` answers 503 and the backend shows `0/1` Ready, while `/healthz`
+While the database is down, `/readyz` answers 503 and after about 30 s the backend shows `0/1` Ready, while `/healthz`
 stays 200 and the restart count stays the same. It becomes Ready again on its own. A backend pod that
 starts while the database is down (a deploy or a node drain during the outage) behaves the same: it
 waits NotReady for the database instead of restarting. Tested on staging on 10 December 2026: BE !107
@@ -1011,14 +1041,19 @@ of the Cluster (`kubectl.kubernetes.io/restartedAt`) about a minute into the run
 
 - **The switchover** failed requests for about 5 s in both runs (**T**). The time before it, about 20 s,
   goes to restarting the replica while the old primary still serves.
-- **The restart** failed them for 6 and 10 s (**T**), through `/readyz`. The probe opens a new connection,
-  which PostgreSQL refuses as soon as it starts to shut down, while the pooled connections keep working
+- **The restart** failed them for 6 and 10 s (**T**), through `/readyz`. The probe then opened a new
+  connection, which PostgreSQL refuses as soon as it starts to shut down, while the pooled ones keep working
   (`smartShutdownTimeout: 10`). After two failed probes both backend pods left the Service although they
   were still answering 200, and nginx had nowhere to send requests. The backend never saw these
-  requests, so its metrics do not show them.
+  requests, so its metrics do not show them. Since `/readyz` uses the pool and allows 6 misses, an
+  in-place restart fails no request (_Health checks and probes_).
 - **The difference here is small**, because the annotation restarts PostgreSQL inside its pod. A change to
   the pod itself recreates the pod, which took the primary down for 24 s in staging and 51 s in
-  production (the move above); a switchover should stay at about 5 s there (**P**).
+  production (the move above).
+- **When the pod is recreated, the switchover is clearly better.** Tested in staging on 12 December by
+  changing the database's memory limit under the same load, one run each, with the new readiness check:
+  `restart` failed 413 of 3 581 requests (11.5 %) over 29 s, 14:10:25–14:10:54; `switchover` failed 38 of
+  3 594 (1.1 %) over 3 s, 14:15:41–14:15:44 (**T**).
 
 **Not on the control-plane nodes.** The Cluster also has a required `nodeAffinity` (`cnpg.nodeAffinity`
 in `values.yaml`): no node with the `node-role.kubernetes.io/control-plane` label, and none of the
@@ -1096,8 +1131,9 @@ waits up to 180 s for every client to disconnect, and the backend's `LISTEN` con
 | 3, staging, with the 503 handler                   | 23:25:03        | 23:25:18       | 16 s (23:25:04–23:25:20), 16 of 96 polls: 7 × 503, 9 × 502 | unchanged                            | 0                |
 | 4, **production** (3 Dec)                          | 10:27:49 UTC    | 10:28:02 UTC   | 14 s (10:27:50–10:28:03), 13 of 93 polls: 9 × 503, 4 × 502 | unchanged (2 users, 1 post, 2 votes) | 0                |
 
-The outage hits both backend pods at once, because `/readyz` checks the database, so a second backend
-replica does not shorten it. During a failover, database errors answer 503 with `Retry-After: 5`
+The outage hits both backend pods at once, because they share the database, so a second backend
+replica does not shorten it. The 502 answers came from `/readyz` taking both pods out of the Service after
+2 misses; since 12 December 2026 it takes 6 (_Health checks and probes_). During a failover, database errors answer 503 with `Retry-After: 5`
 (`belief_application.py`).
 
 The `Cluster` carries `helm.sh/resource-policy: keep`: Helm never deletes it, not on a rollback, not on
@@ -1137,7 +1173,7 @@ on two different nodes.
 - **Unready pods can always be evicted.** The backend's budget sets
   `unhealthyPodEvictionPolicy: AlwaysAllow` (the frontend's the same, in its chart). With the default,
   `IfHealthyBudget`, a running but unready pod may be evicted only while the _Ready_ pods still meet the
-  budget. `/readyz` checks the database, so a database outage makes both backend pods unready at once: 0
+  budget. `/readyz` checks the database, so a database outage longer than about 30 s makes both backend pods unready: 0
   Ready pods are fewer than 1, and every eviction, so every node drain, would wait until the database is
   back, although the pods take no traffic. This does not apply to the database's budget, which
   CloudNativePG creates with the default policy: a primary that is running but not Ready can still hold
