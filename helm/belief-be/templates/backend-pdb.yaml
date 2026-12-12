@@ -9,7 +9,7 @@ would block every drain of its node.
 
 unhealthyPodEvictionPolicy AlwaysAllow: a pod that is running but not Ready can always be evicted. The
 default (IfHealthyBudget) evicts such a pod only while the Ready pods still meet the budget. /readyz
-checks the database, so a database outage makes both pods unready at once: 0 Ready pods, and a node
+checks the database, so a longer database outage makes both pods unready: 0 Ready pods, and a node
 drain would wait until the database is back, although evicting an unready pod costs no traffic.
 */ -}}
 {{- $minimum := int .Values.backend.replicaCount }}

@@ -52,6 +52,7 @@ def test_get_pool_opens_one_checked_pool_lazily_and_reuses_it(
         max_size=7,
         timeout=2.0,
         max_idle=connection_module.POOL_MAX_IDLE_S,
+        reconnect_timeout=5.0,
         kwargs={
             "connect_timeout": 3,
             "options": "-c statement_timeout=2s -c lock_timeout=1s",
@@ -107,6 +108,29 @@ def test_get_connection_rolls_back_what_was_not_committed_and_returns_it(
     pool_class.return_value.getconn.assert_called_once_with(2.0)
     connection.rollback.assert_called_once()
     pool_class.return_value.putconn.assert_called_once_with(connection)
+
+
+def test_connections_in_use_counts_borrowed_connections_also_after_an_error(
+    pool_class: MagicMock,
+):
+    borrowed(pool_class, TransactionStatus.IDLE)
+
+    seen: list[int] = []
+
+    def fail_while_borrowing() -> None:
+        with connection_module.get_connection():
+            seen.append(connection_module.connections_in_use())
+            raise psycopg.OperationalError("lost")
+
+    with pytest.raises(psycopg.OperationalError, match="lost"):
+        fail_while_borrowing()
+    assert seen == [1]
+    assert connection_module.connections_in_use() == 0
+
+    pool_class.return_value.getconn.side_effect = PoolTimeout("no connection")
+    with pytest.raises(PoolTimeout), connection_module.get_connection():
+        pass
+    assert connection_module.connections_in_use() == 0
 
 
 def test_get_connection_leaves_a_committed_connection_alone(pool_class: MagicMock):

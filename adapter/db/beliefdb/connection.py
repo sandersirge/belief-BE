@@ -74,9 +74,19 @@ KEEPALIVES = {
 REQUEST_BUDGET_S = 5.0
 # Seconds an idle connection above the minimum stays open.
 POOL_MAX_IDLE_S = 300.0
+# Seconds the pool keeps retrying one lost connection. It doubles the pause after
+# each failed try, by default for 5 minutes, so after a long outage it could sit
+# out a pause of a minute or more while the database was already back. After this
+# limit it gives the connection up, and the next borrower (a request or the
+# readiness check, every 5 s) starts a new try at once.
+POOL_RECONNECT_TIMEOUT_S = 5.0
 
 _pool: ConnectionPool | None = None
 _pool_lock = Lock()
+# Connections borrowed through `get_connection()` right now. The pool's own
+# statistics count the ones it is still trying to open as well.
+_borrowed = 0
+_borrowed_lock = Lock()
 # The current HTTP request's deadline (time.monotonic()), or None outside one
 # (startup, the live feed). FastAPI copies the context into the worker thread
 # that runs a sync endpoint, so the repositories see the request's value.
@@ -107,6 +117,7 @@ def get_pool() -> ConnectionPool:
                 max_size=max(POOL_MIN_SIZE, get_db_pool_max_size()),
                 timeout=POOL_TIMEOUT_S,
                 max_idle=POOL_MAX_IDLE_S,
+                reconnect_timeout=POOL_RECONNECT_TIMEOUT_S,
                 kwargs={
                     "connect_timeout": CONNECT_TIMEOUT_S,
                     "options": SERVER_OPTIONS,
@@ -137,6 +148,25 @@ def pool_stats() -> dict[str, int]:
     """
     pool = _pool
     return pool.get_stats() if pool is not None else {}
+
+
+def connections_in_use() -> int:
+    """Return how many pooled connections are borrowed right now.
+
+    Tells an exhausted pool (the requests hold the connections) from a broken
+    one (there is no working connection to lend): both end in `PoolTimeout`.
+
+    Returns:
+        int: Connections handed out by `get_connection()` and not yet returned.
+    """
+    return _borrowed
+
+
+def _count_borrowed(change: int) -> None:
+    """Add `change` to the number of borrowed connections."""
+    global _borrowed
+    with _borrowed_lock:
+        _borrowed += change
 
 
 def close_pool() -> None:
@@ -202,9 +232,11 @@ def get_connection(timeout: float | None = None) -> Iterator[Connection]:
         wait = min(wait, left)
     pool = get_pool()
     connection = pool.getconn(wait)
+    _count_borrowed(1)
     try:
         yield connection
     finally:
+        _count_borrowed(-1)
         try:
             if connection.info.transaction_status != TransactionStatus.IDLE:
                 connection.rollback()
@@ -217,10 +249,10 @@ def get_connection(timeout: float | None = None) -> Iterator[Connection]:
 def open_connection(connect_timeout: int) -> Iterator[Connection]:
     """Open a connection of its own, outside the pool, and close it on exit.
 
-    For the readiness check: borrowing from the pool would make the probe wait
-    behind the requests when every pooled connection is busy, and an
-    overloaded pod would go NotReady and push its load onto the others. A
-    probe every few seconds makes the cost of a new connection negligible.
+    For the readiness check when the requests hold every pooled connection: a
+    probe that only waited behind them would make an overloaded pod NotReady
+    and push its load onto the others. A probe every few seconds makes the
+    cost of a new connection negligible.
 
     Args:
         connect_timeout: Seconds libpq waits for the connection; values below

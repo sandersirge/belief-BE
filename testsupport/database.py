@@ -57,5 +57,5 @@ def db(monkeypatch: pytest.MonkeyPatch) -> FakeDb:
 
     for module in (posts_repository, auth_repository):
         monkeypatch.setattr(module, "get_connection", fake_get_connection)
-    monkeypatch.setattr(health_repository, "open_connection", fake_get_connection)
+    monkeypatch.setattr(health_repository, "get_connection", fake_get_connection)
     return FakeDb(connection=connection, cursor=cursor)

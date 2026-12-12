@@ -239,17 +239,18 @@ second copy of the wire contract.
 
 All three live in `adapter/web/belief/health/health_controller.py`:
 
-| Endpoint   | Used by                                | Checks                                             | Response                                                |
-| ---------- | -------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
-| `/health`  | Smoke tests, frontend, CI public check | Nothing (process answers)                          | `200 {"status":"ok"}`                                   |
-| `/healthz` | Kubernetes liveness and startup probes | Nothing; no I/O, so it never waits on the database | `200 {"status":"ok"}`                                   |
-| `/readyz`  | Kubernetes readiness probe             | Schema and live feed ready, then `SELECT 1`        | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
+| Endpoint   | Used by                                | Checks                                                       | Response                                                |
+| ---------- | -------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------- |
+| `/health`  | Smoke tests, frontend, CI public check | Nothing (process answers)                                    | `200 {"status":"ok"}`                                   |
+| `/healthz` | Kubernetes liveness and startup probes | Nothing; no I/O, so it never waits on the database           | `200 {"status":"ok"}`                                   |
+| `/readyz`  | Kubernetes readiness probe             | Schema and live feed ready, then `SELECT 1` through the pool | `200 {"status":"ok"}` or `503 {"status":"unavailable"}` |
 
 `/readyz` goes through `ReadinessCheckUsecase` → `ReadinessCheckAdapter` →
-`HealthRepository.ping()`, which connects with `connect_timeout=1` (libpq
-raises values below 2 s to 2 s) and sets `statement_timeout = '1s'`, so a dead
-or stuck database fails the check within about 2 s instead of hanging the
-probe. Before that it checks that this process has created the schema
+`HealthRepository.ping()`, which waits at most 0.5 s for a pooled connection and
+sets `statement_timeout = '1s'`. If the pool has none free because requests hold
+them all, it opens its own with `connect_timeout=1` (libpq raises values below
+2 s to 2 s). So a dead or stuck database fails the check instead of hanging the
+probe. The worst case is 3.5 s, when the probe's own 3 s limit ends it first. Before that it checks that this process has created the schema
 (`SchemaState`, below) and that the live feed's `LISTEN` connection has come up
 at least once; until then the pod is not ready and the ping is skipped. Without
 the second check a pod that started without a database could become Ready and
@@ -257,7 +258,9 @@ take WebSocket clients a moment before it listens, and they would miss other
 pods' post events. A `LISTEN` connection lost later does not make the pod
 NotReady: on reconnecting the listener tells its clients to reload.
 Liveness deliberately does not check the database: a database outage takes the
-pods out of the Service (not ready) but does not restart them.
+pods out of the Service (not ready) but does not restart them. The probe needs
+6 misses, about 30 s, so a failover does not take both pods out
+([dev.md](dev.md), _Health checks and probes_).
 
 Test through a port-forward:
 
@@ -410,11 +413,19 @@ are dropped instead of failing a request each. Settings a request makes on its
 connection use `SET LOCAL`, so they end with its transaction and do not carry over
 to the next borrower.
 
-Two things stay outside the pool. The readiness check (`/readyz`) opens a
-connection of its own (`open_connection()`): if it borrowed one, an overloaded pod
-whose connections are all busy would fail its probe while it still works, go
-NotReady, and push its load onto the other pods, which would then fail the same
-way. For the same reason `/readyz` is an `async` endpoint with an `async`
+The pool gives a lost connection up after 5 s (`POOL_RECONNECT_TIMEOUT_S`), and the
+next borrower starts a new try. psycopg_pool's default keeps retrying for 5 minutes
+with a pause that doubles each time, so after a long outage the API stayed down while
+the database was already back. The price is in the logs: while the database is down, the
+pool warns about every connection it gives up, about every 5 s.
+
+The readiness check (`/readyz`) borrows from the pool like a request, so it sees what
+requests get. It needs one exception: an overloaded pod whose connections are all busy
+would fail its probe while it still works, go NotReady, and push its load onto the
+other pods, which would then fail the same way. So when no connection is free and
+requests hold some (`connections_in_use()`), it opens a connection of its own
+(`open_connection()`); when nothing is borrowed, the pool is broken and the pod is not
+ready. For the same reason `/readyz` is an `async` endpoint with an `async`
 dependency, and its ping runs on two threads of its own: not on FastAPI's 40
 request threads, and not on asyncio's default executor, which the live feed uses
 for two database calls per open browser on every post event. The probe still
