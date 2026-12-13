@@ -1,0 +1,38 @@
+# AI assistance: written by Sander Sirge with Claude Code (Anthropic, Dec 2026), then reviewed and
+# tested by the developer. See README.md#ai-usage.
+#
+# Our own chaos experiment in production: every answer from the database to the backend arrives 200 ms
+# late, for one minute. The plan, the hypothesis and the abort condition are in belief-docs,
+# docs/analysis/phase4-chaos.md. Applied by hand, never by the pipeline:
+#
+#   kubectl apply -f chaos/db-delay-prod.yaml      # starts it, one minute into the k6 run
+#   kubectl delete -f chaos/db-delay-prod.yaml     # aborts it, and cleans up after the run
+#
+# Delete it before running it again: applying the same object twice does not start it twice.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: belief-db-delay
+  namespace: ns-belief-prod
+spec:
+  action: delay
+  # Chaos Mesh delays what the selected pods send, and finds the traffic by the target pods' IP
+  # addresses. The backend connects to the database's Service address, so selecting the backend and
+  # targeting the database pods would match nothing. The database sees the backend's pod addresses, so
+  # the delay sits on its answers. One delayed direction adds 200 ms to every round trip.
+  mode: all
+  selector:
+    namespaces: [ns-belief-prod]
+    labelSelectors:
+      cnpg.io/cluster: cluster-postgresql
+  direction: to
+  target:
+    mode: all
+    selector:
+      namespaces: [ns-belief-prod]
+      labelSelectors:
+        app: belief-be
+  delay:
+    latency: 200ms
+  # Without a duration the delay would stay until someone deletes the object.
+  duration: 60s
