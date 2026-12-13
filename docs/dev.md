@@ -16,6 +16,7 @@
 - [Run tests](#run-tests)
 - [View metrics](#view-metrics)
 - [View traces](#view-traces)
+- [Production dashboard: diagnose from it](#production-dashboard-diagnose-from-it)
 - [Update dependencies](#update-dependencies)
 - [Run smoke tests](#run-smoke-tests)
 - [Run code coverage](#run-code-coverage)
@@ -428,6 +429,64 @@ each with its own duration. Vote on a post and find its `cast-vote` span with th
 
 Tests never export: `testsupport/traces.py` provides a `recorded_spans` fixture that records the custom
 spans in memory, e.g. `recorded_spans.named("cast-vote")`.
+
+## Production dashboard: diagnose from it
+
+The
+[BELIEF production board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-prod/belief-slos-golden-signals-ha-ns-belief-prod?orgId=62)
+(team folder in Grafana; JSON in belief-docs `docs/analysis/grafana/phase4-prod-dashboard.json`) is the
+first place to look when something seems wrong in production. Its `namespace` variable switches it to
+staging. Every query filters on that namespace, so it never shows another team. Annotations mark deploys
+(a new image), replaced pods (_Pods replaced_, a new pod `uid`), database primary changes and k6 runs.
+
+**Two limits to keep in mind.** kube-state-metrics is read once a minute and a killed pod is back in 2–14 s,
+so most chaos kills never show as a gap in the replica panels; the _Pods replaced_ annotation marks each
+one. And during a slow failover the database panels (_Database instances ready_, _Current primary_) keep
+the last value of the pod that stopped reporting: on 11 December 20:31–20:46 they showed 1 ready instance
+and the old primary while no backend pod was Ready. Trust _Backend ready_ for whether the database
+answers.
+
+### What each row shows
+
+| Row                         | Panels                                                                                                                                         | Metrics (source)                                                                                                                                       |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Right now                   | Service status (UP / DEGRADED / DOWN) and its 6 h timeline per component, running version, frontend traffic by status code                     | `kube_deployment_status_replicas_available`, `kube_pod_status_ready`, `kube_pod_container_info` (kube-state-metrics); `traefik_service_requests_total` |
+| SLOs: last 7 days           | SLI 1 at the edge and in the backend, SLI 2, SLI 3 with the SLO as threshold; budget left; burn rate (1 h, 6 h); edge errors vs backend errors | `traefik_service_requests_total`, `http_requests_total`, `http_request_errors_total`, `belief_http_request_duration_seconds`                           |
+| Golden signals (backend)    | Traffic by route, p95 against 250 ms, 5xx ratio against 1 %, CPU and memory as a share of the limit                                            | the backend's own metrics ([design.md](design.md#metrics)); cAdvisor and kube-state-metrics for CPU and memory                                         |
+| Replicas and restarts       | Ready backend, frontend and database pods now and over time; restarts                                                                          | kube-state-metrics                                                                                                                                     |
+| Database health             | Current primary, instances up, streaming replicas, size, replication lag, connections, volume usage                                            | CloudNativePG's exporter (`cnpg_*`, `job="pods"`), kubelet volume stats                                                                                |
+| Connection pool and startup | Connections in use vs the maximum, requests waiting, "pool full" vs "database gone", schema ready                                              | `belief_db_pool_*`, `belief_schema_ready`                                                                                                              |
+| Autoscaling (KEDA)          | Desired vs current replicas between 2 and 5; the per-pod request rate against its target                                                       | `kube_horizontalpodautoscaler_*`                                                                                                                       |
+
+### From a symptom to a cause
+
+Start at the top row and go down; each step names the next panel to read.
+
+| What you see                                                         | Read next                                                                                 | Likely cause and what to do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Service status DOWN, backend line red                                | _Backend ready_, _Pool full vs database gone_, the _Database primary changes_ annotations | The database has been gone for more than about 30 s: readiness tolerates 6 failed probes 5 s apart (BE !118), so a normal failover never shows DOWN, only a few seconds of 503. DOWN means the failover is slow or stuck; the backend stays up but NotReady and restarts stay flat. Read `kubectl get cluster cluster-postgresql -n ns-belief-prod` and the events within the hour. A cluster stuck "waiting for the instances to become active" is fixed as in belief-docs `docs/analysis/phase4-incidents.md`, _Causes_, row 7 |
+| _Pods replaced_ annotation every 15 minutes, Service status stays UP | _Frontend traffic at the edge_ for 5xx in the same minute                                 | The course's chaos pod kill; nothing to do unless the status turns DEGRADED or DOWN for a minute or more. Log those in belief-docs `phase4-incidents.md`                                                                                                                                                                                                                                                                                                                                                                         |
+| Edge errors (502/503/504) but the backend counted none               | _Errors at the edge vs counted by the backend_, _Backend ready_                           | 502/503: no ready backend pod, so the requests never reached it. 504: nginx waited its 10 s for the backend; check p95 and the pool                                                                                                                                                                                                                                                                                                                                                                                              |
+| p95 above 250 ms                                                     | _Saturation_, _Pool: requests waiting_, KEDA's desired replicas                           | CPU throttled at the 300m limit, or the pool full (waiting > 0): KEDA adds pods at 10 req/s per pod. If neither, open a slow trace (Drilldown → Traces, `backend-prod`): if every `SELECT` span is slow and the CPU and the pool are fine, the network to the database is slow (chaos stage 2 or our own experiment add exactly that), and each round trip adds its delay                                                                                                                                                        |
+| 5xx ratio above 1 %                                                  | _Pool full vs database gone_, traffic by route                                            | Connect failures: the database is gone. Requests without a connection: the pool is full (fails after 2 s by design). Neither: an application error, read the pod's log (`kubectl logs`)                                                                                                                                                                                                                                                                                                                                          |
+| Pod restarts above 0                                                 | _Pod restarts per pod (1 h)_, _Saturation_ memory                                         | A chaos kill does not count as a restart (the pod is replaced). A restart is the liveness probe or an OOM kill: `kubectl describe pod` names which                                                                                                                                                                                                                                                                                                                                                                               |
+| Two versions under Running version                                   | Deploy annotation, _Ready replicas per component_                                         | A rollout in progress. If it stays for more than a few minutes, the new pods are not getting Ready: the pipeline's deploy job rolls back on its own                                                                                                                                                                                                                                                                                                                                                                              |
+
+### Questions the dashboard answers
+
+Each takes under a minute with the time picker, without `kubectl`:
+
+- **Is the application healthy now?** _Service status_ and its timeline.
+- **Was a pod killed in the last 6 hours, and did users notice?** The _Pods replaced_ annotations (the
+  timeline shows a pod only if it was missing when the metrics were read), then _Frontend traffic at the
+  edge_ for 5xx in the same minutes.
+- **Which version runs in production?** _Running version_.
+- **How many backend replicas ran yesterday at 14:00?** Set the time range around it and hover _Ready
+  replicas per component_ or KEDA's _desired vs current_.
+- **Did the last deploy change p95?** Find the deploy annotation and compare _Latency: p95_ before and
+  after it.
+- **How much error budget is left this week?** The _Budget left_ stats (SLI 3 in minutes of the week's
+  50.4).
 
 ## Update dependencies
 
