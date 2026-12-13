@@ -1455,6 +1455,11 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   & { while ($true) { "--- $(Get-Date -Format 'HH:mm:ss')"; kubectl get hpa,pods -n ns-belief-staging --no-headers; Start-Sleep 5 } } | Tee-Object spike-watch.txt
   ```
 
+- **Chaos experiment:** `chaos.js` only reads the post list, at 10 requests per second for 4 minutes, and its
+  summary shows each minute on its own (before, fault, recovery, after). The fault itself,
+  `chaos/db-delay-prod.yaml`, is applied by hand one minute into the run. It slows the **production** database
+  connections for 60 seconds, so follow the plan, the roles and the abort condition in belief-docs,
+  `docs/analysis/phase4-chaos.md`. No pipeline applies `chaos/`.
 - **Not covered:** WebSocket connections and image uploads.
 
 ### Running k6 in the cluster
