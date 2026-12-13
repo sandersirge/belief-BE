@@ -432,9 +432,10 @@ for two database calls per open browser on every post event. The probe still
 shares the pod's CPU, so throttling slows it too; in the stepped test a pod
 throttled 44-53 % of the time stayed Ready with the 3 s probe timeout.
 
-Every wait on the database has a limit, and each HTTP request has one deadline for all its
-database work, so a slow or missing database ends in a 503 within about 8 s, below nginx's
-10 s, instead of a request that hangs until the proxy gives up:
+Waits on the database have limits, and each HTTP request has one deadline for starting
+database work, so a missing database or a slow query ends in a 503 within about 8 s, below
+nginx's 10 s, instead of a request that hangs until the proxy gives up. A slow network to a
+database that still answers is the exception, described below the table:
 
 | Wait                                   | Limit                       | Set by                                                                         |
 | -------------------------------------- | --------------------------- | ------------------------------------------------------------------------------ |
@@ -449,13 +450,27 @@ database work, so a slow or missing database ends in a 503 within about 8 s, bel
 
 The worst case for one request is the deadline plus one last database call that started just
 before it: 5 s + at most 3 s (statement 2 s, or the TCP timeout on a dead server), about 8 s
-(**P**). Every limit ends in a `psycopg.OperationalError`, which the app answers with 503 and
+(**P**).
+With all packets to the database dropped, every failed request got its answer within 3.4 s
+(**T**, [dev.md](dev.md), _Slow or blocked network to the database_).
+
+That does not hold when the network to a living database is slow. `statement_timeout` runs on the
+server and does not count time on the network, `tcp_user_timeout` does not fire while the data is
+acknowledged, and the pool's 2 s does not cover its own check of the connection. One read
+takes four round trips (the check, `BEGIN`, the query, the rollback), and no new limit applies between
+them. With 3 s of delay per round trip that is about 12 s, so nginx gave up first and answered 504 (**T**,
+same section). The cost is more than the 2 s: the client gets no `Retry-After`, and the backend's access
+log has no line for these requests. SLI 1 did count all of them as errors (**T**), but a request with a
+single read could still finish as a success after nginx gave up (**P**). We accept this, because both pods
+leave the Service after about 30 s anyway.
+
+Every limit in the table ends in a `psycopg.OperationalError`, which the app answers with 503 and
 `Retry-After`. Above nginx, the shared Traefik sets the last limit. Our Ingress (`belief-fe`) sets no
 timeout of its own (no annotation and no Middleware), and the cluster's Traefik configuration
 cannot be read with our role, so its values are unknown. With Traefik's defaults it does not
 limit how long it waits for our answer, so nginx's 10 s stays the outermost limit we control,
-and every layer gives up before the one above it. Traefik's own read timeout for the client's
-request (60 s by default in Traefik v3) limits slow uploads, such as an 11 MB image on a slow
+and, apart from the slow network above, every layer gives up before the one above it. Traefik's
+own read timeout for the client's request (60 s by default in Traefik v3) limits slow uploads, such as an 11 MB image on a slow
 connection, not our answers. Both are **P**: the course staff could confirm the cluster's
 settings. The server-side timeouts cannot help when the primary's node disappears without
 closing the connection; the TCP timeout and keepalives cover that case, as the live feed's

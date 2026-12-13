@@ -38,10 +38,11 @@ SCHEMA_LOCK_KEY = 0x42454C46
 # both sides; in the week 14 stepped test that happened for every query. The
 # pool keeps connections open between requests instead.
 POOL_MIN_SIZE = 2
-# Every wait has a limit, and an HTTP request starts no database work after
-# REQUEST_BUDGET_S, so a slow or missing database answers 503 within about 8 s
-# (5 s budget + a last call of at most 3 s) instead of holding requests until
-# the proxy gives up (nginx reads for 10 s).
+# Waits have limits, and an HTTP request starts no database work after
+# REQUEST_BUDGET_S, so a missing database or a slow query answers 503 within
+# about 8 s (5 s budget + a last call of at most 3 s) instead of holding requests
+# until the proxy gives up (nginx reads for 10 s). A slow network to a living
+# database is not covered and can outlast nginx (docs/design.md).
 #
 # Seconds a request waits for a free pooled connection before it fails. In the
 # staging switchover of 10 December requests hung for about 8 s at 10 s.
