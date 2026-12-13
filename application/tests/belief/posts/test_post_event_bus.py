@@ -2,7 +2,8 @@
 
 AI assistance: written with GitHub Copilot (GPT-6) by Georg Lumila, then
 reviewed and tested by the developer. The publishing tests moved to the
-connection pool by Sander Sirge with Claude Code (Claude Opus 5.5, Dec 2026).
+connection pool, and the reconnect pause test was added, by Sander Sirge with
+Claude Code (Claude Opus 5.5, Dec 2026).
 See README.md#ai-usage.
 """
 
@@ -168,3 +169,32 @@ def test_listener_requests_feed_refresh_after_reconnecting(monkeypatch) -> None:
     assert connect.call_count == 2
     assert received == [("post.updated", 9)]
     assert refreshes == [None]
+
+
+def test_listener_waits_longer_after_each_failed_try_and_starts_over(
+    monkeypatch,
+) -> None:
+    lost = post_event_bus.psycopg.OperationalError("connection lost")
+    listening = MagicMock()
+    listening.__enter__.return_value = listening
+    listening.notifies.side_effect = lost
+    # Five failed tries, one LISTEN that is lost again, then one more failure.
+    connect = MagicMock(side_effect=[lost] * 5 + [listening, lost])
+    monkeypatch.setattr(post_event_bus.psycopg, "connect", connect)
+    monkeypatch.setattr(post_event_bus, "get_database_url", lambda: "postgresql://db")
+    ranges: list[tuple[float, float]] = []
+
+    def longest(low: float, high: float) -> float:
+        ranges.append((low, high))
+        return high
+
+    monkeypatch.setattr(post_event_bus.random, "uniform", longest)
+    stop_event = MagicMock()
+    pauses: list[float] = []
+    stop_event.wait.side_effect = pauses.append
+    stop_event.is_set.side_effect = lambda: len(pauses) == 7
+
+    post_event_bus.listen_for_post_events(MagicMock(), stop_event, Event())
+
+    assert pauses == [1, 2, 4, 5, 5, 1, 2]
+    assert all(low == high / 2 for low, high in ranges)

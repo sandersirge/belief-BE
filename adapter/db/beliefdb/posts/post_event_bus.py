@@ -1,11 +1,14 @@
 """PostgreSQL LISTEN/NOTIFY transport for post feed events.
 
 AI assistance: implemented with GitHub Copilot (GPT-6) by Georg Lumila, then
-reviewed and tested by the developer. See README.md#ai-usage.
+reviewed and tested by the developer. The growing reconnect pause was added by
+Sander Sirge with Claude Code (Claude Opus 5.5, Dec 2026). See
+README.md#ai-usage.
 """
 
 import json
 import logging
+import random
 from collections.abc import Callable
 from threading import Event
 
@@ -16,7 +19,9 @@ from application.config import get_database_url
 
 _CHANNEL = "post_events"
 _CONNECT_TIMEOUT_SECONDS = 2
+# The pause before reconnecting doubles with every failed try, up to the maximum.
 _RECONNECT_DELAY_SECONDS = 1
+_RECONNECT_MAX_DELAY_SECONDS = 5
 _NOTIFY_TIMEOUT_SECONDS = 1
 _EVENT_TYPES = {"post.created", "post.updated"}
 
@@ -43,8 +48,21 @@ def listen_for_post_events(
     ready_event: Event,
     on_reconnect: Callable[[], None] | None = None,
 ) -> None:
-    """Listen for post events, reconnecting after database interruptions."""
+    """Listen for post events, reconnecting after database interruptions.
+
+    The pause before a new try doubles from 1 s to 5 s and is shortened by up to
+    half at random, so the pods do not all reconnect to a recovering database at
+    once. A successful `LISTEN` starts again from the first pause.
+
+    Args:
+        on_event: Called with the event type and post id of each notification.
+        stop_event: Ends the loop when set, also during a pause.
+        ready_event: Set once the first `LISTEN` succeeds.
+        on_reconnect: Called after every later `LISTEN`, because events sent in
+            between were missed.
+    """
     has_listened = False
+    delay: float = _RECONNECT_DELAY_SECONDS
     while not stop_event.is_set():
         try:
             with psycopg.connect(
@@ -65,6 +83,7 @@ def listen_for_post_events(
                             "Unable to request a feed refresh after reconnect"
                         )
                 has_listened = True
+                delay = _RECONNECT_DELAY_SECONDS
                 ready_event.set()
                 while not stop_event.is_set():
                     for notification in connection.notifies(
@@ -94,4 +113,5 @@ def listen_for_post_events(
             if stop_event.is_set():
                 return
             logger.exception("Post event listener disconnected; reconnecting")
-            stop_event.wait(_RECONNECT_DELAY_SECONDS)
+            stop_event.wait(random.uniform(delay / 2, delay))  # noqa: S311 -- jitter, not security
+            delay = min(delay * 2, _RECONNECT_MAX_DELAY_SECONDS)

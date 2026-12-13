@@ -392,8 +392,9 @@ and the pod restart over and over (171 restarts in production on 9–10 December
 Only database availability errors are tried again; any other error in the schema
 statements is logged and the pod stays NotReady, so the log says why. The live
 feed's `LISTEN` connection starts the same way: if it cannot connect within 5 s,
-the lifespan logs a warning and goes on, and the listener keeps reconnecting
-every second in its own thread. Each of
+the lifespan logs a warning and goes on, and the listener keeps reconnecting in
+its own thread, with a pause that doubles from 1 s to 5 s and is shortened by up
+to half at random. Each of
 its two transactions (accounts and sessions, then posts and votes) first takes a
 transaction-scoped PostgreSQL advisory lock (`lock_schema()` in
 `adapter/db/beliefdb/connection.py`), because several backend pods can start at
