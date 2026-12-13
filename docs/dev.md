@@ -839,7 +839,7 @@ production deploy, before the FE is deployed there, it fails; retry it after the
 Every deploy uses a new tag, so it replaces the backend pod; uploaded images stay on their volume. The
 pipeline never applies `k8s/storage/` or `k8s/rbac/`.
 
-**Evidence of successful and failed pipeline runs (week 13).** Staging was polled from outside on
+**Evidence of successful and failed pipeline runs (weeks 13 and 15).** Staging was polled from outside on
 `/api/posts` every 5 seconds during the failed deploy.
 
 | Run                                                                                                     | What it shows                                                                                                                                                                                                                                                      |
@@ -848,6 +848,7 @@ pipeline never applies `k8s/storage/` or `k8s/rbac/`.
 | [Pipeline #96348](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/96348) (!79, demo)         | A deliberate typo (`minReadySecond`) passes `helm lint`, but [`validate-helm`](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/jobs/330496) fails on kubeconform; the later stages are skipped and the MR cannot be merged                                        |
 | [Pipeline #96354](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/96354) (`main`, !80, demo) | A readiness probe on a 404 path: [`deploy-staging`](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/jobs/330552) waited 5 minutes and Helm rolled back to revision 19 (`helm history`: 20 `failed`, 21 `Rollback to 19`); the old pods answered 63 of 63 requests |
 | [!81](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/merge_requests/81)'s `main` pipeline             | The next successful deploy, with the probe restored                                                                                                                                                                                                                |
+| [Pipeline #99048](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/99048) (`main`, 12 Dec)    | The production deploy of `b13b650c`, and the image's scan table and SBOM in [`scan-image`](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/jobs/346760) (artifact `sbom.cdx.json`)                                                                                |
 
 The pipelines of both repos use a `cicd-serviceaccount` identity, never a personal account. Staging
 and production each have their own ServiceAccount, Role and token (`k8s/rbac/belief-cicd-rbac.yaml` in
@@ -1301,12 +1302,16 @@ kubectl get pods -n ns-belief-staging -o wide
 What we expect when a node goes away. Team accounts may not list or drain nodes, and evicting a pod is
 refused too, even as a dry run (`kubectl auth can-i create pods/eviction` answers `yes`, but the
 eviction API returns 403; 10 December 2026). So these rows are predictions until the course's chaos
-stage 2 (week 15):
+stage 2 (week 15). One has happened since: on 12 December 2026 the control-plane node `do-master3` was
+lost with one backend pod on it. The other pod stayed Ready and the replacement was created 5 minutes
+later, as the _Node fails_ row says (belief-docs, `phase4-incidents.md`, row 17). The 5 minutes are
+Kubernetes' default `tolerationSeconds: 300` for a lost node; the chart does not set it. The row's
+database column is still a prediction:
 
 | Event                     | Backend and frontend                                                                                                                       | Database                                                                                                                                                                   | Status    |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | Node drained              | One pod is evicted while the other serves; `preStop` and graceful shutdown finish its requests, and the replacement starts on another node | Replica node: it is evicted. Primary node: switchover first, with a short interruption of writes                                                                           | Predicted |
-| Node fails                | The other pod serves once the node is marked not ready; requests routed there before that fail. The lost pod is replaced after about 5 min | Primary node: the replica is promoted. The lost instance's `longhorn` volume attaches on another node, so the instance can be recreated there (**P** until a node is lost) | Predicted |
+| Node fails                | The other pod serves once the node is marked not ready; requests routed there before that fail. The lost pod is replaced after about 5 min | Primary node: the replica is promoted. The lost instance's `longhorn` volume attaches on another node, so the instance can be recreated there (**P** until a node is lost) | Partly    |
 | Primary database pod lost | No restarts; requests that need the database fail for the length of the failover                                                           | The replica is promoted; 14–16 s of failed requests in the week 13 tests                                                                                                   | Tested    |
 
 Uploads are a `ReadWriteMany` Longhorn volume, served over NFS by one Longhorn pod. Losing or draining
