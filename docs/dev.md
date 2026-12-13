@@ -866,7 +866,8 @@ happened while the pods still answered 200. Tested in staging that day with `dep
 
 With 6 misses alone, before the check used the pool, two in-place restarts also failed no request.
 
-- **What 30 s covers:** a switchover or an in-place restart. **Not** a primary whose pod is recreated
+- **What 30 s covers:** a switchover, an in-place restart or a normal failover after the primary is killed
+  (about 3 s of 503 answers, the failover test in _Containers and Kubernetes_). **Not** a primary whose pod is recreated
   without a switchover (29 s of errors in staging, the last ones 502; 51 s in production), nor a slow
   failover. There the pods still leave the Service and users get 502.
 - **A long outage still makes both pods unready**, on purpose: SLI 3 counts minutes with an available
@@ -1133,8 +1134,52 @@ waits up to 180 s for every client to disconnect, and the backend's `LISTEN` con
 
 The outage hits both backend pods at once, because they share the database, so a second backend
 replica does not shorten it. The 502 answers came from `/readyz` taking both pods out of the Service after
-2 misses; since 12 December 2026 it takes 6 (_Health checks and probes_). During a failover, database errors answer 503 with `Retry-After: 5`
-(`belief_application.py`).
+2 misses; since 12 December 2026 it takes 6 (_Health checks and probes_). During a failover, database
+errors answer 503 with `Retry-After: 5` (`belief_application.py`).
+
+**With the new readiness check** the failover is much shorter for users. Staging, 12 December 2026 (UTC),
+the primary deleted while `deploy-under-load.js` sent 15 req/s (**T**). "Abrupt" is
+`--grace-period=0 --force`, the way the production chaos schedule kills pods (it sets no grace period):
+
+| Run      | Primary deleted | Requests failing           | Failed requests | Missed checks per pod | Cluster healthy |
+| -------- | --------------- | -------------------------- | --------------- | --------------------- | --------------- |
+| Abrupt   | 15:12:03        | 15:12:06–15:12:09, all 503 | 33 of 3 593     | 1 and 1               | 15:12:42        |
+| Abrupt   | 15:17:07        | 15:17:11–15:17:13, all 503 | 18 of 3 596     | 1 and 0               | 15:18:00        |
+| Graceful | 15:22:09        | 15:22:22–15:22:25, all 503 | 35 of 3 596     | 1 and 1               | 15:23:17        |
+
+Both backend pods stayed in the Service in every run, and nginx answered no 502. In the graceful run
+requests kept working for about 13 s after the delete, on the pooled connections, while PostgreSQL shut
+down. The comparison with the runs above is not exact: those polled `/api/readyz` as well, which fails as
+soon as new connections are refused. A failover can still be slow: two in production on
+11 December took about 15 and 9 minutes, and their cause is still open (belief-docs incident log, rows 8
+and 9). Those were not reproduced here.
+
+**Slow or blocked network to the database.** Staging, 12 and 13 December 2026 (UTC), `deploy-under-load.js`
+at 15 req/s for 4 minutes, with the backend's traffic to the database delayed or dropped for about 90 s of
+it (**T**):
+
+| Network                    | From–to                  | Failed requests                                | Slowest answer | Backend pods                   |
+| -------------------------- | ------------------------ | ---------------------------------------------- | -------------- | ------------------------------ |
+| 200 ms more per round trip | 12 Dec 17:15:41–17:17:12 | 1 of 3 111 (503)                               | 5.8 s          | both stayed Ready              |
+| 3 s more per round trip    | 12 Dec 17:20:07–17:21:38 | 1 108 of 3 348: 171 × 503, 60 × 504, 877 × 502 | 10.0 s         | both NotReady after about 30 s |
+| All packets dropped        | 13 Dec 16:51:16–16:52:47 | 1 344 of 3 581: 372 × 503, 972 × 502           | 3.4 s          | both NotReady after about 30 s |
+
+- At 200 ms the site is far over its 250 ms objective (p95 of the post list: 3.4 s over the whole run) but
+  works. k6 reached its 30 virtual users and skipped 495 requests, so real traffic at this rate could do
+  worse.
+- At 3 s no request succeeded. The 504 answers are requests that outlasted nginx's 10 s (why:
+  [design.md](design.md), the limits on database waits). `http_requests_total` counted them as 5xx: 231
+  errors, the 171 and the 60.
+- With packets dropped the limits work as designed: no 504. `tcp_user_timeout` failed a query on an open
+  connection after 3.4 s, and new connections failed at their 3 s limit. In a check without load, an open
+  connection without that setting hung for 26.8 s, until the network was back.
+- The 502 answers came once both pods had left the Service. In both outages requests worked again within
+  about 5 s of the network being back, with no restart.
+
+The packets were dropped by a temporary NetworkPolicy that allowed the backend's egress to everything but
+the database pods; here it cuts open connections too. The delay came from a temporary TCP proxy between
+the backend and the database, since Chaos Mesh acts only on namespaces annotated
+`chaos-mesh.org/inject: enabled`, which staging is not, and our role cannot change that.
 
 The `Cluster` carries `helm.sh/resource-policy: keep`: Helm never deletes it, not on a rollback, not on
 uninstall and not if the chart stops rendering it, because CloudNativePG would delete the instances'
