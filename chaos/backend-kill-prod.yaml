@@ -1,0 +1,33 @@
+# AI assistance: written by Sander Sirge with Claude Code (Anthropic, Dec 2026), then reviewed and
+# tested by the developer. See README.md#ai-usage.
+#
+# Game day in production: kills one of the two old backend pods, without a grace period, while a deploy
+# replaces them. The plan, the prediction and the abort condition are in belief-docs,
+# docs/analysis/phase4-chaos.md. Applied by hand, never by the pipeline:
+#
+#   # Before the deploy starts: fill in the hash of the pods running now. The last command must list two pods.
+#   HASH=$(kubectl get pods -n ns-belief-prod -l app=belief-be -o jsonpath='{.items[0].metadata.labels.pod-template-hash}')
+#   sed "s/OLD-PODS-HASH/$HASH/" chaos/backend-kill-prod.yaml > ~/backend-kill.yaml
+#   kubectl get pods -n ns-belief-prod -l "app=belief-be,pod-template-hash=$HASH"
+#
+#   kubectl apply -f ~/backend-kill.yaml      # kills the pod at once; this cannot be undone
+#   kubectl delete -f ~/backend-kill.yaml     # cleans up after the run
+#
+# Delete it before running it again: applying the same object twice does not kill twice.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: belief-backend-kill
+  namespace: ns-belief-prod
+spec:
+  action: pod-kill
+  mode: one
+  gracePeriod: 0
+  selector:
+    namespaces: [ns-belief-prod]
+    labelSelectors:
+      app: belief-be
+      # The pods that serve before the deploy. Without it the kill could hit the new pod, which has no
+      # users yet. The hash changes with every deploy, so it is filled in on the day (above), and before
+      # the deploy: during it the command could read the new pod's hash. Left as it is, it kills nothing.
+      pod-template-hash: OLD-PODS-HASH

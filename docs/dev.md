@@ -1460,6 +1460,12 @@ On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSY
   `chaos/db-delay-prod.yaml`, is applied by hand one minute into the run. It slows the **production** database
   connections for 60 seconds, so follow the plan, the roles and the abort condition in belief-docs,
   `docs/analysis/phase4-chaos.md`. No pipeline applies `chaos/`.
+- **Game day:** the same script with `chaos/backend-kill-prod.yaml`, which kills one old backend pod while a
+  production deploy runs. Fill in the pod hash before the deploy starts, with the commands at the top of the
+  manifest; the timeline is in the same belief-docs file.
+- **No deploy from these folders:** a merge that changes only `chaos/`, `loadtest/` or Markdown gets a docs-only
+  pipeline, without a build or a `deploy-production` button. To deploy, use the newest `main` pipeline that
+  has the button, or _Run pipeline_ on `main`, which always runs in full.
 - **Not covered:** WebSocket connections and image uploads.
 
 ### Running k6 in the cluster
