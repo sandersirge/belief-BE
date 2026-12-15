@@ -109,6 +109,11 @@ cnpg:
   # pod is deleted. The backend's LISTEN connection never disconnects by itself, so CloudNativePG's
   # default of 180 s delayed every failover by 3 minutes (staging test, 2 Dec 2026).
   smartShutdownTimeout: 10
+  # Finished WAL the primary keeps for a replica that falls behind. CloudNativePG's default, 512MB, is half
+  # of the 1Gi volume, and every failover leaves more copies of the same segments: six kills in a few
+  # minutes filled a staging volume, and the replica could not be promoted (13 Dec 2026, BE docs/dev.md,
+  # Database cluster). A replica's replication slot still keeps the WAL it needs.
+  walKeepSize: 128MB
   # PostgreSQL 18 like the database it replaces; pg_dump for the import must not be older than the source.
   imageName: ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie
   storage:

@@ -1210,9 +1210,103 @@ the primary deleted while `deploy-under-load.js` sent 15 req/s (**T**). "Abrupt"
 Both backend pods stayed in the Service in every run, and nginx answered no 502. In the graceful run
 requests kept working for about 13 s after the delete, on the pooled connections, while PostgreSQL shut
 down. The comparison with the runs above is not exact: those polled `/api/readyz` as well, which fails as
-soon as new connections are refused. A failover can still be slow: two in production on
-11 December took about 15 and 9 minutes, and their cause is still open (belief-docs incident log, rows 8
-and 9). Those were not reproduced here.
+soon as new connections are refused. A failover can still be slow: production had several of 2–16 minutes
+on 11 and 12 December (belief-docs incident log, rows 8, 9 and 12–15). The abrupt run of 13 December
+below was one too.
+
+**The live feed's reconnect pause, and a slow failover.** Staging, 13 December 2026 (UTC), no load, the
+feed open in a browser in the abrupt run (**T**). The pause before a new `LISTEN` doubles from 1 s to 5 s,
+shortened at random by up to half (`post_event_bus.py`):
+
+|                                             | Graceful                          | Abrupt                                     |
+| ------------------------------------------- | --------------------------------- | ------------------------------------------ |
+| Primary deleted                             | 21:06:27.8                        | 21:10:36.4                                 |
+| `LISTEN` connections lost                   | 21:06:38.8                        | 21:10:39.3                                 |
+| New primary accepts connections             | 21:06:40.0                        | 21:15:40.3, **5 min 4 s after the delete** |
+| `LISTEN` back, per pod                      | 21:06:44.3 and 45.0               | 21:15:46.4 and 47.3                        |
+| Failed tries per pod, the lost one included | 3 and 3                           | 82 and 84                                  |
+| First three pauses, per pod                 | 0.7, 1.2, 3.6 s; 0.8, 1.5, 4.0 s  | 0.7, 1.7, 3.3 s; 0.6, 1.5, 3.1 s           |
+| Later pauses                                | none                              | 2.5–5.0 s, 3.8 s on average                |
+| Backend pods                                | 1 missed check each, stayed Ready | NotReady after about 30 s, 0 restarts      |
+
+- **The pause works as designed:** it grows, stays under 5 s, and the two pods came back 0.8 and 0.9 s
+  apart. The times include the connection attempt itself.
+- **What it costs:** the feed was back 4–7 s after the new primary accepted connections. Part of that is
+  the Service still pointing at the old primary: a try 1.1 s after the promotion still failed.
+- **The browser recovers on its own:** its WebSocket closed at 21:15:47.0, reopened at 21:15:48.2 and
+  the page loaded the posts again at once (`GET /api/posts`, 200). No post was written during the outage,
+  so a missed event was not tried.
+- The row counts (222 users, 1 772 posts) were the same after both runs.
+
+**Why the abrupt failover took 5 minutes.** CloudNativePG promotes the replica only after the replica's
+WAL receiver has let go of the old primary; until then `status.targetPrimary` is `pending` and the phase
+is `Failing over`. A pod killed without a grace period may never close its connections. Then
+`wal_receiver_timeout` (5 s, CloudNativePG's value) should end them, but it did not:
+
+- The replica still showed `streaming` more than 4 minutes after the kill, with unacknowledged data on
+  the socket (**T**).
+- Meanwhile its configuration was reloaded (`SIGHUP`) about 460 times, half of them within 0.2 s of the
+  one before (**T**). Every reload starts the receiver's 5 s again (`WalReceiverMain` in PostgreSQL 18's
+  `walreceiver.c`). The likely source of the reloads is the operator, which kept rewriting the Cluster's
+  status while it waited (**P**).
+- The first gap between reloads longer than 5 s was 21:15:33.5–21:15:39.2. In it, at 21:15:38.5,
+  PostgreSQL logged `terminating walreceiver due to timeout`, and the promotion followed 1.3 s later
+  (**T**).
+
+So the length of such a failover is a matter of chance: it ends at the first quiet 5 s. The upper limit is
+TCP itself, which gives up after 15 retransmissions, about 15 minutes (**P**). That fits the 2–16 minutes
+in production, but nobody looked at the replica during those (**P**). The two abrupt runs of 12 December
+did not hit it: they failed over in seconds.
+
+If it happens again, look at the replica before anything else. The `kubectl exec` commands here and below
+need `pods/exec`: our own accounts have it in staging and production (checked 15 December 2026), the
+pipeline's service account does not.
+
+```bash
+kubectl get clusters.postgresql.cnpg.io cluster-postgresql -n <namespace> \
+  -o jsonpath='{.status.phase} {.status.targetPrimary}{"\n"}'
+kubectl exec -n <namespace> <replica> -c postgres -- \
+  psql -c "select pid, status, last_msg_receipt_time from pg_stat_wal_receiver"
+```
+
+`pending` together with `streaming` and an old `last_msg_receipt_time` is this case. Ending only that
+process, `select pg_terminate_backend(<pid>)` on the replica, should let the promotion go on (**P**: here
+the timeout came first). Two possible fixes:
+
+- A shorter `wal_receiver_timeout` in our Cluster: this run had a 2 s gap within 5 s of the kill. Tried with
+  2 s in staging the same evening, **without an answer**: in five abrupt kills the receiver noticed the lost
+  connection at once and the new primary accepted connections after 3.6–9.1 s, so the timeout was never
+  needed. The chart does not set it.
+- A newer operator, which sets `tcp_user_timeout` to 5 s on this connection (`STANDBY_TCP_USER_TIMEOUT`).
+  The course's operator is 1.22.1 and is not ours to change.
+
+**Failovers in quick succession fill the volume.** The sixth abrupt kill in six minutes took staging's
+database down for about 12 minutes, 21:41–21:53 UTC on 13 December (**T**). The replica could not be
+promoted: PostgreSQL stopped with `No space left on device` each time it started the new timeline, and the
+pod ended in `CrashLoopBackOff`. This does not heal by itself.
+
+- **Why:** almost the whole 1Gi volume was WAL. CloudNativePG's default `wal_keep_size` is 512 MB, and it
+  counts segment numbers: each failover starts a new timeline with its own copies of the same segments.
+- **Production was close:** the same evening both volumes were 89 % full, 817 MB of it WAL from 15–16
+  timelines, with 111 MB free (**T**).
+- **Fix:** the chart sets `wal_keep_size` to 128 MB (`cnpg.walKeepSize`). In staging the same value, set by
+  hand and followed by a `CHECKPOINT` on each instance, took the volumes from about 86 % to 39–41 % without
+  a restart (**T**). In production the old WAL should go at the next regular checkpoints (**P**). The
+  replica's replication slot still keeps the WAL it needs.
+- **If it happens anyway:** make room on the replica that fails to start. Its old `.partial` files in
+  `pgdata/pg_wal` are not read in recovery; copy them out, compare the checksums and only then delete them.
+  That freed 128 MB here, the replica was promoted on its next start, and the row counts were unchanged.
+  Delete nothing else in `pg_wal`, and neither the Cluster nor a PVC.
+- **Not covered:** a replica that stays down for long. Its replication slot keeps every WAL file it has not
+  received, without a limit, so a day like 9–10 December (incident log, row 7) can still fill 1Gi (**P**).
+  `max_slot_wal_keep_size` would cap that, at the cost of cloning such a replica again. A larger volume
+  would help with both cases; it cannot be made smaller again.
+
+Check the volumes before a planned series of kills:
+
+```bash
+kubectl exec -n <namespace> <instance> -c postgres -- df -h /var/lib/postgresql/data
+```
 
 **Slow or blocked network to the database.** Staging, 12 and 13 December 2026 (UTC), `deploy-under-load.js`
 at 15 req/s for 4 minutes, with the backend's traffic to the database delayed or dropped for about 90 s of
