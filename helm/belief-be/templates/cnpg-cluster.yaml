@@ -1,7 +1,7 @@
 {{- /*
 AI assistance: written by Sander Sirge with Claude Code (Anthropic, Nov 2026), then reviewed and tested by
 the developer. The app label fix and smartShutdownTimeout (Dec 2026) by Sander Sirge with GitHub Copilot
-(Claude Opus 5.5). See README.md#ai-usage.
+(Claude Opus 5.5), wal_keep_size (Dec 2026) with Claude Code. See README.md#ai-usage.
 
 CloudNativePG cluster for the backend's database. The operator runs one primary and
 cnpg.instances - 1 streaming replicas, fails over to a replica when the primary is lost, and keeps the
@@ -33,6 +33,9 @@ spec:
   primaryUpdateStrategy: unsupervised
   primaryUpdateMethod: switchover
   smartShutdownTimeout: {{ .Values.cnpg.smartShutdownTimeout }}
+  postgresql:
+    parameters:
+      wal_keep_size: {{ .Values.cnpg.walKeepSize | quote }}
   enableSuperuserAccess: false
   bootstrap:
     initdb:
