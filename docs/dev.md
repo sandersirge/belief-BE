@@ -1280,6 +1280,13 @@ the timeout came first). Two possible fixes:
 - A newer operator, which sets `tcp_user_timeout` to 5 s on this connection (`STANDBY_TCP_USER_TIMEOUT`).
   The course's operator is 1.22.1 and is not ours to change.
 
+The operator's own fixes point the same way (**P**). CloudNativePG 1.22.4 stopped reloading PostgreSQL when
+nothing changed ([#4531](https://github.com/cloudnative-pg/cloudnative-pg/pull/4531)), which is the reload
+storm above, and 1.29.3 and 1.30.1 fixed a failover that stalls or reverts
+([#11336](https://github.com/cloudnative-pg/cloudnative-pg/pull/11336)). Both are newer than the course's
+1.22.1, so updating the operator is up to the course staff. belief-docs `docs/analysis/phase4-incidents.md`,
+_Causes_, has the production side.
+
 **Failovers in quick succession fill the volume.** The sixth abrupt kill in six minutes took staging's
 database down for about 12 minutes, 21:41–21:53 UTC on 13 December (**T**). The replica could not be
 promoted: PostgreSQL stopped with `No space left on device` each time it started the new timeline, and the
