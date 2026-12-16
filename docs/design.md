@@ -586,8 +586,9 @@ both histograms use explicit boundaries (requests: 0.005 … 10 s; images: 10 kB
 build metric; its `version` comes from `APP_VERSION`, a build argument of the
 image (the short commit SHA). `app_deploy_timestamp_seconds` and
 `app_commit_timestamp_seconds` read `APP_DEPLOYED_AT` and `APP_COMMIT_TIMESTAMP`,
-which the Kubernetes deploy does not set, so they are 0 there; a deployment shows
-as a change of the `version` label. `app_build_info` carries no time label,
+which the Helm chart sets from the deploy job (`scripts/helm-deploy.sh` passes
+`deployedAt` and `commitTimestamp`); unset, they report 0. A deployment also
+shows as a change of the `version` label. `app_build_info` carries no time label,
 because a timestamp label would create a new series on every deploy.
 
 **Golden signals.** Latency, traffic and errors come from one middleware in

@@ -103,8 +103,8 @@ function createPost(cookie, name) {
 }
 
 /**
- * One request of the mix. A visitor mostly reads the list; some votes; very few write. Because the
- * list returns every post, it grows heavier as the test creates posts, which is part of what we measure.
+ * One request of the mix. A visitor mostly reads the list; some votes; very few write. The list is
+ * paged (20 posts without a limit), so it does not grow heavier as the test creates posts.
  */
 export function oneRequest(data) {
   if (data.readOnly) {

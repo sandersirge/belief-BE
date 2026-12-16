@@ -7,12 +7,12 @@ Deploys the BELIEF backend and its PostgreSQL database. One chart serves both en
 `values.yaml` holds the shared settings, and `values-staging.yaml` / `values-prod.yaml` hold only what
 differs. Requires Helm 4.
 
-| Object                                                                           | Name                                                                              |
-| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Backend Deployment, Service, ConfigMap                                           | `belief-be`, `belief-be`, `belief-be-config`                                      |
-| Backend PodDisruptionBudget (`minAvailable: 1`), only with more than one replica | `belief-be`                                                                       |
-| KEDA `ScaledObject`, only with `autoscaling.enabled` (on in staging)             | `belief-be`                                                                       |
-| CloudNativePG database cluster                                                   | `cluster-postgresql` (2 instances; Services `cluster-postgresql-rw`, `-ro`, `-r`) |
+| Object                                                                              | Name                                                                              |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Backend Deployment, Service, ConfigMap                                              | `belief-be`, `belief-be`, `belief-be-config`                                      |
+| Backend PodDisruptionBudget (`minAvailable: 1`), only with more than one replica    | `belief-be`                                                                       |
+| KEDA `ScaledObject`, only with `autoscaling.enabled` (on in staging and production) | `belief-be`                                                                       |
+| CloudNativePG database cluster                                                      | `cluster-postgresql` (2 instances; Services `cluster-postgresql-rw`, `-ro`, `-r`) |
 
 The frontend's Nginx reaches the backend as `belief-be:8000`. The backend connects to `cluster-postgresql-rw`, which always leads to the primary.
 
@@ -64,7 +64,7 @@ is 5.
 The chart defaults to `Recreate`; staging and production run two replicas with `RollingUpdate`
 (`maxSurge: 1`, `maxUnavailable: 0`) and the PodDisruptionBudget.
 
-**Autoscaling** (`autoscaling.*`, on in staging) replaces `backend.replicaCount` with a KEDA
+**Autoscaling** (`autoscaling.*`, on in staging and production) replaces `backend.replicaCount` with a KEDA
 `ScaledObject` on the backend's request rate; see
 [docs/dev.md](../../docs/dev.md#containers-and-kubernetes).
 
