@@ -32,6 +32,6 @@ validate() {
 
 validate staging staging
 validate prod prod
-# Autoscaling is switched off in the values files for now; render it too, so its templates stay valid.
+# Autoscaling is on in both values files; render it once more with a dummy query URL as well.
 validate prod-autoscaling prod --set autoscaling.enabled=true \
   --set autoscaling.serverAddress=http://metrics.invalid/prometheus

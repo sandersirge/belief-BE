@@ -49,10 +49,10 @@ backend:
   # ReadWriteMany PersistentVolumeClaim from k8s/storage/, applied by hand so a Helm release can never
   # delete it. Shared by all backend pods, on any node.
   uploadsClaim: belief-be-uploads-shared
-  # Limits. With the connection pool one request costs about 4 ms of CPU, so 300m
-  # should carry roughly 18-20 req/s within the SLO, about what 500m carried before the pool (stepped
-  # test, 7 Dec 2026). 300m lets 7 backend pods fit the namespace's 4 CPUs (see autoscaling below).
-  # Memory: about 74 MiB in use under load.
+  # Limits. With the connection pool one request costs about 4.9 ms of CPU, so 300m
+  # should carry roughly 25-40 req/s before its knee (analysis B, section 6; docs/dev.md, Requests and
+  # limits). 300m lets 7 backend pods fit the namespace's 4 CPUs (see autoscaling below).
+  # Memory: 70-95 MiB in use under load.
   resources:
     requests:
       cpu: 100m
@@ -62,8 +62,8 @@ backend:
       memory: 256Mi
 
 # Autoscaling: a KEDA ScaledObject that scales the backend on its request rate. While
-# enabled it replaces backend.replicaCount. Off until the resource limits fit the quota at maxReplicas
-# (docs/dev.md#containers-and-kubernetes).
+# enabled it replaces backend.replicaCount. Off by default; on in both environments through
+# values-staging.yaml and values-prod.yaml (docs/dev.md#containers-and-kubernetes).
 autoscaling:
   enabled: false
   minReplicas: 2
@@ -75,7 +75,7 @@ autoscaling:
   # The team's VictoriaMetrics tenant, copied from the Team endpoints dashboard in Grafana. The same for
   # staging and production; the query filters by namespace.
   serverAddress: http://vm-vmselect.victoria-metrics.svc:8481/select/3521278922/prometheus
-  # Target requests per second for one replica: about half of what one replica carries within the SLO
+  # Target requests per second for one replica: well below the 25-40 one replica carries before its knee
   # (the stepped test, then the connection pool), so a new pod is ready before the others saturate.
   requestsPerSecondPerReplica: 10
 
@@ -97,7 +97,8 @@ database:
 
 # CloudNativePG database cluster: PostgreSQL with a primary and a streaming replica on
 # different nodes, so losing one pod does not lose the database. The operator replicates the data, so
-# each instance's volume is longhorn-single (one Longhorn copy), as the week 11 storage guide advises.
+# the default is longhorn-single (one Longhorn copy), as the week 11 storage guide advises; both
+# environments override it to longhorn (values-staging.yaml, values-prod.yaml).
 # The backend reaches the primary through the <name>-rw Service.
 cnpg:
   enabled: true

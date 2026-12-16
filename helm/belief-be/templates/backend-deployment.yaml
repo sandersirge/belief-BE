@@ -24,8 +24,8 @@ spec:
   replicas: {{ .Values.backend.replicaCount }}
 {{- end }}
   minReadySeconds: {{ .Values.backend.minReadySeconds }}
-  # Keep Recreate while uploads use ReadWriteOnce storage; set backend.strategy.type to RollingUpdate
-  # after uploads move to shared storage.
+  # Uploads are on a ReadWriteMany volume, so both environments use RollingUpdate; the chart's default
+  # stays Recreate.
   strategy:
     type: {{ .Values.backend.strategy.type }}
 {{- if eq .Values.backend.strategy.type "RollingUpdate" }}

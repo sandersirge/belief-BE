@@ -54,7 +54,7 @@ rules:
   - apiGroups: ['']
     resources: ['pods']
     verbs: ['get', 'list', 'watch']
-  # CloudNativePG database cluster; unused until the chart contains one.
+  # CloudNativePG database cluster, part of the chart (cnpg-cluster.yaml).
   - apiGroups: ['postgresql.cnpg.io']
     resources: ['clusters']
     verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']

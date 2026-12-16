@@ -5,7 +5,7 @@ backend:
   strategy:
     type: RollingUpdate
 # KEDA scales the backend between 2 and 5 replicas on its request rate, 10 req/s per
-# replica (values.yaml). Staging first; production follows once a load test has shown it scaling here.
+# replica (values.yaml). Staging first; production has it too since 11 December 2026.
 autoscaling:
   enabled: true
 # The database volumes keep three Longhorn copies on different nodes, so an instance's volume can be

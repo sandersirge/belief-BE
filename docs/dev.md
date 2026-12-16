@@ -436,7 +436,7 @@ spans in memory, e.g. `recorded_spans.named("cast-vote")`.
 The
 [BELIEF production board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-prod/belief-slos-golden-signals-ha-ns-belief-prod?orgId=62)
 (team folder in Grafana; JSON in belief-docs `docs/analysis/grafana/phase4-prod-dashboard.json`) is the
-first place to look when something seems wrong in production. Its `namespace` variable switches it to
+first place to look when something seems wrong in production. Its `ns` variable switches it to
 staging. Every query filters on that namespace, so it never shows another team. Annotations mark deploys
 (a new image), replaced pods (_Pods replaced_, a new pod `uid`), database primary changes and k6 runs.
 
@@ -468,7 +468,7 @@ Start at the top row and go down; each step names the next panel to read.
 | Service status DOWN, backend line red                                | _Backend ready_, _Pool full vs database gone_, the _Database primary changes_ annotations | The database has been gone for more than about 30 s: readiness tolerates 6 failed probes 5 s apart (BE !118), so a normal failover never shows DOWN, only a few seconds of 503. DOWN means the failover is slow or stuck; the backend stays up but NotReady and restarts stay flat. Read `kubectl get cluster cluster-postgresql -n ns-belief-prod` and the events within the hour. A cluster stuck "waiting for the instances to become active" is fixed as in belief-docs `docs/analysis/phase4-incidents.md`, _Causes_, row 7 |
 | _Pods replaced_ annotation every 15 minutes, Service status stays UP | _Frontend traffic at the edge_ for 5xx in the same minute                                 | The course's chaos pod kill; nothing to do unless the status turns DEGRADED or DOWN for a minute or more. Log those in belief-docs `phase4-incidents.md`                                                                                                                                                                                                                                                                                                                                                                         |
 | Edge errors (502/503/504) but the backend counted none               | _Errors at the edge vs counted by the backend_, _Backend ready_                           | 502/503: no ready backend pod, so the requests never reached it. 504: nginx waited its 10 s for the backend; check p95 and the pool                                                                                                                                                                                                                                                                                                                                                                                              |
-| p95 above 250 ms                                                     | _Saturation_, _Pool: requests waiting_, KEDA's desired replicas                           | CPU throttled at the 300m limit, or the pool full (waiting > 0): KEDA adds pods at 10 req/s per pod. If neither, open a slow trace (Drilldown → Traces, `backend-prod`): if every `SELECT` span is slow and the CPU and the pool are fine, the network to the database is slow (chaos stage 2 or our own experiment add exactly that), and each round trip adds its delay                                                                                                                                                        |
+| p95 above 250 ms                                                     | _Saturation_, _Pool: requests waiting (busiest pod)_, KEDA's desired replicas             | CPU throttled at the 300m limit, or the pool full (waiting > 0): KEDA adds pods at 10 req/s per pod. If neither, open a slow trace (Drilldown → Traces, `backend-prod`): if every `SELECT` span is slow and the CPU and the pool are fine, the network to the database is slow (chaos stage 2 or our own experiment add exactly that), and each round trip adds its delay                                                                                                                                                        |
 | 5xx ratio above 1 %                                                  | _Pool full vs database gone_, traffic by route                                            | Connect failures: the database is gone. Requests without a connection: the pool is full (fails after 2 s by design). Neither: an application error, read the pod's log (`kubectl logs`)                                                                                                                                                                                                                                                                                                                                          |
 | Pod restarts above 0                                                 | _Pod restarts per pod (1 h)_, _Saturation_ memory                                         | A chaos kill does not count as a restart (the pod is replaced). A restart is the liveness probe or an OOM kill: `kubectl describe pod` names which                                                                                                                                                                                                                                                                                                                                                                               |
 | Two versions under Running version                                   | Deploy annotation, _Ready replicas per component_                                         | A rollout in progress. If it stays for more than a few minutes, the new pods are not getting Ready: the pipeline's deploy job rolls back on its own                                                                                                                                                                                                                                                                                                                                                                              |
@@ -502,8 +502,9 @@ every value are in [design.md](design.md#database), the limits on database waits
   in a failover: at most 3 tries, with random pauses of up to 0.1 s and then up to 0.2 s (full jitter), and never after the request's deadline.
   A pool timeout, a cancelled statement, a lock timeout and every write are not retried.
 - **Connection pool.** At most 10 connections per pod (`DB_POOL_MAX_SIZE`), idle ones kept for 5 minutes; a
-  lost connection is given up after 5 s (`POOL_RECONNECT_TIMEOUT_S`). The dashboard shows it in _Pool in use_,
-  _Pool: requests waiting_ and _Pool full vs database gone_.
+  lost connection is given up after 5 s (`POOL_RECONNECT_TIMEOUT_S`). The dashboard shows it in
+  _Pool: connections in use (busiest pod) vs maximum_, _Pool: requests waiting (busiest pod)_ and
+  _Pool full vs database gone_.
 - **Tested:** failovers and a slow or blocked network in staging
   ([Containers and Kubernetes](#containers-and-kubernetes), _Slow or blocked network to the database_) and our
   production experiment below.
@@ -854,6 +855,19 @@ cert-manager create and renew the Let's Encrypt certificate in the `belief-fe-tl
 | Secret `belief-gitlab-be`    | Registry deploy token                                                                                 | Created by hand, see below                |
 | Secret `belief-fe-tls`       | TLS certificate and key                                                                               | cert-manager                              |
 
+**Requests and limits (week 14).** Requests are kept low, so every pod, rollout pods included, is scheduled
+within the namespace's quota. The CPU limit decides how much a pod carries, because Kubernetes throttles a
+container at its limit in every 100 ms period (analysis B, section 2). The memory limit is about 2–3 times
+the measured use.
+
+| Container                                        | Requests    | Limits      | Why                                                                                                                                                                            |
+| ------------------------------------------------ | ----------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Backend (`backend.resources`)                    | 100m, 128Mi | 300m, 256Mi | About 4.9 ms of CPU per request with the pool, so a 300m pod carries roughly 25–40 req/s before its knee (**P**, analysis B, section 6); 70–95 MiB in use under load (**T**)   |
+| PostgreSQL, each instance (`cnpg.resources`)     | 100m, 256Mi | 500m, 512Mi | The primary used at most 0.33 of its 0.5 core in the stepped test without the pool, and 0.049 core at 15 req/s with it (**T**, section 3); its memory was not measured (**P**) |
+| Frontend Nginx (FE `helm/belief-fe/values.yaml`) | 50m, 32Mi   | 200m, 128Mi | Not measured on its own (**P**): Nginx serves static files and passes `/api/` on, which costs far less than the backend's work per request                                     |
+
+At five backend pods the limits use 3.4 of the namespace's 4 CPUs (_Autoscaling_ below).
+
 **Building and pushing images.** The `build-image` CI job builds the `Dockerfile` with Buildah and
 pushes to this project's GitLab registry, `registry.gitlab.cs.ut.ee/devops/teams/belief/be`. Buildah
 needs no Docker daemon or privileged container, which keeps the shared runners safe. The job runs
@@ -867,11 +881,13 @@ so the chart's `values*.yaml` hold no tag.
 
 **Deploying from CI.** The backend and its database are one Helm chart, `helm/belief-be/`:
 `values.yaml` holds what both environments share, and `values-staging.yaml` / `values-prod.yaml` only
-what differs (the public origin, replicas). `scripts/helm-deploy.sh <staging|prod>` does one deploy:
+what differs (the public origin and the tracing service name). Both override the same defaults: two
+replicas, `RollingUpdate`, autoscaling on and the `longhorn` storage class.
+`scripts/helm-deploy.sh <staging|prod>` does one deploy:
 
-1. It creates or updates `belief-secrets` from the environment's CI/CD variables with `kubectl`, so the
-   password never enters Helm's release history, and passes Helm only a hash of the values
-   (`secretChecksum`): a changed password changes the pod template, so the backend restarts.
+1. It creates or updates `belief-secrets` and `belief-db-app` from the environment's CI/CD variables with
+   `kubectl`, so the password never enters Helm's release history, and passes Helm only a hash of the
+   values (`secretChecksum`): a changed password changes the pod template, so the backend restarts.
 2. It runs `helm upgrade --install belief-be` with this pipeline's image tag, `--wait --timeout 5m`
    (a normal rollout takes 1–2 minutes; creating a new database cluster needs more, see the script) and
    `--rollback-on-failure`: if the new pods do not become ready in time (crash, failing readiness probe,
@@ -896,6 +912,13 @@ only after both passed; it deploys the same image tag to `ns-belief-prod`, witho
 production deploy, before the FE is deployed there, it fails; retry it after the FE deploy.
 Every deploy uses a new tag, so it replaces the backend pod; uploaded images stay on their volume. The
 pipeline never applies `k8s/storage/` or `k8s/rbac/`.
+
+**Why Helm (week 13).** We chose Helm over Kustomize because `--wait` with `--rollback-on-failure` gives
+the automatic rollback the course asks for without scripts of our own, and every deploy is a numbered
+release that `helm rollback` can return to. One chart serves both environments (`values.yaml` with
+`values-staging.yaml` or `values-prod.yaml`), and one release holds the backend, the CloudNativePG `Cluster`
+and the secrets checksum that restarts the pods after a password change. The cost: Go templates are harder
+to read than plain Kustomize overlays.
 
 **Evidence of successful and failed pipeline runs (weeks 13 and 15).** Staging was polled from outside on
 `/api/posts` every 5 seconds during the failed deploy.
@@ -1059,6 +1082,17 @@ are Ready again: the image must still load and the claim keeps its age.
 kubectl delete pod -n ns-belief-staging -l app=belief-be
 kubectl get pods,pvc -n ns-belief-staging
 ```
+
+**Graceful shutdown (week 13).** A backend pod that is replaced or evicted finishes its requests instead of
+dropping them. Kubernetes removes it from the Service's endpoints and at the same time runs the `preStop`
+hook, a 5 s sleep, so new requests go to the other pods; then it sends SIGTERM. The `Dockerfile` starts
+Uvicorn in exec form, so Uvicorn itself gets the signal: it stops accepting connections and gives requests
+in flight up to 20 s (`--timeout-graceful-shutdown 20`). FastAPI's lifespan then stops the `LISTEN`
+listener, closes the WebSockets and closes the connection pool last (`application/belief_application.py`).
+5 + 20 s fits the 30 s `terminationGracePeriodSeconds`, so Kubernetes never has to kill the process. Tested
+(**T**) by the rolling-update check below (0 failed requests) and by the deploy under load (analysis B,
+section 5: no failed request during the backend's rollout). See also the chart's
+[README](../helm/belief-be/README.md#graceful-shutdown-and-rollout).
 
 **Rolling-update check.** `scripts/test-rolling-update.sh <public URL>` needs at least two Ready backend
 replicas: it runs `kubectl rollout restart`, polls every 250 ms and fails on any answer other than 200.
@@ -1422,7 +1456,7 @@ pods keep serving (`maxUnavailable: 0`) and Helm rolls back after 5 minutes. Wit
 and more nodes than that, this does not happen in practice. `nodeTaintsPolicy: Honor` leaves out nodes
 our pods cannot run on, and `matchLabelKeys: pod-template-hash` makes each rollout spread its own pods.
 
-Budgets on 5 December 2026, 21:01 UTC, the same in `ns-belief-staging` and `ns-belief-prod`
+Budgets on 16 December 2026, 21:10 UTC, the same in `ns-belief-staging` and `ns-belief-prod`
 (`kubectl get pdb`):
 
 | Budget                       | Healthy pods | Must stay healthy | Allowed disruptions |
@@ -1483,14 +1517,14 @@ week 11 lecture. Logging in or registering creates a random 256-bit token. The b
 SHA-256 digest with an expiry ([design.md](design.md#database)). Every request looks the digest up in the
 database, so no backend process holds sessions in memory.
 
-| Event                                      | What happens to logins                                | Status                       |
-| ------------------------------------------ | ----------------------------------------------------- | ---------------------------- |
-| Backend pod replaced (deploy, crash)       | Kept: they are in the database                        | Tested                       |
-| Database pod replaced                      | Kept: the table is on the instances' volumes          | Tested                       |
-| Database primary lost                      | Kept: the replica has the table and takes over        | Tested (failover runs above) |
-| Database down                              | Nobody can log in or stay logged in; `/readyz` is 503 | Tested                       |
-| Two or more backend replicas               | Kept: every replica reads the same table              | Tested                       |
-| Both database volumes or namespace deleted | Everyone is logged out, with all other data           | Predicted                    |
+| Event                                      | What happens to logins                                | Status                                                        |
+| ------------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------- |
+| Backend pod replaced (deploy, crash)       | Kept: they are in the database                        | Tested                                                        |
+| Database pod replaced                      | Kept: the table is on the instances' volumes          | Tested                                                        |
+| Database primary lost                      | Kept: the replica has the table and takes over        | Tested (failover runs above)                                  |
+| Database down                              | Nobody can log in or stay logged in; `/readyz` is 503 | Tested                                                        |
+| Two or more backend replicas               | Kept: every replica reads the same table              | Predicted (every request reads the session from the database) |
+| Both database volumes or namespace deleted | Everyone is logged out, with all other data           | Predicted                                                     |
 
 Live updates do not depend on one pod either: a change to a post goes through PostgreSQL `NOTIFY`, and
 every backend replica `LISTEN`s and forwards it to its own WebSocket clients
@@ -1529,8 +1563,10 @@ HorizontalPodAutoscaler, so there is no HPA in the chart.
 - **Replica count in the chart:** while autoscaling is on, the Deployment keeps `replicas` with the live
   count (Helm's `lookup`), never below the minimum, so a deploy does not drop to 1 replica until KEDA
   reacts. A rollback restores the older revision's count, and KEDA corrects it within seconds.
-- **Only the backend** scales; the PodDisruptionBudget stays `minAvailable: 1`. The CI Roles allow
-  `scaledobjects`.
+- **Only the backend** scales; the PodDisruptionBudget stays `minAvailable: 1`. The frontend's Nginx serves
+  static files and passes the API on, which is cheap, so its two replicas stay far below their 200m limit
+  (**P**, not measured under load). The database is one primary that takes every write, so more instances
+  would add replicas, not capacity for writes. The CI Roles allow `scaledobjects`.
 
 ```bash
 kubectl get scaledobject,hpa -n ns-belief-staging -w
@@ -1578,9 +1614,9 @@ kubectl create secret docker-registry belief-gitlab-be -n ns-belief-staging \
   --docker-username='<deploy token username>' --docker-password='<deploy token>'
 ```
 
-**The Helm chart.** `helm/belief-be/` holds the backend's ConfigMap, Deployment and Service and the
-CloudNativePG `Cluster`; see its [README](../helm/belief-be/README.md). Deploys go through the pipeline.
-To inspect what it would deploy, render it locally (Helm 4); the `belief-db-app` and `belief-secrets`
+**The Helm chart.** `helm/belief-be/` holds the backend's ConfigMap, Deployment, Service and
+PodDisruptionBudget, the KEDA `ScaledObject` and the CloudNativePG `Cluster`; see its
+[README](../helm/belief-be/README.md). Deploys go through the pipeline. To inspect what it would deploy, render it locally (Helm 4); the `belief-db-app` and `belief-secrets`
 Secrets are not part of it. A new password must need no URL encoding, such as the output of
 `openssl rand -hex 24`.
 
@@ -1617,7 +1653,7 @@ creates its tables and becomes Ready. Things to know:
   and the [BELIEF production board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-prod/belief-slos-golden-signals-ha-ns-belief-prod?orgId=62):
   the SLIs of [phase4-slo.md](https://gitlab.cs.ut.ee/devops/teams/belief/belief-docs/-/blob/main/docs/analysis/phase4-slo.md),
   the golden signals, ready replicas, restarts and CloudNativePG health, for production or staging
-  through its `namespace` variable (JSON in belief-docs `docs/analysis/grafana/`). CloudNativePG metrics
+  through its `ns` variable (JSON in belief-docs `docs/analysis/grafana/`). CloudNativePG metrics
   are scraped twice, so its database panels filter on `job="pods"`.
 
 ## Load tests (week 14)
@@ -1644,7 +1680,7 @@ docker run --rm -i -v "$PWD/loadtest:/loadtest" grafana/k6 run /loadtest/spike.j
 On Windows, use PowerShell with `${PWD}` in place of `$PWD`; Git Bash needs `MSYS_NO_PATHCONV=1` in front.
 
 - **Traffic:** one request per iteration, so the arrival rate is the request rate. 80 % list the posts, 18 %
-  vote, 2 % create a text post. The list returns every post, so it gets heavier as the test adds posts.
+  vote, 2 % create a text post. The list is paged: without `limit` it returns 20 posts, so it does not grow as the test adds posts.
 - **Production is read-only:** against the production hostname (or with `-e READ_ONLY=1` anywhere) the
   scripts only list the posts, which is public: no accounts, posts or votes are created.
 - **Accounts:** outside read-only mode each run registers its own `k6_<run>_<n>` accounts with a random
@@ -1746,9 +1782,10 @@ rm loadtest/run-in-cluster.sh loadtest/k8s/k6-job.yaml && git checkout -- loadte
 ### Reading a run in Grafana
 
 The [BELIEF load test board](https://monitoring.kubernetes.devops.cs.ut.ee/d/belief-loadtest/belief-load-test-k6-runs?orgId=62)
-in Grafana shows all of the queries below on one screen, with a switch between staging and production
-(JSON in belief-docs `docs/analysis/grafana/phase4-loadtest-dashboard.json`). To try a single query, use
-Explore instead.
+in Grafana shows the queries below on one screen, with a switch between staging and production (JSON in
+belief-docs `docs/analysis/grafana/phase4-loadtest-dashboard.json`). Its request rate uses
+`sum(rate(...[1m]))` rather than KEDA's `increase / 60`: the same rate, except for up to a minute after a
+pod is replaced (_Autoscaling_ above). To try a single query, use Explore instead.
 
 In Grafana's Explore view with the `victoriametrics` data source, set the time range to the start and end
 that k6 printed. Replace the namespace for production. The probes are left out everywhere, as in KEDA's
