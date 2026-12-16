@@ -17,6 +17,7 @@
 - [View metrics](#view-metrics)
 - [View traces](#view-traces)
 - [Production dashboard: diagnose from it](#production-dashboard-diagnose-from-it)
+- [Resilience: slow or failing dependencies](#resilience-slow-or-failing-dependencies)
 - [Update dependencies](#update-dependencies)
 - [Run smoke tests](#run-smoke-tests)
 - [Run code coverage](#run-code-coverage)
@@ -488,6 +489,52 @@ Each takes under a minute with the time picker, without `kubectl`:
 - **How much error budget is left this week?** The _Budget left_ stats (SLI 3 in minutes of the week's
   50.4).
 
+## Resilience: slow or failing dependencies
+
+The database is the dependency that can be slow or gone. How the backend copes, in short; the reasons and
+every value are in [design.md](design.md#database), the limits on database waits:
+
+- **Timeouts.** Every wait has a limit: a request may start database work for 5 s, waits 2 s for a pooled
+  connection (`POOL_TIMEOUT_S`), 3 s for a new connection, 2 s for a statement and 1 s for a lock, and a
+  connection whose data goes unacknowledged for 3 s is dropped (`tcp_user_timeout`). Each limit ends in a 503
+  with `Retry-After`, within about 8 s, below the frontend nginx's 10 s.
+- **Bounded retries.** Only reads are tried again (`@retry_read`), when the connection was lost or refused, as
+  in a failover: at most 3 tries, with random pauses of up to 0.1 s and then up to 0.2 s (full jitter), and never after the request's deadline.
+  A pool timeout, a cancelled statement, a lock timeout and every write are not retried.
+- **Connection pool.** At most 10 connections per pod (`DB_POOL_MAX_SIZE`), idle ones kept for 5 minutes; a
+  lost connection is given up after 5 s (`POOL_RECONNECT_TIMEOUT_S`). The dashboard shows it in _Pool in use_,
+  _Pool: requests waiting_ and _Pool full vs database gone_.
+- **Tested:** failovers and a slow or blocked network in staging
+  ([Containers and Kubernetes](#containers-and-kubernetes), _Slow or blocked network to the database_) and our
+  production experiment below.
+
+**Our chaos experiment, and what we changed because of it.** On 16 December 2026 we delayed the backend's
+traffic to the production database by 200 ms for 60 s under 10 req/s (`chaos/db-delay-prod.yaml`, plan and
+result in belief-docs `docs/analysis/phase4-chaos.md`). The hypothesis held: no failed request of 2 401, p95
+1.24 s in the fault minute and 8.4 ms in the next, both pods Ready, at most 5 of a pod's 10 connections in
+use (**T**).
+
+- **In the code: nothing.** The limits above held as designed, so there was nothing to fix.
+- **In how we read the dashboard.** The _Latency: p95_ panel takes p95 over 5 minutes, so it still showed
+  about 1 s five minutes after the recovery (**T**). To see when a fault ended, query the same p95 over 1
+  minute in Explore (the query is in [Reading a run in Grafana](#reading-a-run-in-grafana); replace the
+  namespace with `ns-belief-prod` for production) and use the panel for the trend.
+- **Changes the course's chaos caused** (two pod kills during a failover took the production database down
+  for 23 h 38 min on 9–10 December) are the action items of the postmortem in belief-docs `docs/analysis/phase4-chaos.md`, _Postmortem_: the backend
+  starts without a database (!107, !108), the database volumes keep three copies (!104, !115), readiness
+  rides out a normal failover (!118) and less WAL is kept (!124).
+
+**The game day, and what changed because of it.** Also on 16 December, a backend pod was killed during a
+production deploy under the same load (`chaos/backend-kill-prod.yaml`, the same belief-docs file): no failed
+request of 2 401, one pod Ready for about 3 s, the rollout done in 36 s (**T**).
+
+- **In the code: nothing.** Rolling updates, `preStop` and the second replica covered the kill.
+- **In the run script:** it now stops when the kill's dry run fails, after the first run's kill failed while
+  the script reported it applied.
+- **In how we read the dashboard:** the _Traffic_ panel showed about twice the real rate while the rollout ran,
+  because old and new pods report for a while at the same time (**P**), so request counts for such a window come
+  from k6.
+
 ## Update dependencies
 
 Direct dependencies are pinned by hand in two small source files; the
@@ -745,6 +792,17 @@ look at our source; the image also holds Debian packages and the Python packages
   new CVEs with `trivy sbom sbom.cdx.json`.
 - **The report.** `trivy-report.json` has every finding of every severity, with the package, the
   installed and the fixed version, for triage.
+- **What it found.** On 15 December 2026 (`scan-image` of
+  [pipeline #100068](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines/100068), image `d7cb766e`,
+  Debian 13.8): no CRITICAL finding. 47 HIGH, 61 MEDIUM, 68 LOW and 20 UNKNOWN findings in Debian packages
+  (`util-linux` and its libraries, `ncurses`, `libsystemd0`, `libsqlite3-0`, `perl-base`, `login` and others)
+  have no fixed version in Debian yet: they are listed, do not block, and go away when a rebuilt base image
+  arrives as a Renovate MR. Two LOW ones (`login.defs`, `passwd`) are fixed in Debian already and come with
+  the next base image. One HIGH finding has a fix: `setuptools` 70.3.0, CVE-2025-47273, a path traversal in
+  `PackageIndex`, fixed in 78.1.1. It is not in `requirements.txt`, so it most likely comes with the base
+  image, and the app never downloads packages at run time (**P**). How we would handle it: upgrade it in the
+  `Dockerfile` (`pip install --upgrade "setuptools>=78.1.1"`) or remove it from the runtime image, then check
+  that `scan-image` no longer lists it. Not done yet.
 - **Base image updates.** Renovate pins the `Dockerfile` base image by digest (`pinDigests` in
   `renovate.json`), so a rebuilt base image arrives as its own MR, even when its tag stays the same, and
   `scan-image` checks it there.
