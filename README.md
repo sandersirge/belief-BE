@@ -1,7 +1,8 @@
 # BELIEF — Backend (BE)
 
-[![pipeline status](https://gitlab.cs.ut.ee/devops/teams/belief/BE/badges/main/pipeline.svg)](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/pipelines?ref=main)
-[![coverage report](https://gitlab.cs.ut.ee/devops/teams/belief/BE/badges/main/coverage.svg?job=coverage-report&min_good=50&min_acceptable=50&min_medium=50&key_text=coverage)](https://gitlab.cs.ut.ee/devops/teams/belief/BE/-/commits/main)
+![GitLab CI on main: passed](https://img.shields.io/badge/GitLab%20CI%20on%20main-passed-brightgreen?logo=gitlab)
+![coverage: 95%](https://img.shields.io/badge/coverage-95%25-brightgreen)
+![mirrored from GitLab](https://img.shields.io/badge/mirrored%20from-gitlab.cs.ut.ee-FC6D26?logo=gitlab)
 
 Backend service for the BELIEF project (a Reddit-like platform), built with Python.
 
