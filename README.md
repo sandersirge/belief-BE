@@ -1,8 +1,8 @@
 # BELIEF — Backend (BE)
 
-![GitLab CI on main: passed](https://img.shields.io/badge/GitLab%20CI%20on%20main-passed-brightgreen?logo=gitlab)
-![coverage: 95%](https://img.shields.io/badge/coverage-95%25-brightgreen)
-![mirrored from GitLab](https://img.shields.io/badge/mirrored%20from-gitlab.cs.ut.ee-FC6D26?logo=gitlab)
+[![GitLab CI on main: passed](https://img.shields.io/badge/GitLab%20CI%20on%20main-passed-brightgreen?logo=gitlab)](https://github.com/sandersirge/belief-BE)
+[![coverage: 95%](https://img.shields.io/badge/coverage-95%25-brightgreen)](https://github.com/sandersirge/belief-BE)
+[![mirrored from GitLab](https://img.shields.io/badge/mirrored%20from-gitlab.cs.ut.ee-FC6D26?logo=gitlab)](https://github.com/sandersirge/belief-BE)
 
 Backend service for the BELIEF project (a Reddit-like platform), built with Python.
 
